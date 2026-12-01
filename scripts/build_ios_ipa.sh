@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo 'Building the iOS IPA requires macOS with Xcode.' >&2
+  exit 1
+fi
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+xcodebuild -version
+flutter --version
+flutter pub get --enforce-lockfile
+flutter test --no-pub
+
+bundle_id=com.hoowhoami.echotv
+simulator_config=$(xcrun simctl list devices available -j | python3 -c '
+import json
+import sys
+
+groups = json.load(sys.stdin)["devices"]
+ios_runtimes = [key for key in groups if key.startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]
+ios_runtimes.sort(key=lambda key: tuple(map(int, key.split("-")[1:])), reverse=True)
+for runtime in ios_runtimes:
+    for device in groups[runtime]:
+        if device["deviceTypeIdentifier"].startswith("com.apple.CoreSimulator.SimDeviceType.iPhone-"):
+            print(device["deviceTypeIdentifier"], runtime)
+            sys.exit(0)
+sys.exit("No iPhone simulator is available. Install an iOS runtime in Xcode.")
+')
+read -r device_type runtime <<< "$simulator_config"
+
+flutter build ios --simulator --debug --no-pub
+simulator_id=$(xcrun simctl create 'DTV smoke test' "$device_type" "$runtime")
+trap 'xcrun simctl shutdown "$simulator_id" || true; xcrun simctl delete "$simulator_id"' EXIT
+xcrun simctl boot "$simulator_id"
+xcrun simctl bootstatus "$simulator_id" -b
+xcrun simctl install "$simulator_id" build/ios/iphonesimulator/Runner.app
+xcrun simctl launch "$simulator_id" "$bundle_id"
+xcrun simctl shutdown "$simulator_id"
+xcrun simctl delete "$simulator_id"
+trap - EXIT
+
+flutter build ios --release --no-codesign --no-pub
+
+app=build/ios/iphoneos/Runner.app
+info="$app/Info.plist"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")" = "$bundle_id"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$info")" = DTV
+test "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$info")" = iphoneos
+test ! -e "$app/embedded.mobileprovision"
+test ! -e "$app/_CodeSignature/CodeResources"
+executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
+xcrun lipo -verify_arch arm64 "$app/$executable"
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")
+build_number=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info")
+
+output_dir=build/ios/artifacts
+mkdir -p "$output_dir"
+staging_dir=$(mktemp -d "$output_dir/.package.XXXXXX")
+trap 'rm -r -- "$staging_dir"' EXIT
+
+ipa="DTV-${version}+${build_number}-iOS-unsigned.ipa"
+mkdir "$staging_dir/Payload"
+ditto "$app" "$staging_dir/Payload/Runner.app"
+ditto -c -k --keepParent "$staging_dir/Payload" "$staging_dir/$ipa"
+unzip -tq "$staging_dir/$ipa"
+unzip -p "$staging_dir/$ipa" 'Payload/Runner.app/Info.plist' | cmp - "$info"
+mv -f "$staging_dir/$ipa" "$output_dir/$ipa"
+shasum -a 256 "$output_dir/$ipa"

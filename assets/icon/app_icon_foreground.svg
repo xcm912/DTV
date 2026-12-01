@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none"><defs>
+    <linearGradient id="surface" x1="100" y1="30" x2="900" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFE45C"/>
+      <stop offset=".48" stop-color="#FFC02E"/>
+      <stop offset="1" stop-color="#FF862B"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(245 160) rotate(46) scale(750 630)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF8C0" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#FFF8C0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="signal" x1="315" y1="265" x2="770" y2="765" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#15476D"/>
+      <stop offset=".42" stop-color="#113E66"/>
+      <stop offset="1" stop-color="#102F5B"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="150" y1="0" x2="840" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#FFF0AE" stop-opacity=".1"/>
+    </linearGradient>
+  </defs><g transform="translate(512 512) scale(.86) translate(-548 -512)"><g stroke="url(#signal)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M302 242 Q302 224 320 234 L798 498 Q823 512 798 526 L320 790 Q302 800 302 782 Z" stroke-width="68"/>
+    <path d="M410 464 V560 M486 414 V610 M562 464 V560" stroke-width="40"/>
+  </g></g></svg>

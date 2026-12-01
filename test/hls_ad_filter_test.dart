@@ -1,0 +1,147 @@
+import 'package:echotv/services/hls_ad_filter.dart';
+import 'package:echotv/services/hls_ad_rules.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _feifan = '''
+#EXTM3U
+#EXT-X-MEDIA-SEQUENCE:42
+#EXT-X-KEY:METHOD=AES-128,URI="key",IV=0x0000000000000000000000000000002a
+#EXTINF:5,
+part001.ts
+#EXT-X-DISCONTINUITY
+#EXTINF:4.866667,
+part002.ts
+#EXTINF:3.333333,
+part003.ts
+#EXTINF:5.600000,
+part004.ts
+#EXTINF:2.866667,
+part005.ts
+#EXTINF:2.966667,
+part006.ts
+#EXT-X-DISCONTINUITY
+#EXTINF:5,
+part007.ts
+#EXT-X-DISCONTINUITY
+#EXTINF:6.033333,
+part008.ts
+#EXTINF:3.333333,
+part009.ts
+#EXTINF:5.766667,
+part010.ts
+#EXTINF:2.233333,
+part011.ts
+#EXT-X-DISCONTINUITY
+#EXTINF:5,
+part012.ts
+#EXT-X-ENDLIST
+''';
+
+final _feifanUri = Uri.parse('https://vod.ffzy-bofang.com/a/b/index.m3u8');
+final _otherUri = Uri.parse('https://example.test/a/b/index.m3u8');
+
+List<String> _segments(String playlist) => playlist
+    .split('\n')
+    .where((line) => line.isNotEmpty && !line.startsWith('#'))
+    .map((line) => Uri.parse(line).pathSegments.last)
+    .toList();
+
+String _filter(
+  String playlist, {
+  Uri? uri,
+  Uri? originalUri,
+  HlsAdRules rules = const HlsAdRules.empty(),
+  List<String> whitelist = const [],
+}) => filterHlsAds(
+  playlist,
+  uri ?? _feifanUri,
+  originalUri: originalUri,
+  adKeywords: const [],
+  whitelist: whitelist,
+  sourceRules: rules,
+);
+
+void main() {
+  test('removes both Feifan signatures on the same host as the feature', () {
+    final playlist = _filter(_feifan);
+
+    expect(_segments(playlist), ['part001.ts', 'part007.ts', 'part012.ts']);
+    expect(playlist, contains('#EXT-X-MEDIA-SEQUENCE:42'));
+    expect(playlist, contains('URI="https://vod.ffzy-bofang.com/a/b/key"'));
+    expect(playlist, contains('https://vod.ffzy-bofang.com/a/b/part007.ts'));
+    expect(playlist, isNot(contains('#EXT-X-DISCONTINUITY\n#EXT-X-DISCONTINUITY')));
+    expect(playlist, endsWith('#EXT-X-ENDLIST'));
+  });
+
+  test('scopes the Feifan signatures to the observed source domains', () {
+    expect(_segments(_filter(_feifan, uri: _otherUri)), hasLength(12));
+    expect(
+      _segments(_filter(_feifan, uri: _otherUri, originalUri: _feifanUri)),
+      hasLength(3),
+    );
+    expect(
+      _segments(_filter(_feifan, uri: Uri.parse('https://notffzy-bofang.com/'))),
+      hasLength(12),
+    );
+  });
+
+  test('requires the entire signature, including every segment duration', () {
+    final playlist = _filter(_feifan.replaceFirst('4.866667', '4.866666'));
+
+    expect(_segments(playlist), contains('part002.ts'));
+    expect(_segments(playlist), isNot(contains('part008.ts')));
+  });
+
+  test('deduplicates imported rules and preserves their exclusions', () {
+    final rules = HlsAdRules.parse(r'''
+    {
+      "rules": [
+        {"hosts":["EXAMPLE.TEST"], "regex":["(?i)PART00[12]\\.TS$"], "exclude":["part001"]},
+        {"hosts":["example.test","example.test"], "regex":["(?i)PART00[12]\\.TS$"], "exclude":["part001"]}
+      ],
+      "ads":["ads.test","ADS.TEST"]
+    }
+    ''');
+
+    expect(rules.rules, hasLength(1));
+    expect(rules.rules.single.patterns, hasLength(1));
+    expect(rules.ads, ['ads.test']);
+    expect(HlsAdRules.parse(rules.toJsonText()).toJsonText(), rules.toJsonText());
+    final playlist = _filter(_feifan, uri: _otherUri, rules: rules);
+    expect(_segments(playlist), contains('part001.ts'));
+    expect(_segments(playlist), isNot(contains('part002.ts')));
+  });
+
+  test('respects the whitelist when a signature matches', () {
+    final playlist = _filter(_feifan, whitelist: ['part002.ts']);
+
+    expect(_segments(playlist), contains('part002.ts'));
+    expect(_segments(playlist), contains('part001.ts'));
+  });
+
+  test('uses duration rules with discontinuity groups', () {
+    final rules = HlsAdRules.parse('''
+    {
+      "rules": [{"hosts":["example"], "regex":["#EXT-X-DISCONTINUITY", "19.633"]}]
+    }
+    ''');
+    final playlist = _filter(_feifan, uri: _otherUri, rules: rules);
+
+    expect(_segments(playlist), isNot(contains('part002.ts')));
+    expect(_segments(playlist), contains('part008.ts'));
+  });
+
+  test('preserves byte-range and sequence-derived AES-128 playlists', () {
+    final implicitIv = _feifan.replaceFirst(RegExp(r',IV=0x[0-9a-f]+'), '');
+    final byteRange = _feifan.replaceFirst('part001.ts', '#EXT-X-BYTERANGE:188@0\npart001.ts');
+
+    expect(_segments(_filter(implicitIv)), hasLength(12));
+    expect(_segments(_filter(byteRange)), hasLength(12));
+  });
+
+  test('keeps a playable manifest if a rule would remove every segment', () {
+    final rules = HlsAdRules.parse(r'{"rules":[{"hosts":["*"],"regex":["\\.ts$"]}]}');
+
+    expect(_segments(_filter(_feifan, rules: rules)), hasLength(12));
+  });
+}
