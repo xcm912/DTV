@@ -21,6 +21,34 @@ export SERIOUS_PYTHON_BUNDLE_ID=com.hoowhoami.echotv
 export SERIOUS_PYTHON_DARWIN_SPM=false
 dart run serious_python:main package python/tvbox --platform iOS -r -r -r python/tvbox/requirements.txt
 
+# Some wheels provide only a single simulator architecture. Select an existing
+# slice for this host before CocoaPods copies the frameworks into the app.
+python3 - <<'PY'
+import json
+from pathlib import Path
+from urllib.parse import unquote, urljoin, urlsplit
+
+config = Path('.dart_tool/package_config.json').resolve()
+packages = json.loads(config.read_text())['packages']
+plugin = next(package for package in packages if package['name'] == 'serious_python_darwin')
+root = Path(unquote(urlsplit(urljoin(config.as_uri(), plugin['rootUri'])).path))
+addon = root / 'darwin/pods-runner-frameworks-addon.sh'
+script = addon.read_text()
+original = '        slice="ios-arm64_x86_64-simulator"'
+replacement = '''        slice="ios-arm64_x86_64-simulator"
+        if [[ ! -d "$full_framework_path/$slice/$framework_name.framework" ]]; then
+            slice="ios-$(uname -m)-simulator"
+        fi
+        if [[ ! -d "$full_framework_path/$slice/$framework_name.framework" ]]; then
+            echo "error: No simulator framework for $(uname -m): $full_framework_path" >&2
+            exit 1
+        fi'''
+if replacement not in script:
+    if script.count(original) != 1:
+        raise SystemExit('Unexpected serious_python CocoaPods framework script')
+    addon.write_text(script.replace(original, replacement))
+PY
+
 bundle_id=com.hoowhoami.echotv
 simulator_config=$(xcrun simctl list devices available -j | python3 -c '
 import json
