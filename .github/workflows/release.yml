@@ -1,0 +1,170 @@
+name: Build and release DTV
+on:
+  push:
+    branches: [main]
+    paths: [DTV-build-source.zip]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  FLUTTER_VERSION: '3.41.4'
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.import.outputs.sha }}
+      tag: ${{ steps.import.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: import
+        run: |
+          set -euo pipefail
+          if [[ -f DTV-build-source.zip ]]; then
+            echo '301da0953f4e2e10bd3788717903db23ae6001139b0a3ef6e51865667d045162  DTV-build-source.zip' | sha256sum --check
+            unzip -qo DTV-build-source.zip -x './.github/*'
+            git rm -- DTV-build-source.zip
+            git add --all
+            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Import DTV source and branding'
+            git push origin HEAD:main
+          fi
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            tag="v$(awk '/^version:/ {split($2, parts, "+"); print parts[1]}' pubspec.yaml)"
+          fi
+          [[ "$tag" != v ]]
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+  android:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build apk --release --no-pub
+      - name: Verify APK signing and DTV label
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          "$signer" verify --verbose "$apk"
+          "$(dirname "$signer")/aapt" dump badging "$apk" > android-badging.txt
+          grep -Fx "application-label:'DTV'" android-badging.txt
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install build/app/outputs/flutter-apk/app-release.apk
+            adb shell am start -W -n com.hoowhoami.echotv/.MainActivity
+            adb shell pidof com.hoowhoami.echotv
+      - run: cp build/app/outputs/flutter-apk/app-release.apk DTV-Android-test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DTV-Android
+          path: DTV-Android-test.apk
+          if-no-files-found: error
+  ios:
+    needs: source
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: bash scripts/build_ios_ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DTV-iOS
+          path: build/ios/artifacts/*.ipa
+          if-no-files-found: error
+  windows:
+    needs: source
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build windows --release --no-pub
+      - name: Verify and package Windows build
+        shell: pwsh
+        run: |
+          $release = (Resolve-Path 'build/windows/x64/runner/Release').Path
+          $exe = Join-Path $release 'DTV.exe'
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductName -ne 'DTV') { throw 'Incorrect product name' }
+          $app = Start-Process -FilePath $exe -WorkingDirectory $release -WindowStyle Hidden -PassThru
+          try {
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              $app.Refresh()
+              if ($app.HasExited) { throw "DTV exited during startup ($($app.ExitCode))" }
+              if ($app.MainWindowTitle -eq 'DTV') { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($app.MainWindowTitle -ne 'DTV') { throw 'DTV window did not appear' }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
+          Compress-Archive -Path "$release/*" -DestinationPath DTV-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DTV-Windows
+          path: DTV-Windows-x64.zip
+          if-no-files-found: error
+  release:
+    needs: [source, android, ios, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: DTV-*
+          path: release
+          merge-multiple: true
+      - name: Verify and checksum three packages
+        working-directory: release
+        run: |
+          shopt -s nullglob
+          ipa=(DTV-*-iOS-unsigned.ipa)
+          test "${#ipa[@]}" -eq 1
+          sha256sum DTV-Android-test.apk "${ipa[0]}" DTV-Windows-x64.zip > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: DTV ${{ needs.source.outputs.tag }}
+          tag_name: ${{ needs.source.outputs.tag }}
+          target_commitish: ${{ needs.source.outputs.sha }}
+          prerelease: ${{ contains(needs.source.outputs.tag, '-') }}
+          files: release/*
+          fail_on_unmatched_files: true
+          body: |
+            DTV Android、iOS 和 Windows 构建。
+            Android APK 使用测试签名。iOS IPA 需要签名后安装。Windows 解压后运行 DTV.exe。
