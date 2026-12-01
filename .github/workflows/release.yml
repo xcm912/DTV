@@ -2,7 +2,7 @@ name: Build and release DTV
 on:
   push:
     branches: [main]
-    paths: [DTV-1.0.8-source.zip]
+    paths: [DTV-1.0.9-source.zip]
     tags: ['v*']
   workflow_dispatch:
 permissions:
@@ -23,12 +23,12 @@ jobs:
       - id: import
         run: |
           set -euo pipefail
-          if [[ -f DTV-1.0.8-source.zip ]]; then
-            echo '9d98501d1aca2a5b50040d128892c7b0b7493a077ec3b124db094776081e2c93  DTV-1.0.8-source.zip' | sha256sum --check
-            unzip -qo DTV-1.0.8-source.zip
-            git rm -- DTV-1.0.8-source.zip
+          if [[ -f DTV-1.0.9-source.zip ]]; then
+            echo 'dccc132b12014d66d017086fc301be18a1ec71940e23a3eb0a583d87989aad87  DTV-1.0.9-source.zip' | sha256sum --check
+            unzip -qo DTV-1.0.9-source.zip
+            git rm -- DTV-1.0.9-source.zip
             git add --all
-            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Import DTV 1.0.8 source'
+            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Import DTV 1.0.9 source'
             git push origin HEAD:main
           fi
           tag="$GITHUB_REF_NAME"
@@ -155,6 +155,12 @@ jobs:
         env:
           SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
           SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
+      - name: Test TVBox with the packaged Windows runtime
+        shell: pwsh
+        run: |
+          $env:DTV_TVBOX_SMOKE_ROOT = (Resolve-Path 'build/windows/x64/runner/Release').Path
+          $env:PATH = "$env:DTV_TVBOX_SMOKE_ROOT;$env:PATH"
+          flutter test --no-pub --reporter expanded test/windows_tvbox_runtime_test.dart test/video_playback_test.dart
       - name: Verify and package Windows build
         shell: pwsh
         run: |
@@ -209,7 +215,6 @@ jobs:
           files: release/*
           fail_on_unmatched_files: true
           body: |
-            - 在「设置 → 数据源管理 → 增强功能」导入 TVBox `.py` 站源，已启用站源会参与全局搜索。
-            - Windows 新增右上角应用全屏和播放器原生全屏，播放器可用 Esc 退出并恢复窗口状态。
-            - iOS 修复 HLS 代理识别、切集时旧请求覆盖新播放器，以及缓冲恢复问题。
+            - 修复 TVBox `.py` 站源导入超时。在站源页可导入、查看启用数量并进入站源。
+            - Windows 右上角新增最小化、全屏和关闭按钮。
             Android APK 使用测试签名。iOS IPA 需要签名后安装。Windows 解压后运行 DTV.exe。
