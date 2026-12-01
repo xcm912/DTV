@@ -1,15 +1,20 @@
 name: Build and release DTV
+
 on:
   push:
     branches: [main]
     paths: [DTV-1.0.9-source.zip]
-    tags: ['v*']
+    tags:
+      - 'v*'
   workflow_dispatch:
+
 permissions:
   contents: read
+
 env:
   FLUTTER_VERSION: '3.41.4'
   SERIOUS_PYTHON_VERSION: '3.13'
+
 jobs:
   source:
     runs-on: ubuntu-24.04
@@ -23,10 +28,11 @@ jobs:
       - id: import
         run: |
           set -euo pipefail
-          if [[ -f DTV-1.0.9-source.zip ]]; then
-            echo 'dccc132b12014d66d017086fc301be18a1ec71940e23a3eb0a583d87989aad87  DTV-1.0.9-source.zip' | sha256sum --check
-            unzip -qo DTV-1.0.9-source.zip
-            git rm -- DTV-1.0.9-source.zip
+          archive=DTV-1.0.9-source.zip
+          if [[ -f "$archive" ]]; then
+            echo "dccc132b12014d66d017086fc301be18a1ec71940e23a3eb0a583d87989aad87  $archive" | sha256sum --check
+            unzip -qo "$archive"
+            git rm -- "$archive"
             git add --all
             git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Import DTV 1.0.9 source'
             git push origin HEAD:main
@@ -38,6 +44,7 @@ jobs:
           [[ "$tag" != v ]]
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   android:
     needs: source
     runs-on: ubuntu-24.04
@@ -70,8 +77,9 @@ jobs:
           SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
           SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
           SERIOUS_PYTHON_ANDROID_EXTRACT_PACKAGES: certifi
-      - name: Verify APK signing and DTV label
+      - name: Check Android name and signing
         run: |
+          set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-release.apk
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
           "$signer" verify --verbose "$apk"
@@ -86,6 +94,8 @@ jobs:
           name: DTV-Android
           path: DTV-Android-test.apk
           if-no-files-found: error
+          compression-level: 0
+
   android_smoke:
     needs: android
     runs-on: ubuntu-24.04
@@ -98,12 +108,13 @@ jobs:
         run: |
           sudo rm -rf -- /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
-      - name: Enable KVM
+      - name: Enable access to KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
+      - name: Install and launch the release APK
+        uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
@@ -115,6 +126,7 @@ jobs:
             adb install DTV-Android-test.apk
             adb shell am start -W -n com.hoowhoami.echotv/.MainActivity
             adb shell pidof com.hoowhoami.echotv
+
   ios:
     needs: source
     runs-on: macos-15
@@ -133,6 +145,8 @@ jobs:
           name: DTV-iOS
           path: build/ios/artifacts/*.ipa
           if-no-files-found: error
+          compression-level: 0
+
   windows:
     needs: source
     runs-on: windows-2022
@@ -161,12 +175,14 @@ jobs:
           $env:DTV_TVBOX_SMOKE_ROOT = (Resolve-Path 'build/windows/x64/runner/Release').Path
           $env:PATH = "$env:DTV_TVBOX_SMOKE_ROOT;$env:PATH"
           flutter test --no-pub --reporter expanded test/windows_tvbox_runtime_test.dart test/video_playback_test.dart
-      - name: Verify and package Windows build
+      - name: Verify DTV Windows launch and package it
         shell: pwsh
         run: |
           $release = (Resolve-Path 'build/windows/x64/runner/Release').Path
           $exe = Join-Path $release 'DTV.exe'
-          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductName -ne 'DTV') { throw 'Incorrect product name' }
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductName -ne 'DTV') {
+            throw 'Windows product name is incorrect'
+          }
           if (!(Test-Path (Join-Path $release 'app/main.py') -PathType Leaf)) {
             throw 'TVBox Python entrypoint is missing'
           }
@@ -188,6 +204,8 @@ jobs:
           name: DTV-Windows
           path: DTV-Windows-x64.zip
           if-no-files-found: error
+          compression-level: 0
+
   release:
     needs: [source, android, android_smoke, ios, windows]
     runs-on: ubuntu-24.04
@@ -199,22 +217,26 @@ jobs:
           pattern: DTV-*
           path: release
           merge-multiple: true
-      - name: Verify and checksum three packages
+      - name: Validate release contents
         working-directory: release
         run: |
+          set -euo pipefail
           shopt -s nullglob
-          ipa=(DTV-*-iOS-unsigned.ipa)
-          test "${#ipa[@]}" -eq 1
-          sha256sum DTV-Android-test.apk "${ipa[0]}" DTV-Windows-x64.zip > SHA256SUMS.txt
+          ios=(DTV-*-iOS-unsigned.ipa)
+          test "${#ios[@]}" -eq 1
+          sha256sum DTV-Android-test.apk "${ios[0]}" DTV-Windows-x64.zip > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           name: DTV ${{ needs.source.outputs.tag }}
           tag_name: ${{ needs.source.outputs.tag }}
           target_commitish: ${{ needs.source.outputs.sha }}
-          prerelease: ${{ contains(needs.source.outputs.tag, '-') }}
           files: release/*
           fail_on_unmatched_files: true
+          prerelease: ${{ contains(needs.source.outputs.tag, '-') }}
           body: |
             - 修复 TVBox `.py` 站源导入超时。在站源页可导入、查看启用数量并进入站源。
             - Windows 右上角新增最小化、全屏和关闭按钮。
-            Android APK 使用测试签名。iOS IPA 需要签名后安装。Windows 解压后运行 DTV.exe。
+
+            - Android APK 使用测试签名。
+            - iOS IPA 需要签名后才能安装到设备。
+            - Windows ZIP 解压后运行 DTV.exe。
