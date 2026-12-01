@@ -51,7 +51,7 @@ test "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$info")" = iphoneos
 test ! -e "$app/embedded.mobileprovision"
 test ! -e "$app/_CodeSignature/CodeResources"
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
-xcrun lipo -verify_arch arm64 "$app/$executable"
+xcrun lipo "$app/$executable" -verify_arch arm64
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")
 build_number=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info")
 
