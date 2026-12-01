@@ -56,6 +56,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _isDisposed = false;
   int _requestId = 0;
   bool _retryDirectOnError = false;
+  Timer? _startupWatchdog;
   Duration _playbackStart = Duration.zero;
   String? _errorMessage;
 
@@ -97,6 +98,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       if (!isCurrent()) return;
     }
 
+    _startupWatchdog?.cancel();
     _retryDirectOnError = false;
     _lastProgressSaveTime = null;
     final oldController = _videoController;
@@ -161,6 +163,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           volume,
           requestedStart,
           requestId,
+          timeout: Duration(seconds: isIOS ? (usingProxy ? 3 : 12) : 20),
         );
       } catch (_) {
         if (!isCurrent()) return;
@@ -173,6 +176,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           volume,
           requestedStart,
           requestId,
+          timeout: const Duration(seconds: 12),
         );
       }
       if (!isCurrent()) {
@@ -183,6 +187,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _videoController = controller;
       _retryDirectOnError = isIOS && usingProxy;
       _playbackStart = controller.value.position;
+      if (_retryDirectOnError) {
+        _startupWatchdog = Timer(const Duration(seconds: 4), () {
+          final value = controller.value;
+          if (isCurrent() && _retryDirectOnError &&
+              (value.isPlaying || value.isBuffering) &&
+              value.position <= _playbackStart) {
+            _retryDirect();
+          }
+        });
+      }
 
       // 进度监听
       controller.addListener(_videoListener);
@@ -240,8 +254,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     bool useHlsHint,
     double volume,
     Duration startAt,
-    int requestId,
-  ) async {
+    int requestId, {
+    required Duration timeout,
+  }) async {
     final controller = VideoPlayerController.networkUrl(
       uri,
       httpHeaders: headers,
@@ -263,9 +278,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           throw StateError('Playback request superseded');
         }
         await controller.play();
-        if (controller.value.hasError)
+        if (controller.value.hasError) {
           throw StateError(controller.value.errorDescription!);
-      })().timeout(const Duration(seconds: 20));
+        }
+      })().timeout(timeout);
       return controller;
     } catch (_) {
       unawaited(_releaseVideo(controller));
@@ -315,6 +331,18 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         : player;
   }
 
+  void _retryDirect() {
+    if (!_retryDirectOnError) return;
+    _retryDirectOnError = false;
+    _startupWatchdog?.cancel();
+    final requestId = _requestId;
+    scheduleMicrotask(() {
+      if (!_isDisposed && requestId == _requestId) {
+        _initializePlayer(direct: true, resumeAt: _playbackStart);
+      }
+    });
+  }
+
   void _videoListener() {
     if (_videoController == null || _isDisposed) return;
 
@@ -322,16 +350,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     if (_retryDirectOnError && value.position > _playbackStart) {
       _retryDirectOnError = false;
+      _startupWatchdog?.cancel();
     }
     if (value.hasError) {
       if (_retryDirectOnError) {
-        _retryDirectOnError = false;
-        final requestId = _requestId;
-        scheduleMicrotask(() {
-          if (!_isDisposed && requestId == _requestId) {
-            _initializePlayer(direct: true, resumeAt: _playbackStart);
-          }
-        });
+        _retryDirect();
       }
       return;
     }
@@ -391,6 +414,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   @override
   void dispose() {
     _isDisposed = true;
+    _startupWatchdog?.cancel();
     WidgetsBinding.instance.removeObserver(this);
 
     // 销毁前保存最后进度

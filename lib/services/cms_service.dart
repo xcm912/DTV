@@ -177,7 +177,7 @@ class CmsService {
         if (siteResults.isNotEmpty) {
           // 过滤掉没有任何集数的无效资源
           final validResults = siteResults
-              .where((res) => res.isTvBox || res.playGroups.isNotEmpty)
+              .where((res) => res.needsSourceDetail || res.playGroups.isNotEmpty)
               .toList();
           if (validResults.isNotEmpty) {
             allResults.addAll(validResults);

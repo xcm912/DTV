@@ -1,0 +1,656 @@
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons/lucide_icons.dart';
+
+import '../models/movie.dart';
+import '../models/site.dart';
+import '../services/hiker_rule_import.dart';
+import '../services/hiker_service.dart';
+import '../widgets/hiker_cover.dart';
+import '../widgets/playback_line_picker.dart';
+import '../widgets/zen_ui.dart';
+import 'play.dart';
+
+Future<void> _openHiker(BuildContext context, Widget page) =>
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
+
+String _message(Object error) =>
+    error is FormatException ? error.message : '小程序暂时无法访问，请检查网络或规则地址';
+
+class HikerSourcesPage extends ConsumerStatefulWidget {
+  const HikerSourcesPage({super.key});
+
+  @override
+  ConsumerState<HikerSourcesPage> createState() => _HikerSourcesPageState();
+}
+
+class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
+  bool _working = false;
+
+  Future<void> _change(Future<String?> Function(HikerService) action) async {
+    setState(() => _working = true);
+    try {
+      final message = await action(ref.read(hikerServiceProvider));
+      if (mounted && message != null) _notify(message);
+    } catch (error) {
+      if (mounted) _notify(_message(error));
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  void _notify(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
+
+  static String _imported(int count) =>
+      count == 0 ? '这些小程序已导入' : '已导入 $count 个小程序';
+
+  Future<void> _importText({required bool address}) async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => _HikerImportDialog(address: address),
+    );
+    if (value == null || !mounted) return;
+    await _change(
+      (service) async => _imported(await service.importText(value)),
+    );
+  }
+
+  Future<void> _importFile() => _change((service) async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: '海阔规则',
+          extensions: ['json', 'txt', 'rule', 'hiker'],
+          uniformTypeIdentifiers: [
+            'public.json',
+            'public.plain-text',
+            'public.data',
+          ],
+          mimeTypes: [
+            'application/json',
+            'text/plain',
+            'application/octet-stream',
+          ],
+        ),
+      ],
+    );
+    if (file == null) return null;
+    final length = await file.length();
+    if (length == 0 || length > HikerRuleImport.maxBytes) {
+      throw const FormatException('请选择非空且不超过 8 MB 的规则文件');
+    }
+    return _imported(
+      await service.importText(await file.readAsString(), local: true),
+    );
+  });
+
+  Future<void> _remove(HikerSource source) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('删除「${source.name}」？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _change((service) async {
+      await service.remove(source);
+      return null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sources = ref.watch(hikerSourcesProvider);
+    final supported = HikerService.supported;
+    final canImport = supported && !_working;
+    return ZenScaffold(
+      appBar: AppBar(title: const Text('海阔小程序')),
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  FilledButton.icon(
+                    onPressed: canImport
+                        ? () => _importText(address: false)
+                        : null,
+                    icon: const Icon(LucideIcons.clipboard),
+                    label: const Text('口令导入'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: canImport ? _importFile : null,
+                    icon: const Icon(LucideIcons.fileUp),
+                    label: const Text('本地导入'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: canImport
+                        ? () => _importText(address: true)
+                        : null,
+                    icon: const Icon(LucideIcons.link),
+                    label: const Text('规则地址'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                supported
+                    ? '已启用的小程序会参与首页搜索。请导入你信任的规则。'
+                    : '海阔小程序支持 Android、iOS 和 Windows。',
+              ),
+              const SizedBox(height: 14),
+              if (_working) const LinearProgressIndicator(),
+              sources.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (error, _) => ListTile(title: Text(_message(error))),
+                data: (items) => items.isEmpty
+                    ? const ListTile(
+                        leading: Icon(LucideIcons.layers),
+                        title: Text('还没有小程序'),
+                        subtitle: Text('导入后可在这里打开或停用'),
+                      )
+                    : Column(
+                        children: [
+                          for (final source in items)
+                            Card(
+                              margin: const EdgeInsets.only(top: 8),
+                              clipBehavior: Clip.antiAlias,
+                              child: ListTile(
+                                leading: const Icon(LucideIcons.layers),
+                                title: Text(source.name),
+                                subtitle: source.rule['author'] is String
+                                    ? Text(
+                                        source.rule['author'] as String,
+                                        maxLines: 1,
+                                      )
+                                    : null,
+                                onTap: supported && source.enabled
+                                    ? () => _openHiker(
+                                        context,
+                                        HikerBrowsePage(source: source),
+                                      )
+                                    : null,
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Switch(
+                                      value: source.enabled,
+                                      onChanged: !canImport
+                                          ? null
+                                          : (enabled) =>
+                                                _change((service) async {
+                                                  await service.setEnabled(
+                                                    source,
+                                                    enabled,
+                                                  );
+                                                  return null;
+                                                }),
+                                    ),
+                                    IconButton(
+                                      tooltip: '删除小程序',
+                                      onPressed: _working
+                                          ? null
+                                          : () => _remove(source),
+                                      icon: const Icon(LucideIcons.trash2),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HikerImportDialog extends StatefulWidget {
+  const _HikerImportDialog({required this.address});
+  final bool address;
+
+  @override
+  State<_HikerImportDialog> createState() => _HikerImportDialogState();
+}
+
+class _HikerImportDialogState extends State<_HikerImportDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _controller.text.trim();
+    if (text.isNotEmpty) Navigator.pop(context, text);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.address ? '规则地址' : '口令导入'),
+    content: SizedBox(
+      width: 440,
+      child: TextField(
+        controller: _controller,
+        autofocus: true,
+        minLines: widget.address ? 1 : 3,
+        maxLines: widget.address ? 1 : 7,
+        onSubmitted: widget.address ? (_) => _submit() : null,
+        decoration: InputDecoration(
+          hintText: widget.address ? 'https://…' : '粘贴完整口令或分享文本',
+          border: const OutlineInputBorder(),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('导入')),
+    ],
+  );
+}
+
+class HikerBrowsePage extends ConsumerStatefulWidget {
+  const HikerBrowsePage({super.key, required this.source, this.target});
+  final HikerSource source;
+  final String? target;
+
+  @override
+  ConsumerState<HikerBrowsePage> createState() => _HikerBrowsePageState();
+}
+
+class _HikerBrowsePageState extends ConsumerState<HikerBrowsePage> {
+  final _query = TextEditingController();
+  List<VideoDetail> _videos = [];
+  List<HikerLink> _controls = [];
+  String _keyword = '';
+  String? _messageText;
+  bool _loading = true;
+  bool _more = false;
+  int _page = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load({bool next = false}) async {
+    final page = next ? _page + 1 : 1;
+    setState(() {
+      _loading = true;
+      _messageText = null;
+      if (!next) {
+        _videos = [];
+        _controls = [];
+        _more = false;
+      }
+    });
+    try {
+      final service = ref.read(hikerServiceProvider);
+      final data = _keyword.isEmpty
+          ? await service.browse(
+              widget.source,
+              page: page,
+              target: widget.target,
+            )
+          : await service.searchPage(widget.source, _keyword, page: page);
+      if (!mounted) return;
+      final ids = _videos.map((item) => item.id).toSet();
+      final added = data.videos.where((item) => ids.add(item.id)).toList();
+      setState(() {
+        _videos = [..._videos, ...added];
+        if (!next) _controls = data.controls;
+        _more = added.isNotEmpty;
+        _page = page;
+        _messageText = data.message;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _messageText = _message(error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _control(HikerLink link) async {
+    setState(() => _loading = true);
+    try {
+      final target = await ref
+          .read(hikerServiceProvider)
+          .browseAction(widget.source, link.url);
+      if (!mounted) return;
+      if (target != null) {
+        await _openHiker(
+          context,
+          HikerBrowsePage(source: widget.source, target: target),
+        );
+      } else {
+        await _load();
+      }
+    } catch (error) {
+      if (mounted) setState(() => _messageText = _message(error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ZenScaffold(
+    appBar: AppBar(
+      title: Text(widget.source.name),
+      actions: [
+        IconButton(
+          tooltip: '刷新',
+          onPressed: _loading ? null : _load,
+          icon: const Icon(LucideIcons.refreshCw),
+        ),
+      ],
+    ),
+    body: CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          sliver: SliverToBoxAdapter(
+            child: TextField(
+              controller: _query,
+              enabled: !_loading,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: '在此小程序中搜索',
+                prefixIcon: const Icon(LucideIcons.search),
+                suffixIcon: _keyword.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '返回推荐',
+                        icon: const Icon(LucideIcons.x),
+                        onPressed: () {
+                          _query.clear();
+                          _keyword = '';
+                          _load();
+                        },
+                      ),
+              ),
+              onSubmitted: (value) {
+                _keyword = value.trim();
+                _load();
+              },
+            ),
+          ),
+        ),
+        if (_controls.isNotEmpty)
+          SliverToBoxAdapter(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Row(
+                children: [
+                  for (final link in _controls)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ActionChip(
+                        label: Text(link.title),
+                        onPressed: _loading ? null : () => _control(link),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        if (_loading && _videos.isEmpty)
+          const SliverToBoxAdapter(
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        if (!_loading && _videos.isEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Center(
+                child: Text(
+                  _messageText ??
+                      (_keyword.isEmpty ? '暂无可显示的资源，试试站内搜索' : '未搜到相关资源'),
+                ),
+              ),
+            ),
+          ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverGrid.builder(
+            itemCount: _videos.length,
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 160,
+              mainAxisSpacing: 14,
+              crossAxisSpacing: 12,
+              childAspectRatio: 0.53,
+            ),
+            itemBuilder: (context, index) {
+              final item = _videos[index];
+              return MovieCard(
+                movie: DoubanSubject(
+                  id: '',
+                  title: item.title,
+                  cover: item.poster,
+                  rate: '',
+                ),
+                subtitle: item.desc,
+                cover: HikerCover(address: item.poster),
+                onTap: () => _openHiker(
+                  context,
+                  HikerVideoPage(source: widget.source, video: item),
+                ),
+              );
+            },
+          ),
+        ),
+        if (_videos.isNotEmpty && (_loading || _more || _messageText != null))
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Center(
+                child: _loading
+                    ? const CircularProgressIndicator()
+                    : _messageText != null
+                    ? Text(_messageText!)
+                    : TextButton(
+                        onPressed: () => _load(next: true),
+                        child: const Text('加载更多'),
+                      ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class HikerVideoPage extends ConsumerStatefulWidget {
+  const HikerVideoPage({super.key, required this.source, required this.video});
+  final HikerSource source;
+  final VideoDetail video;
+
+  @override
+  ConsumerState<HikerVideoPage> createState() => _HikerVideoPageState();
+}
+
+class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
+  late Future<
+    ({
+      List<PlayGroup> lines,
+      String description,
+      Map<String, Map<String, String>> headers,
+    })
+  >
+  _detail;
+  int _selected = 0;
+  bool _opening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _detail = ref
+        .read(hikerServiceProvider)
+        .detail(widget.source, widget.video);
+  }
+
+  Future<void> _play(
+    String target,
+    String episode,
+    Map<String, String> headers,
+  ) async {
+    setState(() => _opening = true);
+    try {
+      final playback = await ref
+          .read(hikerServiceProvider)
+          .playback(widget.source, target, headers: headers);
+      if (mounted) {
+        await _openHiker(
+          context,
+          PlayPage(
+            videoUrl: playback.url.toString(),
+            title: '${widget.video.title} · $episode',
+            isLive: false,
+            httpHeaders: playback.headers,
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(_message(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ZenScaffold(
+    appBar: AppBar(title: Text(widget.video.title)),
+    body: FutureBuilder(
+      future: _detail,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(_message(snapshot.error!)),
+                TextButton(
+                  onPressed: () => setState(() {
+                    _detail = ref
+                        .read(hikerServiceProvider)
+                        .detail(widget.source, widget.video);
+                  }),
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final detail = snapshot.data!;
+        final line = detail.lines.isEmpty ? null : detail.lines[_selected];
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.video.poster.isNotEmpty)
+                  SizedBox(
+                    width: 88,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: HikerCover(address: widget.video.poster),
+                    ),
+                  ),
+                if (widget.video.poster.isNotEmpty) const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.video.title,
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(widget.source.name),
+                      if (detail.description.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(detail.description),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            if (line == null)
+              const Text('此小程序暂未提供可播放的选集')
+            else ...[
+              PlaybackLinePicker(
+                lines: detail.lines,
+                selected: _selected,
+                onSelected: (index) => setState(() => _selected = index),
+              ),
+              const SizedBox(height: 14),
+              if (_opening) const LinearProgressIndicator(),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var index = 0; index < line.urls.length; index++)
+                    OutlinedButton(
+                      onPressed: _opening
+                          ? null
+                          : () => _play(
+                              line.urls[index],
+                              line.titles[index],
+                              detail.headers[line.urls[index]] ?? const {},
+                            ),
+                      child: Text(line.titles[index]),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        );
+      },
+    ),
+  );
+}

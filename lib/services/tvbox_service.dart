@@ -165,7 +165,13 @@ class TvBoxService {
 
   Future<VideoDetail> detail(TvBoxSource source, VideoDetail video) async {
     final response = await browse(source, 'detail', [[video.id]]);
-    return videos(source, response).firstOrNull ?? video;
+    final details = videos(source, response);
+    final detail = details.where((item) => item.id == video.id).firstOrNull ??
+        (details.length == 1 ? details.single : null);
+    if (detail == null || detail.playGroups.isEmpty && video.playGroups.isNotEmpty) {
+      return video;
+    }
+    return detail;
   }
 
   List<VideoDetail> videos(TvBoxSource source, Map<String, dynamic> response) {
@@ -239,12 +245,20 @@ class TvBoxService {
     String id,
   ) async {
     final data = await browse(source, 'player', [flag, id, <String>[]]);
-    final url = Uri.tryParse(data['url']?.toString() ?? '');
+    final address = data['url']?.toString().trim() ?? '';
+    final url = Uri.tryParse(address.startsWith('//') ? 'https:$address' : address);
     if (url == null ||
         !['https', 'http'].contains(url.scheme) ||
         url.host.isEmpty ||
         url.userInfo.isNotEmpty) {
       throw const FormatException('站源没有返回可播放的 HTTP 地址');
+    }
+    final format = data['format']?.toString().toLowerCase() ?? '';
+    final parse = data['parse']?.toString();
+    if ((parse == '1' || parse == 'true') && !format.contains('mpegurl') &&
+        !RegExp(r'\.(m3u8?|mp4|m4v|mov|mkv|webm|mpd|flv|ts)$', caseSensitive: false)
+            .hasMatch(url.path)) {
+      throw const FormatException('此线路需要网页解析，请选择其他播放线路');
     }
     final raw = data['header'] ?? data['headers'];
     final decoded = raw is String && raw.isNotEmpty ? jsonDecode(raw) : raw;

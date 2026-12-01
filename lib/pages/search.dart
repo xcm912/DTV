@@ -4,13 +4,15 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/cms_service.dart';
 import '../services/config_service.dart';
+import '../services/hiker_service.dart';
 import '../services/tvbox_service.dart';
 import '../models/site.dart';
 import '../models/movie.dart';
 import '../widgets/zen_ui.dart';
+import '../widgets/hiker_cover.dart';
 import '../providers/settings_provider.dart';
 import 'video_detail.dart';
-import 'tvbox.dart';
+import 'hiker.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -109,12 +111,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final cmsService = ref.read(cmsServiceProvider);
     final configService = ref.read(configServiceProvider);
     final tvBoxService = ref.read(tvBoxServiceProvider);
+    final hikerService = ref.read(hikerServiceProvider);
     final sites = await configService.getSites();
     final tvBoxSources = (await tvBoxService.sources()).where((source) => source.enabled).toList();
+    final hikerSources = HikerService.supported
+        ? (await hikerService.sources()).where((source) => source.enabled).toList()
+        : <HikerSource>[];
     if (!mounted || request != _searchRequest) return;
     final activeSites = sites.where((s) => !s.disabled).toList();
 
-    if (activeSites.isEmpty && tvBoxSources.isEmpty) {
+    if (activeSites.isEmpty && tvBoxSources.isEmpty && hikerSources.isEmpty) {
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -126,19 +132,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     await for (final allResults in cmsService.searchAllStream(
       activeSites, searchText,
-      extraSources: [for (final source in tvBoxSources) () => tvBoxService.search(source, searchText)],
+      extraSources: [
+        for (final source in tvBoxSources) () => tvBoxService.search(source, searchText),
+        for (final source in hikerSources) () => hikerService.search(source, searchText),
+      ],
     )) {
       if (!mounted || request != _searchRequest) break;
       final filteredResults = _filterAndSortResults(allResults, searchText);
       
       // 聚合逻辑：按标题、年份和类型（集数）分组
-      final aggregated = <String, List<VideoDetail>>{};
-      for (var result in filteredResults) {
-        final episodic = (result.playGroups.firstOrNull?.urls.length ?? 0) > 1;
-        final key = '${result.title.replaceAll(' ', '')}-${result.year ?? '未知'}-${episodic ? 'tv' : 'movie'}';
-        if (!aggregated.containsKey(key)) aggregated[key] = [];
-        aggregated[key]!.add(result);
-      }
+      final aggregated = _groupResults(filteredResults);
 
       setState(() {
         _results = filteredResults;
@@ -149,9 +152,36 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (mounted && request == _searchRequest) setState(() => _isLoading = false);
   }
 
+  Map<String, List<VideoDetail>> _groupResults(List<VideoDetail> results) {
+    final grouped = <String, List<VideoDetail>>{};
+    final knownKeys = <(String, String), Set<String>>{};
+    String titleOf(VideoDetail video) => video.title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+    String yearOf(VideoDetail video) => video.year?.trim() ?? '';
+    for (final video in results.where((item) => item.playGroups.isNotEmpty)) {
+      final title = titleOf(video);
+      final year = yearOf(video);
+      final type = video.playGroups.first.urls.length > 1 ? 'tv' : 'movie';
+      final key = '$title|$year|$type';
+      knownKeys.putIfAbsent((title, year), () => {}).add(key);
+      knownKeys.putIfAbsent((title, '*'), () => {}).add(key);
+    }
+    for (final video in results) {
+      final title = titleOf(video);
+      final year = yearOf(video);
+      final matches = knownKeys[(title, year.isEmpty ? '*' : year)];
+      final key = video.playGroups.isNotEmpty
+          ? '$title|$year|${video.playGroups.first.urls.length > 1 ? 'tv' : 'movie'}'
+          : matches?.length == 1
+              ? matches!.single
+              : '$title|$year|unknown';
+      grouped.putIfAbsent(key, () => []).add(video);
+    }
+    return grouped;
+  }
+
   List<VideoDetail> _filterAndSortResults(List<VideoDetail> results, String query) {
     final q = query.replaceAll(' ', '').toLowerCase();
-    return results.where((res) => res.isTvBox || res.title.replaceAll(' ', '').toLowerCase().contains(q)).toList()
+    return results.where((res) => res.needsSourceDetail || res.title.replaceAll(' ', '').toLowerCase().contains(q)).toList()
       ..sort((a, b) {
         final aExact = a.title.replaceAll(' ', '').toLowerCase() == q;
         final bExact = b.title.replaceAll(' ', '').toLowerCase() == q;
@@ -479,31 +509,52 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Future<void> _openResult(VideoDetail item, List<VideoDetail>? group) async {
-    if (group != null && group.length > 1 && group.any((video) => video.isTvBox)) {
+    VideoDetail? preferred = group == null && item.isTvBox ? item : null;
+    if (group != null && group.length > 1 && group.any((video) => video.needsSourceDetail)) {
+      final automatic = group.where((video) => !video.isHiker).firstOrNull;
       final chosen = await showModalBottomSheet<VideoDetail>(
         context: context,
         builder: (context) => SafeArea(child: ListView(shrinkWrap: true, children: [
+          if (automatic != null && group.where((video) => !video.isHiker).length > 1)
+            ListTile(
+              leading: const Icon(LucideIcons.zap),
+              title: const Text('自动优选'),
+              onTap: () => Navigator.pop(context, automatic),
+            ),
           for (final video in group)
-            ListTile(title: Text(video.sourceName), onTap: () => Navigator.pop(context, video)),
+            ListTile(
+              title: Text(video.sourceName),
+              onTap: () {
+                preferred = video;
+                Navigator.pop(context, video);
+              },
+            ),
         ])),
       );
       if (chosen == null || !mounted) return;
       item = chosen;
     }
-    if (item.isTvBox) {
-      final sources = await ref.read(tvBoxServiceProvider).sources();
+    if (item.isHiker) {
+      final sources = await ref.read(hikerServiceProvider).sources();
       if (!mounted) return;
       final source = sources.where((source) => source.id == item.source && source.enabled).firstOrNull;
       if (source == null) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('此 TVBox 站源已停用或删除')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('此海阔小程序已停用或删除')));
         return;
       }
       await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => TvBoxVideoPage(source: source, video: item),
+        builder: (_) => HikerVideoPage(source: source, video: item),
       ));
     } else {
       final subject = DoubanSubject(id: '', title: item.title, rate: '0.0', cover: item.poster, year: item.year);
-      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => VideoDetailPage(subject: subject)));
+      final candidates = (group ?? [item]).where((video) => !video.isHiker).toList();
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => VideoDetailPage(
+          subject: subject,
+          searchResults: candidates,
+          preferredSource: preferred,
+        ),
+      ));
     }
   }
 
@@ -513,6 +564,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return MovieCard(
       movie: subject, 
       badge: badge,
+      cover: item.isHiker ? HikerCover(address: item.poster) : null,
       onTap: () => _openResult(item, group),
     );
   }

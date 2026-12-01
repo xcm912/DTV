@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 final videoQualityServiceProvider = Provider((ref) => VideoQualityService());
 
@@ -45,89 +47,82 @@ class VideoQualityInfo {
 
 class VideoQualityService {
   final Dio _dio = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 5),
-    receiveTimeout: const Duration(seconds: 5),
-    sendTimeout: const Duration(seconds: 5),
+    connectTimeout: const Duration(seconds: 4),
+    receiveTimeout: const Duration(seconds: 4),
   ));
 
-  /// 检测视频质量（分辨率、速度、延迟）
-  Future<VideoQualityInfo> detectQuality(String videoUrl) async {
+  Future<VideoQualityInfo> detectQuality(
+    String videoUrl, {
+    Map<String, String> headers = const {},
+  }) async {
+    final token = CancelToken();
+    final timeout = Timer(const Duration(seconds: 4), token.cancel);
+    final clock = Stopwatch()..start();
+    int? firstByte;
     try {
-      // 并发执行 Ping 和 内容质量检测
-      final results = await Future.wait([
-        _measurePingTime(videoUrl),
-        _detectVideoContentQuality(videoUrl),
-      ]);
+      var url = Uri.parse(videoUrl);
+      var quality = '未知';
+      for (var depth = 0; depth < 4; depth++) {
+        final response = await _dio.getUri<ResponseBody>(
+          url,
+          cancelToken: token,
+          options: Options(responseType: ResponseType.stream, headers: headers),
+        );
+        final responseType = response.headers.value(Headers.contentTypeHeader) ?? '';
+        if (responseType.toLowerCase().contains('text/html') ||
+            responseType.toLowerCase().contains('application/json')) {
+          await response.data!.stream.listen(null).cancel();
+          return VideoQualityInfo.error();
+        }
 
-      final pingTime = results[0] as int;
-      final contentInfo = results[1] as Map<String, dynamic>;
-
-      return VideoQualityInfo(
-        quality: contentInfo['quality'] ?? '未知',
-        loadSpeed: contentInfo['loadSpeed'] ?? '未知',
-        pingTime: pingTime,
-      );
-    } catch (e) {
-      return VideoQualityInfo.error();
-    }
-  }
-
-  /// 测量网络延迟（Ping 时间）
-  Future<int> _measurePingTime(String url) async {
-    try {
-      final startTime = DateTime.now();
-      await _dio.head(
-        url,
-        options: Options(
-          followRedirects: true,
-          validateStatus: (status) => status != null && status < 500,
-        ),
-      );
-      final endTime = DateTime.now();
-      return endTime.difference(startTime).inMilliseconds;
-    } catch (e) {
-      return 9999;
-    }
-  }
-
-  Future<Map<String, dynamic>> _detectVideoContentQuality(String videoUrl) async {
-    if (videoUrl.toLowerCase().contains('.m3u8')) {
-      return await _detectM3u8Content(videoUrl);
-    }
-    
-    // 直链视频测速
-    final speed = await _measureDownloadSpeed(videoUrl, maxBytes: 512 * 1024);
-    return {'quality': '未知', 'loadSpeed': speed};
-  }
-
-  Future<Map<String, dynamic>> _detectM3u8Content(String m3u8Url) async {
-    try {
-      final response = await _dio.get(m3u8Url);
-      final content = response.data.toString();
-      
-      // 1. 解析最高分辨率
-      String quality = _parseM3u8Resolution(content);
-      
-      // 2. 处理 Master Playlist (嵌套)
-      final subM3u8 = _extractFirstSubM3u8(content, m3u8Url);
-      if (subM3u8 != null) {
-        final subResult = await _detectM3u8Content(subM3u8);
-        if (subResult['quality'] != '未知') quality = subResult['quality'];
-        return subResult..['quality'] = quality;
+        final bytes = BytesBuilder(copy: false);
+        final phase = Stopwatch()..start();
+        final uri = response.realUri;
+        var playlist = uri.path.toLowerCase().endsWith('.m3u8') ||
+            responseType.toLowerCase().contains('mpegurl');
+        await for (final chunk in response.data!.stream) {
+          if (chunk.isEmpty) continue;
+          firstByte ??= clock.elapsedMilliseconds.clamp(1, 9998);
+          final remaining = 256 * 1024 - bytes.length;
+          bytes.add(chunk.length <= remaining ? chunk : chunk.sublist(0, remaining));
+          if (!playlist && bytes.length >= 10) {
+            final prefix = utf8.decode(bytes.toBytes().take(32).toList(), allowMalformed: true);
+            playlist = prefix.replaceFirst('\uFEFF', '').trimLeft().startsWith('#EXTM3U');
+          }
+          if (bytes.length >= 256 * 1024 ||
+              !playlist && bytes.length >= 96 * 1024 && phase.elapsedMilliseconds >= 300) {
+            break;
+          }
+        }
+        if (bytes.isEmpty) return VideoQualityInfo.error();
+        if (playlist) {
+          final manifest = utf8.decode(bytes.takeBytes(), allowMalformed: true);
+          if (!manifest.trimLeft().startsWith('#EXTM3U')) return VideoQualityInfo.error();
+          final detected = _parseM3u8Resolution(manifest);
+          if (detected != '未知') quality = detected;
+          final media = manifest.split('\n').map((line) => line.trim())
+              .where((line) => line.isNotEmpty && !line.startsWith('#')).firstOrNull;
+          if (media == null) return VideoQualityInfo.error();
+          url = uri.resolve(media);
+          continue;
+        }
+        final speed = bytes.length * 1000 / (1024 * phase.elapsedMilliseconds.clamp(1, 4000));
+        return VideoQualityInfo(
+          quality: quality,
+          loadSpeed: speed >= 1024
+              ? '${(speed / 1024).toStringAsFixed(1)} MB/s'
+              : '${speed.toStringAsFixed(1)} KB/s',
+          pingTime: firstByte!,
+        );
       }
-
-      // 3. 提取 TS 视频流片段并测速
-      final tsUrl = _extractFirstTsUrl(content, m3u8Url);
-      if (tsUrl == null) return {'quality': quality, 'loadSpeed': '未知'};
-
-      final speed = await _measureDownloadSpeed(tsUrl);
-      return {'quality': quality, 'loadSpeed': speed};
-    } catch (e) {
-      return {'quality': '未知', 'loadSpeed': '未知'};
+      return VideoQualityInfo.error();
+    } catch (_) {
+      return VideoQualityInfo.error();
+    } finally {
+      timeout.cancel();
     }
   }
 
-  /// 解析 M3U8 文件中的最高分辨率
   String _parseM3u8Resolution(String m3u8Content) {
     final matches = RegExp(r'RESOLUTION=(\d+)x(\d+)').allMatches(m3u8Content);
     if (matches.isNotEmpty) {
@@ -166,77 +161,5 @@ class VideoQualityService {
     if (bandwidth >= 5000000) return '720p';
     if (bandwidth >= 2000000) return '480p';
     return 'SD';
-  }
-
-  String? _extractFirstSubM3u8(String content, String baseUrl) {
-    final lines = content.split('\n');
-    for (var line in lines) {
-      line = line.trim();
-      if (line.isNotEmpty && !line.startsWith('#') && line.toLowerCase().contains('.m3u8')) {
-        return _resolveUrl(baseUrl, line);
-      }
-    }
-    return null;
-  }
-
-  String? _extractFirstTsUrl(String content, String baseUrl) {
-    final lines = content.split('\n');
-    for (var line in lines) {
-      line = line.trim();
-      if (line.isNotEmpty && !line.startsWith('#')) {
-        if (!line.toLowerCase().contains('.m3u8')) {
-          return _resolveUrl(baseUrl, line);
-        }
-      }
-    }
-    return null;
-  }
-
-  String _resolveUrl(String baseUrl, String relativeUrl) {
-    if (relativeUrl.startsWith('http')) return relativeUrl;
-    final baseUri = Uri.parse(baseUrl);
-    return baseUri.resolve(relativeUrl).toString();
-  }
-
-  /// 真实流式测速
-  Future<String> _measureDownloadSpeed(String url, {int maxBytes = 1024 * 1024}) async {
-    final stopwatch = Stopwatch()..start();
-    int downloadedBytes = 0;
-
-    try {
-      final response = await _dio.get<ResponseBody>(
-        url,
-        options: Options(
-          responseType: ResponseType.stream,
-          followRedirects: true,
-        ),
-      );
-
-      final stream = response.data!.stream;
-      
-      await for (final chunk in stream) {
-        downloadedBytes += chunk.length;
-        // 测速满 1MB 或超过 3.5 秒则停止
-        if (downloadedBytes >= maxBytes || stopwatch.elapsedMilliseconds > 3500) {
-          break;
-        }
-      }
-      stopwatch.stop();
-
-      final durationSec = stopwatch.elapsedMilliseconds / 1000.0;
-      if (durationSec <= 0 || downloadedBytes <= 0) return '未知';
-
-      final speedKBpsValue = (downloadedBytes / 1024) / durationSec;
-
-      if (speedKBpsValue >= 1024) {
-        return '${(speedKBpsValue / 1024).toStringAsFixed(1)} MB/s';
-      } else {
-        return '${speedKBpsValue.toStringAsFixed(1)} KB/s';
-      }
-    } catch (e) {
-      return '未知';
-    } finally {
-      stopwatch.stop();
-    }
   }
 }

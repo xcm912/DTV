@@ -19,8 +19,15 @@ import '../widgets/playback_line_picker.dart';
 
 class VideoDetailPage extends ConsumerStatefulWidget {
   final DoubanSubject subject;
+  final List<VideoDetail> searchResults;
+  final VideoDetail? preferredSource;
 
-  const VideoDetailPage({super.key, required this.subject});
+  const VideoDetailPage({
+    super.key,
+    required this.subject,
+    this.searchResults = const [],
+    this.preferredSource,
+  });
 
   @override
   ConsumerState<VideoDetailPage> createState() => _VideoDetailPageState();
@@ -38,6 +45,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   final List<VideoDetail> _availableSources = [];
   final Map<String, TvBoxSource> _tvBoxSources = {};
   VideoDetail? _currentSource;
+  VideoDetail? _pendingSource;
   int _lineIndex = 0;
   int _sourceRequest = 0;
   Future<TvBoxPlayback>? _tvBoxPlayback;
@@ -48,7 +56,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   SkipConfig _skipConfig = SkipConfig();
 
   // 状态跟踪
-  String _loadingMessage = '';
+  String _loadingMessage = '正在搜索播放源...';
   bool _isSearching = true;
   bool _noSitesConfigured = false;
   bool _isOptimizing = false;
@@ -56,9 +64,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   bool _descending = false;
   bool _isEpisodeSelectorCollapsed = false;
 
-  final Map<String, double> _scoreMap = {};
-  final Map<String, VideoQualityInfo> _qualityInfoMap = {};
-  final Set<String> _testedSources = {};
+  final _scoreMap = <VideoDetail, double>{};
+  final _qualityInfoMap = <VideoDetail, VideoQualityInfo>{};
+  final _testedLines = <VideoDetail, int>{};
+  final _probeQueue = <VideoDetail>[];
+  final _probes = <VideoDetail>{};
+  final _tvBoxDetails = <VideoDetail, Future<VideoDetail>>{};
+  final _resolvedPlayback = <(String, String, String), Future<TvBoxPlayback>>{};
   
   final GlobalKey<EchoVideoPlayerState> _playerKey = GlobalKey<EchoVideoPlayerState>();
 
@@ -108,210 +120,232 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     }
 
     // 2. 正常加载数据
-    _loadData();
+    unawaited(_loadData());
   }
 
-  void _loadData() async {
-    final doubanService = ref.read(doubanServiceProvider);
+  Future<void> _loadData() async {
     final cmsService = ref.read(cmsServiceProvider);
     final configService = ref.read(configServiceProvider);
-
-    setState(() {
-      _loadingMessage = '🔍 正在搜索播放源...';
-    });
-
-    // 如果没有豆瓣 ID，尝试根据标题搜索一个
-    if (_doubanId.isEmpty) {
-      try {
-        final searchResults = await doubanService.search(widget.subject.title);
-        if (searchResults.isNotEmpty) {
-          final targetTitle = widget.subject.title.replaceAll(' ', '').toLowerCase();
-          final bestMatch = searchResults.firstWhere(
-            (s) => s.title.replaceAll(' ', '').toLowerCase() == targetTitle,
-            orElse: () => searchResults.first,
-          );
-          _doubanId = bestMatch.id;
-          debugPrint('🎬 通过搜索找到豆瓣 ID: $_doubanId');
-        }
-      } catch (e) {
-        debugPrint('❌ 搜索豆瓣 ID 失败: $e');
-      }
-    }
-
-    if (_doubanId.isNotEmpty) {
-      doubanService.getDetail(_doubanId).then((val) {
-        if (val == null) {
-          debugPrint('⚠️ 豆瓣详情获取为空: id=$_doubanId');
-        } else {
-          debugPrint('✅ 豆瓣详情获取成功: ${val.title}');
-        }
-        if (mounted) {
-          setState(() {
-            _fullSubject = val;
-            _isDetailLoading = false;
-          });
-        }
-      }).catchError((e) {
-        debugPrint('❌ 豆瓣详情获取失败: $e');
-        if (mounted) setState(() => _isDetailLoading = false);
-      });
-    } else {
-      setState(() => _isDetailLoading = false);
-    }
-
-    final sites = await configService.getSites();
-    final activeSites = sites.where((s) => !s.disabled).toList();
     final tvBox = ref.read(tvBoxServiceProvider);
-    final tvBoxSources = (await tvBox.sources()).where((source) => source.enabled).toList();
+    unawaited(_loadMetadata());
+
+    final cmsSites = configService.getSites().catchError((Object _) => <SiteConfig>[]);
+    final stations = tvBox.sources().catchError((Object _) => <TvBoxSource>[]);
+    final sites = (await cmsSites).where((site) => !site.disabled);
+    final tvBoxSources = (await stations).where((source) => source.enabled);
     if (!mounted) return;
     _tvBoxSources.addEntries(tvBoxSources.map((source) => MapEntry(source.id, source)));
 
-    if (activeSites.isEmpty && tvBoxSources.isEmpty) {
-      if (mounted) {
-        setState(() {
-          _isSearching = false;
-          _noSitesConfigured = true;
-          _loadingMessage = '❌ 未配置有效视频源';
-        });
+    final initial = widget.searchResults.where(
+      (video) => !video.isTvBox || _tvBoxSources.containsKey(video.source),
+    ).toList();
+    _addSources(initial);
+    final preferred = widget.preferredSource;
+    if (preferred != null) {
+      if (initial.contains(preferred)) {
+        unawaited(_switchSource(preferred));
+      } else {
+        _showSourceError(const FormatException('此 TVBox 站源已停用或删除'));
       }
-      return;
     }
+    _queueProbes(initial);
 
-    setState(() {
-      _noSitesConfigured = false;
-    });
-
-    final Set<String> processedKeys = {};
-    
+    final searched = initial.map((video) => video.source).toSet();
+    final pendingSites = sites.where((site) => !searched.contains(site.key)).toList();
+    final pendingTvBox = tvBoxSources.where((source) => !searched.contains(source.id));
+    final title = _normalizeTitle(widget.subject.title);
     await for (final results in cmsService.searchAllStream(
-      activeSites, widget.subject.title,
-      extraSources: [for (final source in tvBoxSources) () => tvBox.search(source, widget.subject.title)],
+      pendingSites,
+      widget.subject.title,
+      extraSources: [
+        for (final source in pendingTvBox)
+          () => tvBox.search(source, widget.subject.title),
+      ],
     )) {
-      if (!mounted) break;
-
-      final List<VideoDetail> newlyFound = [];
-      
-      for (var res in results) {
-        final sTitle = res.title.replaceAll(' ', '').toLowerCase();
-        final tTitle = widget.subject.title.replaceAll(' ', '').toLowerCase();
-        if (sTitle.isNotEmpty && (sTitle.contains(tTitle) || tTitle.contains(sTitle))) {
-          final key = '${res.source}-${res.id}';
-          if (!processedKeys.contains(key)) {
-            processedKeys.add(key);
-            newlyFound.add(res);
-          }
-        }
-      }
-
-      if (mounted && newlyFound.isNotEmpty) {
-        setState(() {
-          _availableSources.addAll(newlyFound);
-          _noSitesConfigured = false;
-        });
-
-        if (!_hasTriggeredInitialInit && _currentSource == null) {
-          _hasTriggeredInitialInit = true;
-          _startDynamicInitialization();
-        }
-
-        if (!_isOptimizing) {
-          _optimizeBestSource(newlyFound);
-        }
-      }
+      if (!mounted) return;
+      final added = _addSources(results.where((video) {
+        final candidate = _normalizeTitle(video.title);
+        final year = widget.subject.year;
+        return !video.isHiker && candidate.isNotEmpty &&
+            (candidate.contains(title) || title.contains(candidate)) &&
+            (year == null || year.isEmpty || video.year == null ||
+              video.year!.isEmpty || video.year == year);
+      }));
+      _queueProbes(added);
     }
-
-    if (mounted) setState(() => _isSearching = false);
+    if (!mounted) return;
+    setState(() {
+      _isSearching = false;
+      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && initial.isEmpty;
+      if (_availableSources.isEmpty) {
+        _loadingMessage = _noSitesConfigured ? '未配置有效视频源' : '未搜到可用资源';
+      }
+    });
   }
 
-  /// 动态轮询初始化：等待最佳时机启动播放器
+  static String _normalizeTitle(String title) =>
+      title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+
+  Future<void> _loadMetadata() async {
+    final service = ref.read(doubanServiceProvider);
+    try {
+      if (_doubanId.isEmpty) {
+        final results = await service.search(widget.subject.title);
+        if (!mounted) return;
+        final normalized = _normalizeTitle(widget.subject.title);
+        _doubanId = results.where((item) => _normalizeTitle(item.title) == normalized)
+            .firstOrNull?.id ?? '';
+      }
+      if (_doubanId.isNotEmpty) {
+        final metadata = await service.getDetail(_doubanId);
+        if (mounted) setState(() => _fullSubject = metadata);
+      }
+    } catch (error) {
+      debugPrint('豆瓣资料读取失败: $error');
+    } finally {
+      if (mounted) setState(() => _isDetailLoading = false);
+    }
+  }
+
+  List<VideoDetail> _addSources(Iterable<VideoDetail> sources) {
+    final seen = _availableSources.toSet();
+    final added = sources.where(seen.add).toList();
+    if (added.isEmpty) return added;
+    setState(() => _availableSources.addAll(added));
+    if (!_hasTriggeredInitialInit) {
+      _hasTriggeredInitialInit = true;
+      unawaited(_startDynamicInitialization());
+    }
+    return added;
+  }
+
   Future<void> _startDynamicInitialization() async {
-    int tick = 0;
-    const int maxTicks = 20; // 约 4 秒
-
-    while (tick < maxTicks) {
-      if (!mounted || _currentSource != null || _sourceRequest != 0) return;
-
-      final bool hasHighQualitySource = _scoreMap.values.any((score) => score >= 90);
-      final cmsCount = _availableSources.where((source) => !source.isTvBox).length;
-      final bool hasEnoughSamples = _testedSources.length >= 3 || _testedSources.length >= cmsCount;
-      final bool isSearchDone = !_isSearching;
-
-      if (hasHighQualitySource || (isSearchDone && hasEnoughSamples) || tick >= 15) {
+    const interval = Duration(milliseconds: 150);
+    for (var tick = 0; tick < 20; tick++) {
+      if (!mounted || _sourceRequest != 0 || _currentSource != null) return;
+      if (!_isSearching &&
+          (_availableSources.length == 1 || _probes.isEmpty && _probeQueue.isEmpty)) {
         break;
       }
-
-      await Future.delayed(const Duration(milliseconds: 200));
-      tick++;
+      await Future<void>.delayed(interval);
     }
+    if (!mounted || _sourceRequest != 0 || _currentSource != null) return;
+    final ranked = List<VideoDetail>.of(_availableSources)
+      ..sort((a, b) => (_scoreMap[b] ?? -1).compareTo(_scoreMap[a] ?? -1));
+    final prepared = [
+      for (final video in ranked)
+        if (video.playGroups.isNotEmpty && _qualityInfoMap[video]?.hasError != true)
+          video,
+    ];
+    final candidates = {...prepared, ...ranked};
+    for (final source in candidates) {
+      if (!mounted || _sourceRequest != 0 || _currentSource != null) return;
+      if (await _switchSource(source, automatic: true)) return;
+    }
+    if (mounted && _sourceRequest == 0) {
+      setState(() => _loadingMessage = '没有可用线路，请在源站中重试');
+    }
+  }
 
-    if (mounted && _availableSources.isNotEmpty && _currentSource == null) {
-      final cmsSources = _availableSources.where((source) => !source.isTvBox).toList();
-      if (cmsSources.isEmpty) {
-        for (final source in List.of(_availableSources)) {
-          if (!mounted || _currentSource != null || _sourceRequest != 0) break;
-          if (await _switchSource(source, automatic: true)) break;
-        }
-        if (mounted && _currentSource == null && _sourceRequest == 0) {
-          setState(() => _loadingMessage = '请在源站中选择可用线路');
-        }
-        return;
+  void _queueProbes(Iterable<VideoDetail> sources, {bool refresh = false}) {
+    for (final source in sources) {
+      if (_probes.contains(source) || _probeQueue.contains(source) ||
+          !refresh && _qualityInfoMap.containsKey(source)) {
+        continue;
       }
-      setState(() {
-        _loadingMessage = '⚡ 正在优选最佳线路...';
-      });
+      if (refresh) {
+        _qualityInfoMap.remove(source);
+        _scoreMap.remove(source);
+      }
+      _probeQueue.add(source);
+    }
+    while (_probes.length < 3 && _probeQueue.isNotEmpty) {
+      final hasTvBoxProbe = _probes.any((source) => source.isTvBox);
+      final index = _probeQueue.indexWhere((source) => source.isTvBox != hasTvBoxProbe);
+      final source = _probeQueue.removeAt(index < 0 ? 0 : index);
+      _probes.add(source);
+      unawaited(_runProbe(source));
+    }
+    setState(() => _isOptimizing = _probes.isNotEmpty);
+  }
 
-      final optimizer = ref.read(sourceOptimizerServiceProvider);
-      final result = await optimizer.selectBestSource(cmsSources, cachedQualityInfo: _qualityInfoMap);
-      
+  Future<void> _runProbe(VideoDetail source) async {
+    var quality = VideoQualityInfo.error();
+    try {
+      final detail = source.isTvBox ? await _getTvBoxDetail(source) : source;
+      if (!mounted) return;
+      final service = ref.read(videoQualityServiceProvider);
+      for (var lineIndex = 0; lineIndex < detail.playGroups.length; lineIndex++) {
+        final group = detail.playGroups[lineIndex];
+        if (group.urls.isEmpty) continue;
+        final episode = _currentEpisodeIndex >= 0 && _currentEpisodeIndex < group.urls.length
+            ? _currentEpisodeIndex : 0;
+        try {
+          final playback = source.isTvBox
+              ? await _resolveTvBox(detail, group, episode)
+              : (url: Uri.parse(group.urls[episode]), headers: const <String, String>{});
+          if (!mounted) return;
+          quality = await service.detectQuality(playback.url.toString(), headers: playback.headers);
+          if (!quality.hasError) {
+            _testedLines[source] = lineIndex;
+            break;
+          }
+        } catch (_) {
+          if (!mounted) return;
+        }
+      }
+    } catch (_) {
+      // A failed probe stays visible in the source list and can be retried.
+    } finally {
       if (mounted) {
-        VideoDetail best = result.bestSource;
-        if (_currentSource != null || _sourceRequest != 0 || best.playGroups.isEmpty || best.playGroups.first.urls.isEmpty) return;
-        setState(() {
-          _currentSource = best;
-          _boundEpisodeIndex(best);
-          _qualityInfoMap.addAll(result.qualityInfoMap);
-          _scoreMap.addAll(result.scoreMap);
-          _loadingMessage = '🎬 正在准备播放...';
-        });
-
-        // 异步抓取更完整的详情（如完整播放列表），不阻塞 UI 但确保播放前数据最新
-        await _fetchFullDetail(best);
-        if (!mounted || _currentSource != best) return;
-        
-        _loadSkipConfig();
-        _handlePlayAction(_currentEpisodeIndex, resumePosition: _initialResumePosition);
+        _probes.remove(source);
+        _qualityInfoMap[source] = quality;
+        final scores = ref.read(sourceOptimizerServiceProvider).scores(_qualityInfoMap);
+        _scoreMap
+          ..clear()
+          ..addAll(scores);
+        _queueProbes(const []);
       }
     }
   }
 
-  Future<void> _optimizeBestSource(List<VideoDetail> sources) async {
-    final queue = sources.where((source) => !source.isTvBox).toList();
-    if (queue.isEmpty || _isOptimizing) return;
-    setState(() => _isOptimizing = true);
-    
-    final qualityService = ref.read(videoQualityServiceProvider);
-    int currentIndex = 0;
-    const int maxConcurrent = 3;
-
-    Future<void> worker() async {
-      while (currentIndex < queue.length) {
-        final source = queue[currentIndex++];
-        final key = '${source.source}-${source.id}';
-        if (_qualityInfoMap.containsKey(key) && !_qualityInfoMap[key]!.hasError) continue;
-        
-        final urls = source.playGroups.first.urls;
-        final quality = await qualityService.detectQuality(urls[urls.length > 1 ? 1 : 0]);
-        if (mounted) {
-          setState(() {
-            _qualityInfoMap[key] = quality;
-            _testedSources.add(key);
-          });
-        }
+  Future<VideoDetail> _getTvBoxDetail(VideoDetail video) async {
+    final station = _tvBoxSources[video.source];
+    if (station == null) throw const FormatException('此 TVBox 站源已停用或删除');
+    final pending = _tvBoxDetails.putIfAbsent(
+      video, () => ref.read(tvBoxServiceProvider).detail(station, video),
+    );
+    try {
+      final detail = await pending;
+      if (detail.playGroups.isEmpty) {
+        throw const FormatException('此站源没有可用的播放线路');
       }
+      final index = _availableSources.indexOf(video);
+      if (mounted && index >= 0 && !identical(_availableSources[index], detail)) {
+        setState(() => _availableSources[index] = detail);
+      }
+      return detail;
+    } catch (_) {
+      if (identical(_tvBoxDetails[video], pending)) _tvBoxDetails.remove(video);
+      if (video.playGroups.isNotEmpty) return video;
+      rethrow;
     }
+  }
 
-    await Future.wait(List.generate(queue.length < maxConcurrent ? queue.length : maxConcurrent, (_) => worker()));
-    if (mounted) setState(() => _isOptimizing = false);
+  Future<TvBoxPlayback> _resolveTvBox(VideoDetail video, PlayGroup group, int episode) async {
+    final station = _tvBoxSources[video.source];
+    if (station == null) throw const FormatException('此 TVBox 站源已停用或删除');
+    final id = group.urls[episode];
+    final key = (video.source, group.name, id);
+    final pending = _resolvedPlayback.putIfAbsent(
+      key, () => ref.read(tvBoxServiceProvider).resolve(station, group.name, id),
+    );
+    try {
+      return await pending;
+    } catch (_) {
+      if (identical(_resolvedPlayback[key], pending)) _resolvedPlayback.remove(key);
+      rethrow;
+    }
   }
 
   void _handlePlayAction(int index, {double? resumePosition}) {
@@ -333,41 +367,48 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   Future<bool> _switchSource(VideoDetail source, {bool automatic = false}) async {
     final request = automatic ? _sourceRequest : ++_sourceRequest;
-    var newSource = source;
-    if (source.isTvBox) {
-      try {
-        final tvBoxSource = _tvBoxSources[source.source]!;
-        newSource = await ref.read(tvBoxServiceProvider).detail(tvBoxSource, source);
-        if (newSource.playGroups.isEmpty) throw const FormatException('此站源没有可用的播放线路');
-      } catch (error) {
-        if (mounted && request == _sourceRequest && !automatic) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
-        }
-        return false;
+    if (!automatic) {
+      _tabController.animateTo(0);
+      setState(() => _pendingSource = source);
+    }
+    try {
+      final detail = source.isTvBox ? await _getTvBoxDetail(source) : source;
+      if (!mounted || request != _sourceRequest) return false;
+      final line = _testedLines[source] ?? detail.playGroups.indexWhere((group) => group.urls.isNotEmpty);
+      if (line < 0 || line >= detail.playGroups.length) {
+        throw const FormatException('此站源没有可用的播放线路');
+      }
+      setState(() {
+        _currentSource = detail;
+        _lineIndex = line;
+        _boundEpisodeIndex(detail);
+        _prepareTvBoxPlayback();
+      });
+      if (!detail.isTvBox) unawaited(_fetchFullDetail(detail));
+      _loadSkipConfig();
+      return true;
+    } catch (error) {
+      if (mounted && request == _sourceRequest && !automatic) _showSourceError(error);
+      return false;
+    } finally {
+      if (mounted && !automatic && request == _sourceRequest) {
+        setState(() => _pendingSource = null);
       }
     }
-    if (!mounted || request != _sourceRequest || newSource.playGroups.isEmpty) return false;
-    setState(() {
-      _currentSource = newSource;
-      _lineIndex = 0;
-      _boundEpisodeIndex(newSource);
-      _prepareTvBoxPlayback();
-    });
-    if (!newSource.isTvBox) unawaited(_fetchFullDetail(newSource));
-    _loadSkipConfig();
-    if (!automatic) _tabController.animateTo(0);
-    return true;
+  }
+
+  void _showSourceError(Object error) {
+    final message = error is FormatException ? error.message : '站源加载失败，请重试';
+    setState(() => _loadingMessage = message);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _prepareTvBoxPlayback() {
     _tvBoxPlayback = null;
     final source = _currentSource;
-    if (source == null || !source.isTvBox) return;
-    final group = _selectedLine!;
-    final playback = ref.read(tvBoxServiceProvider).resolve(
-      _tvBoxSources[source.source]!, group.name, group.urls[_currentEpisodeIndex],
-    );
-    // A newer selection may replace this future before its widget builds.
+    final group = _selectedLine;
+    if (source == null || !source.isTvBox || group == null) return;
+    final playback = _resolveTvBox(source, group, _currentEpisodeIndex);
     unawaited(playback.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
     _tvBoxPlayback = playback;
   }
@@ -576,12 +617,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (_isSearching) ...[
+                if (_isSearching || _pendingSource != null || _isOptimizing) ...[
                   const CircularProgressIndicator(color: Colors.white),
                   const SizedBox(height: 16),
                 ],
                 Text(
-                  _loadingMessage,
+                  _pendingSource == null ? _loadingMessage : '正在加载 ${_pendingSource!.sourceName}...',
                   style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.bold),
                 ),
               ],
@@ -631,6 +672,19 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               },
             )
           : player(group.urls[episode], const {});
+    }
+    if (_pendingSource != null && _currentSource != null) {
+      content = Stack(
+        fit: StackFit.expand,
+        children: [
+          content,
+          Positioned(
+            top: 12,
+            left: 12,
+            child: Chip(label: Text('正在加载 ${_pendingSource!.sourceName}...')),
+          ),
+        ],
+      );
     }
 
     final screenWidth = MediaQuery.of(context).size.width;
@@ -939,18 +993,19 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     }
     final currentSource = _currentSource;
     final otherSources = _availableSources.where((s) => s != currentSource).toList();
-    otherSources.sort((a, b) => (_scoreMap['${b.source}-${b.id}'] ?? -1.0).compareTo(_scoreMap['${a.source}-${a.id}'] ?? -1.0));
+    otherSources.sort((a, b) => (_scoreMap[b] ?? -1.0).compareTo(_scoreMap[a] ?? -1.0));
     return Column(
       children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(statusText, style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6))), GestureDetector(onTap: () => _optimizeBestSource(_availableSources), child: MouseRegion(cursor: SystemMouseCursors.click, child: Row(children: [Icon(LucideIcons.refreshCw, size: 12, color: theme.colorScheme.primary), const SizedBox(width: 4), Text('重新测速', style: TextStyle(fontSize: 11, color: theme.colorScheme.primary, fontWeight: FontWeight.bold))])))])),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(statusText, style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6))), GestureDetector(onTap: () => _queueProbes(_availableSources, refresh: true), child: MouseRegion(cursor: SystemMouseCursors.click, child: Row(children: [Icon(LucideIcons.refreshCw, size: 12, color: theme.colorScheme.primary), const SizedBox(width: 4), Text('重新测速', style: TextStyle(fontSize: 11, color: theme.colorScheme.primary, fontWeight: FontWeight.bold))])))])),
         Expanded(child: ListView(padding: const EdgeInsets.all(12), children: [if (currentSource != null) ...[_buildSourceCard(theme, currentSource, isSelected: true), if (otherSources.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8), child: Row(children: [Expanded(child: Divider(color: theme.dividerColor)), const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('优选推荐', style: TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold))), Expanded(child: Divider(color: theme.dividerColor))]))], ...otherSources.map((res) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _buildSourceCard(theme, res, isSelected: false)))]))
       ],
     );
   }
 
   Widget _buildSourceCard(ThemeData theme, VideoDetail res, {required bool isSelected}) {
-    final quality = _qualityInfoMap['${res.source}-${res.id}'];
-    final score = _scoreMap['${res.source}-${res.id}'];
+    final quality = _qualityInfoMap[res];
+    final score = _scoreMap[res];
+    final testing = _probes.contains(res) || _probeQueue.contains(res);
     return InkWell(
       onTap: () => _switchSource(res),
       borderRadius: BorderRadius.circular(12),
@@ -968,7 +1023,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               Text(res.playGroups.isEmpty ? 'TVBox · 选择后加载选集' : '${res.playGroups.first.urls.length} 集', style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6), fontWeight: FontWeight.w500)),
               const SizedBox(width: 16),
               if (quality != null && !quality.hasError) ...[_buildStatItem(LucideIcons.gauge, quality.loadSpeed, Colors.green), const SizedBox(width: 16), _buildStatItem(LucideIcons.activity, '${quality.pingTime}ms', Colors.orange)]
-              else if (!res.isTvBox) ...[_buildStatItem(LucideIcons.gauge, _isOptimizing ? '测速中' : '未知', Colors.green), const SizedBox(width: 16), _buildStatItem(LucideIcons.activity, _isOptimizing ? '测速中' : '未知', Colors.orange)],
+              else _buildStatItem(LucideIcons.gauge, testing ? '测速中' : quality?.hasError == true ? '测速失败' : '待测速', Colors.green),
             ]),
           ],
         ),

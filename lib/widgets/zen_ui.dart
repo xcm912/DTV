@@ -306,8 +306,9 @@ class MovieCard extends ConsumerWidget {
   final VoidCallback onTap;
   final String? badge;
   final String? subtitle;
+  final Widget? cover;
 
-  const MovieCard({super.key, required this.movie, required this.onTap, this.badge, this.subtitle});
+  const MovieCard({super.key, required this.movie, required this.onTap, this.badge, this.subtitle, this.cover});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -322,7 +323,7 @@ class MovieCard extends ConsumerWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: CoverImage(imageUrl: movie.cover),
+                child: cover ?? CoverImage(imageUrl: movie.cover),
               ),
               if (badge != null)
                 Positioned(

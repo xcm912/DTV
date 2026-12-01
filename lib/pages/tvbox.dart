@@ -8,6 +8,7 @@ import '../models/movie.dart';
 import '../services/tvbox_service.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
+import 'hiker.dart';
 import 'play.dart';
 
 class EnhancedSourcesPage extends StatelessWidget {
@@ -24,6 +25,12 @@ class EnhancedSourcesPage extends StatelessWidget {
           title: const Text('TVBox 站源'),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, const TvBoxSourcesPage()),
+        ),
+        ListTile(
+          leading: const Icon(LucideIcons.layers),
+          title: const Text('海阔小程序'),
+          trailing: const Icon(LucideIcons.chevronRight),
+          onTap: () => _open(context, const HikerSourcesPage()),
         ),
       ],
     ),
