@@ -84,6 +84,27 @@ void main() {
   });
 
   testWidgets(
+    'iOS escapes a stalled HLS proxy without waiting for a platform error',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const origin = 'https://example.test/master.m3u8';
+      await showPlayer(tester, origin);
+      expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+      await tester.pump(const Duration(seconds: 3));
+      expect(video.sources.map((item) => item.uri), [
+        'http://127.0.0.1:1234/proxy/index.m3u8',
+        origin,
+      ]);
+      video.ready(1);
+      await tester.pump();
+      expect(find.byType(Chewie), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
+  testWidgets(
     'switching source discards the pending player and buffering can recover',
     (tester) async {
       const first = 'https://example.test/first.mp4';

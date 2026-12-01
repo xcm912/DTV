@@ -1,11 +1,17 @@
 import 'package:echotv/models/movie.dart';
 import 'package:echotv/models/site.dart';
+import 'package:echotv/pages/search.dart';
 import 'package:echotv/pages/tvbox.dart';
 import 'package:echotv/pages/video_detail.dart';
 import 'package:echotv/services/douban_service.dart';
+import 'package:echotv/services/cms_service.dart';
+import 'package:echotv/services/config_service.dart';
 import 'package:echotv/services/tvbox_service.dart';
+import 'package:echotv/services/video_quality_service.dart';
+import 'package:echotv/widgets/video_player.dart';
 import 'package:echotv/widgets/zen_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -61,6 +67,47 @@ void main() {
     expect(first.dy, second.dy);
     expect(second.dx, greaterThan(first.dx));
   });
+
+  for (final manual in [true, false]) {
+    testWidgets('search opens the ${manual ? 'selected' : 'fastest'} TVBox source', (tester) async {
+      final quality = _FixtureQuality();
+      var resolutions = 0;
+      tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+        'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+        (_) async => const StandardMessageCodec().encodeMessage([null]),
+      );
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, onResolve: () => resolutions++)),
+          doubanServiceProvider.overrideWith(_FixtureDouban.new),
+          configServiceProvider.overrideWithValue(_FixtureConfig()),
+          cmsServiceProvider.overrideWith(_FixtureCms.new),
+          videoQualityServiceProvider.overrideWithValue(quality),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: NoSplash.splashFactory),
+          home: const SearchPage(),
+        ),
+      ));
+      await tester.enterText(find.byType(TextField), '测试影片');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(find.byType(MovieCard), findsOneWidget);
+      await tester.tap(find.byType(MovieCard));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(manual ? '测试 TVBox 站' : '自动优选'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final player = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
+      expect(player.url, 'https://fixture.test/tvbox.mp4');
+      expect(player.httpHeaders['referer'], 'https://fixture.test/');
+      expect(quality.measured, containsAll(['https://fixture.test/tvbox.mp4', 'https://fixture.test/cms.mp4']));
+      expect(resolutions, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 }
 
 const _source = TvBoxSource('local', '测试 TVBox 站', 'fixture.py', true);
@@ -73,7 +120,9 @@ class _FixtureDouban extends DoubanService {
 }
 
 class _FixtureTvBox extends TvBoxService {
-  _FixtureTvBox(super.ref);
+  _FixtureTvBox(super.ref, {this.onResolve});
+
+  final void Function()? onResolve;
 
   @override
   Future<List<TvBoxSource>> sources() async => [_source];
@@ -84,6 +133,13 @@ class _FixtureTvBox extends TvBoxService {
     String flag,
     String id,
   ) async {
+    if (onResolve != null) {
+      onResolve!();
+      return (
+        url: Uri.parse('https://fixture.test/tvbox.mp4'),
+        headers: {'referer': 'https://fixture.test/'},
+      );
+    }
     throw const FormatException('离线测试');
   }
 
@@ -122,5 +178,40 @@ class _FixtureTvBox extends TvBoxService {
       },
       _ => {},
     };
+  }
+}
+
+class _FixtureConfig extends ConfigService {
+  @override
+  Future<List<SiteConfig>> getSites() async => [
+    SiteConfig(key: 'fixture-cms', name: '测试 CMS', api: 'https://fixture.test'),
+  ];
+}
+
+class _FixtureCms extends CmsService {
+  _FixtureCms(super.ref);
+
+  @override
+  Future<List<VideoDetail>> search(SiteConfig site, String query, {int page = 1}) async => [
+    VideoDetail(
+      id: 'cms-video', title: '测试影片', year: '2025', poster: '',
+      source: site.key, sourceName: site.name,
+      playGroups: [PlayGroup(
+        name: 'CMS', urls: ['https://fixture.test/cms.mp4', 'https://fixture.test/episode2.mp4'],
+        titles: ['第 1 集', '第 2 集'],
+      )],
+    ),
+  ];
+}
+
+class _FixtureQuality extends VideoQualityService {
+  final measured = <String>[];
+
+  @override
+  Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}}) async {
+    measured.add(url);
+    final tvbox = url.endsWith('/tvbox.mp4');
+    if (tvbox) expect(headers['referer'], 'https://fixture.test/');
+    return VideoQualityInfo(quality: '未知', loadSpeed: tvbox ? '900 KB/s' : '120 KB/s', pingTime: 100);
   }
 }

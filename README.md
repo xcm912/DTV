@@ -60,19 +60,19 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 并延续其 **Zen-iOS 
 
 ## 🚀 快速开始
 
-### 开发者准备
-- 安装最新稳定版 Flutter SDK。
-- 配置对应平台的编译环境（Xcode, Android Studio, Visual Studio 等）。
+### 从源码运行
 
-### 编译运行
+将源码包解压后进入包含 `pubspec.yaml` 的目录。项目 CI 使用 Flutter 3.41.4。Android 构建需要 Android SDK、NDK 与 CMake 3.22.1，iOS 需要 macOS、Xcode 和 CocoaPods，Windows 需要 Visual Studio 的「使用 C++ 的桌面开发」工作负载。
+
 ```bash
-# 1. 克隆仓库
-git clone https://github.com/xcm912/DTV.git
+flutter pub get --enforce-lockfile
+flutter test
+```
 
-# 2. 安装依赖
-flutter pub get
+iOS 可在 macOS 上从项目目录运行 `bash scripts/build_ios_ipa.sh`，生成未签名 IPA。Android 和 Windows 的 Python 运行环境打包及应用构建命令见 [构建工作流](.github/workflows/release.yml)。海阔小程序的 QuickJS 源码和许可证位于 `native/hiker_js/`，由对应平台的构建配置编译。
 
-# 3. 启动应用
+### 在开发环境启动
+```bash
 flutter run
 ```
 
