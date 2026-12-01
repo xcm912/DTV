@@ -102,7 +102,7 @@ class _EchoTVAppState extends ConsumerState<EchoTVApp> with WindowListener, Tray
   void initState() {
     super.initState();
     if (_isDesktop) {
-      windowManager.setPreventClose(true);
+      if (!Platform.isWindows) windowManager.setPreventClose(true);
       windowManager.addListener(this);
       trayManager.addListener(this);
       _initTray();

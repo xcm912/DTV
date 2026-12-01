@@ -120,6 +120,7 @@ void main() {
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       var fullScreen = false;
       final transitions = <bool>[];
+      final captionActions = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('window_manager'),
         (call) async {
@@ -127,6 +128,9 @@ void main() {
           if (call.method == 'setFullScreen') {
             fullScreen = call.arguments['isFullScreen'] as bool;
             transitions.add(fullScreen);
+          }
+          if (call.method == 'minimize' || call.method == 'close') {
+            captionActions.add(call.method);
           }
           return null;
         },
@@ -144,7 +148,8 @@ void main() {
         chewie.enterFullScreen();
         await tester.pumpAndSettle();
         expect(find.byType(WindowsFullscreenVideo), findsOneWidget);
-        expect(find.byIcon(LucideIcons.maximize), findsNothing);
+        expect(find.byIcon(LucideIcons.minus), findsNothing);
+        expect(find.byIcon(LucideIcons.square), findsNothing);
         expect(fullScreen, isTrue);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
@@ -154,13 +159,16 @@ void main() {
 
       await visitFullscreen();
       expect(transitions, [true, false]);
-      await tester.tap(find.byIcon(LucideIcons.maximize));
+      await tester.tap(find.byIcon(LucideIcons.square));
       await tester.pumpAndSettle();
       await visitFullscreen();
       expect(transitions, [true, false, true]);
-      await tester.tap(find.byIcon(LucideIcons.minimize));
+      await tester.tap(find.byIcon(LucideIcons.copy));
       await tester.pumpAndSettle();
       expect(transitions, [true, false, true, false]);
+      await tester.tap(find.byIcon(LucideIcons.minus));
+      await tester.tap(find.byIcon(LucideIcons.x));
+      expect(captionActions, ['minimize', 'close']);
       await tester.pumpWidget(const SizedBox.shrink());
       debugDefaultTargetPlatformOverride = null;
     },

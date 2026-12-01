@@ -50,8 +50,6 @@ class SpiderHost:
 
     def invoke(self, request):
         operation = request['operation']
-        if operation == 'ping':
-            return {}
         identity = request.get('source', '')
         if not re.fullmatch('[a-f0-9]{64}', identity):
             raise ValueError('无效的站源标识')
@@ -110,27 +108,34 @@ class SpiderHost:
 def start():
     import dart_bridge
 
-    host = SpiderHost(os.environ['DTV_TVBOX_SOURCES'])
     port = int(os.environ['DTV_TVBOX_PORT'])
-    requests = Queue(maxsize=24)
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        host = SpiderHost(os.environ['DTV_TVBOX_SOURCES'])
+        requests = Queue(maxsize=24)
 
-    def enqueue(payload):
-        try:
-            request = json.loads(payload)
-            if not isinstance(request.get('id'), int):
+        def enqueue(payload):
+            try:
+                request = json.loads(payload)
+                if not isinstance(request.get('id'), int):
+                    return
+            except (UnicodeError, ValueError, AttributeError):
                 return
-        except (UnicodeError, ValueError, AttributeError):
-            return
-        try:
-            requests.put_nowait(request)
-        except Full:
-            reply = {'id': request['id'], 'error': '站源任务较多，请稍后重试'}
-            dart_bridge.send_bytes(port, json.dumps(reply).encode('utf-8'))
+            try:
+                requests.put_nowait(request)
+            except Full:
+                reply = {'id': request['id'], 'error': '站源任务较多，请稍后重试'}
+                dart_bridge.send_bytes(port, json.dumps(reply).encode('utf-8'))
 
-    dart_bridge.set_enqueue_handler_func(port, enqueue)
-    while True:
-        dart_bridge.send_bytes(port, host.reply(requests.get()))
+        # Serious Python supplies the app directory on sys.path. Its embedded
+        # entry point is evaluated in __main__ without defining __file__.
+        dart_bridge.set_enqueue_handler_func(port, enqueue)
+        dart_bridge.send_bytes(port, b'{"ready":true}')
+        while True:
+            dart_bridge.send_bytes(port, host.reply(requests.get()))
+    except Exception as error:
+        message = str(error) or type(error).__name__
+        dart_bridge.send_bytes(port, json.dumps({'runtimeError': message[:500]}).encode('utf-8'))
+        raise
 
 
 if __name__ == '__main__':

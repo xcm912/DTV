@@ -63,6 +63,7 @@ class TvBoxService {
   final _pending = <int, Completer<Map<String, dynamic>>>{};
   PythonBridge? _bridge;
   Future<void>? _startup;
+  Completer<Object?>? _ready;
   int _nextId = 0;
   bool _closed = false;
 
@@ -268,21 +269,37 @@ class TvBoxService {
     if (_closed) throw StateError('TVBox 站源已关闭');
     final bridge = PythonBridge();
     _bridge = bridge;
-    bridge.messages.listen(_receive);
+    final ready = Completer<Object?>();
+    _ready = ready;
+    bridge.messages.listen((bytes) {
+      if (identical(bridge, _bridge)) _receive(bytes);
+    });
     try {
       final app = await SeriousPython.prepareApp();
+      final entry = '$app${Platform.pathSeparator}main.py';
+      if (!await File(entry).exists()) {
+        throw const FormatException('安装包缺少 TVBox 运行组件');
+      }
+      if (_closed) throw StateError('TVBox 站源已关闭');
       final error = await SeriousPython.runProgram(
-        '$app${Platform.pathSeparator}main.py',
+        entry,
         environmentVariables: {
           'DTV_TVBOX_PORT': '${bridge.port}',
           'DTV_TVBOX_SOURCES': root.path,
         },
       );
-      if (error != null) throw StateError(error);
-      await _send('ping', '', const [], starting: true);
+      if (error != null) throw FormatException('TVBox 运行环境启动失败：$error');
+      final failure = await ready.future.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () =>
+            throw const FormatException('TVBox 运行环境启动超时，请重启 DTV 后重试'),
+      );
+      if (failure != null) throw failure;
     } catch (error) {
       _stop(error);
       rethrow;
+    } finally {
+      _ready = null;
     }
   }
 
@@ -292,21 +309,29 @@ class TvBoxService {
     List<dynamic> args = const [],
   ]) async {
     if (_closed || !supported) throw StateError('当前平台无法运行 TVBox 站源');
-    await (_startup ??= _start());
+    final startup = _startup ??= _start();
+    try {
+      await startup;
+    } catch (_) {
+      if (identical(_startup, startup)) _startup = null;
+      rethrow;
+    }
     return _send(operation, source, args);
   }
 
   Future<Map<String, dynamic>> _send(
     String operation,
     String source,
-    List<dynamic> args, {
-    bool starting = false,
-  }) async {
+    List<dynamic> args,
+  ) async {
     final id = _nextId++;
     final completer = Completer<Map<String, dynamic>>();
     _pending[id] = completer;
     // Install timeout/error handling before waiting for the native dispatcher.
-    final reply = completer.future.timeout(const Duration(seconds: 45));
+    final reply = completer.future.timeout(
+      const Duration(seconds: 45),
+      onTimeout: () => throw const FormatException('站源响应超时，请稍后重试'),
+    );
     final bytes = Uint8List.fromList(
       utf8.encode(
         jsonEncode({
@@ -317,18 +342,10 @@ class TvBoxService {
         }),
       ),
     );
-    if (!(_bridge?.send(bytes) ?? false)) {
-      if (starting) {
-        Timer.periodic(const Duration(milliseconds: 100), (timer) {
-          if (!_pending.containsKey(id) || (_bridge?.send(bytes) ?? false)) {
-            timer.cancel();
-          }
-        });
-      } else {
-        completer.completeError(StateError('Python 站源运行时未就绪'));
-      }
-    }
     try {
+      if (!(_bridge?.send(bytes) ?? false)) {
+        completer.completeError(const FormatException('TVBox 运行环境已断开，请重启 DTV'));
+      }
       return await reply;
     } finally {
       _pending.remove(id);
@@ -337,6 +354,15 @@ class TvBoxService {
 
   void _receive(Uint8List bytes) {
     final response = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    final ready = _ready;
+    if (response['ready'] == true) {
+      if (ready != null && !ready.isCompleted) ready.complete();
+      return;
+    }
+    if (response['runtimeError'] case final String error) {
+      _stop(FormatException('TVBox 运行环境出错：$error'));
+      return;
+    }
     final pending = _pending.remove(response['id']);
     if (pending == null) return;
     if (response['error'] case final String error) {
@@ -347,6 +373,8 @@ class TvBoxService {
   }
 
   void _stop(Object error) {
+    final ready = _ready;
+    if (ready != null && !ready.isCompleted) ready.complete(error);
     _bridge?.close();
     _bridge = null;
     for (final pending in _pending.values) {

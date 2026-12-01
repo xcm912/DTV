@@ -144,22 +144,30 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
   Widget build(BuildContext context) {
     final sources = ref.watch(tvBoxSourcesProvider);
     return ZenScaffold(
-      appBar: AppBar(
-        title: const Text('TVBox 站源'),
-        actions: [
-          TextButton.icon(
-            onPressed: _saving || !TvBoxService.supported ? null : _import,
-            icon: const Icon(LucideIcons.plus),
-            label: const Text('添加 .py'),
-          ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('TVBox 站源')),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          Text('Python 站源', style: Theme.of(context).textTheme.headlineSmall),
+          if (sources.value case final items?) ...[
+            const SizedBox(height: 8),
+            Text(
+              '共 ${items.length} 条，已启用 ${items.where((item) => item.enabled).length} 条',
+            ),
+          ],
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              onPressed: _saving || !TvBoxService.supported ? null : _import,
+              icon: const Icon(LucideIcons.plus),
+              label: const Text('导入 .py 文件'),
+            ),
+          ),
+          const SizedBox(height: 8),
           Text(
             TvBoxService.supported
-                ? '导入并启用后，站源会立即参与主搜索。请只导入你信任的 Python 脚本。'
+                ? '已启用的 TVBox 站源会参与全局搜索。请只导入你信任的站源。'
                 : 'TVBox Python 站源支持 Android、iOS 和 Windows。',
           ),
           if (_saving) const LinearProgressIndicator(),
@@ -189,29 +197,40 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            ZenSwitch(
-                              value: source.enabled,
-                              onChanged: _saving
+                            OutlinedButton(
+                              onPressed: _saving || !source.enabled
                                   ? null
-                                  : (enabled) => _change(
-                                      () => ref
-                                          .read(tvBoxServiceProvider)
-                                          .update(
-                                            source.copyWith(enabled: enabled),
-                                          ),
+                                  : () => _open(
+                                      context,
+                                      TvBoxBrowsePage(source: source),
                                     ),
+                              child: const Text('进入'),
                             ),
                             PopupMenuButton<String>(
                               enabled: !_saving,
-                              onSelected: (action) => action == 'rename'
-                                  ? _rename(source)
-                                  : _delete(source),
-                              itemBuilder: (_) => const [
+                              onSelected: (action) => switch (action) {
+                                'rename' => _rename(source),
+                                'delete' => _delete(source),
+                                _ => _change(
+                                  () => ref
+                                      .read(tvBoxServiceProvider)
+                                      .update(
+                                        source.copyWith(
+                                          enabled: !source.enabled,
+                                        ),
+                                      ),
+                                ),
+                              },
+                              itemBuilder: (_) => [
                                 PopupMenuItem(
+                                  value: 'toggle',
+                                  child: Text(source.enabled ? '停用' : '启用'),
+                                ),
+                                const PopupMenuItem(
                                   value: 'rename',
                                   child: Text('重命名'),
                                 ),
-                                PopupMenuItem(
+                                const PopupMenuItem(
                                   value: 'delete',
                                   child: Text('删除'),
                                 ),
