@@ -16,6 +16,7 @@ import 'source_manage.dart';
 import 'category_manage.dart';
 import 'live_manage.dart';
 import 'subscription_manage.dart';
+import 'tvbox.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -131,11 +132,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   _buildNavigationItem(
                     icon: LucideIcons.tv,
                     title: '直播源管理',
-                    showDivider: false,
                     onTap: () => _pushPage(const LiveManagePage()),
                   ),
+                  _buildNavigationItem(
+                    icon: LucideIcons.layers,
+                    title: '增强功能',
+                    showDivider: false,
+                    onTap: () => _pushPage(const EnhancedSourcesPage()),
+                  ),
                 ]),
-
 
                 _buildSectionTitle('配置同步'),
                 _buildSettingGroup([

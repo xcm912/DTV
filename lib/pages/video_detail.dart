@@ -245,8 +245,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       
       if (mounted) {
         VideoDetail best = result.bestSource;
+        if (_currentSource != null || best.playGroups.isEmpty || best.playGroups.first.urls.isEmpty) return;
         setState(() {
           _currentSource = best;
+          _boundEpisodeIndex(best);
           _qualityInfoMap.addAll(result.qualityInfoMap);
           _scoreMap.addAll(result.scoreMap);
           _loadingStage = LoadingStage.fetching;
@@ -255,6 +257,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
         // 异步抓取更完整的详情（如完整播放列表），不阻塞 UI 但确保播放前数据最新
         await _fetchFullDetail(best);
+        if (!mounted || _currentSource != best) return;
         
         _loadSkipConfig();
         _handlePlayAction(_currentEpisodeIndex, resumePosition: _initialResumePosition);
@@ -309,34 +312,44 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   void _handlePlayAction(int index, {double? resumePosition}) {
-    if (_currentSource == null) return;
+    final groups = _currentSource?.playGroups;
+    if (groups == null || groups.isEmpty || groups.first.urls.isEmpty) return;
     setState(() {
       // 如果外部传入了 resumePosition 则使用，否则尝试沿用之前的（用于自动恢复）
       _initialResumePosition = resumePosition ?? _initialResumePosition;
-      _currentEpisodeIndex = index;
+      _currentEpisodeIndex = index >= 0 && index < groups.first.urls.length ? index : 0;
     });
   }
 
+  void _boundEpisodeIndex(VideoDetail source) {
+    if (_currentEpisodeIndex < 0 || _currentEpisodeIndex >= source.playGroups.first.urls.length) {
+      _currentEpisodeIndex = 0;
+      _initialResumePosition = null;
+    }
+  }
+
   Future<void> _switchSource(VideoDetail newSource) async {
+    if (newSource.playGroups.isEmpty || newSource.playGroups.first.urls.isEmpty) return;
     setState(() {
       _currentSource = newSource;
+      _boundEpisodeIndex(newSource);
     });
     
     // 异步尝试获取更完整的详情（如播放列表），不阻塞主线程切换
     _fetchFullDetail(newSource);
 
     _loadSkipConfig();
-    final targetIndex = _currentEpisodeIndex >= newSource.playGroups.first.urls.length ? 0 : _currentEpisodeIndex;
-    _handlePlayAction(targetIndex);
+    _handlePlayAction(_currentEpisodeIndex);
   }
 
   void _loadSkipConfig() async {
-    if (_currentSource == null) return;
-    final key = '${_currentSource!.source}-${_currentSource!.id}';
+    final source = _currentSource;
+    if (source == null) return;
+    final key = '${source.source}-${source.id}';
     final config = await ref.read(configServiceProvider).getSkipConfigs();
-    if (mounted && config.containsKey(key)) {
+    if (mounted && _currentSource == source) {
       setState(() {
-        _skipConfig = config[key]!;
+        _skipConfig = config[key] ?? SkipConfig();
       });
     }
   }
@@ -349,9 +362,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       final site = activeSites.firstWhere((s) => s.key == partial.source);
       
       final fullDetail = await cmsService.getDetail(site, partial.id);
-      if (fullDetail != null && mounted && _currentSource?.id == partial.id) {
+      if (fullDetail != null && fullDetail.playGroups.isNotEmpty &&
+          fullDetail.playGroups.first.urls.isNotEmpty && mounted &&
+          identical(_currentSource, partial)) {
         setState(() {
           _currentSource = fullDetail;
+          _boundEpisodeIndex(fullDetail);
           // 同步更新缓存列表
           final idx = _availableSources.indexWhere((s) => s.id == partial.id && s.source == partial.source);
           if (idx != -1) _availableSources[idx] = fullDetail;

@@ -37,7 +37,8 @@ class AdBlockService {
       
       _server!.listen((HttpRequest request) async {
         try {
-          if (request.uri.path == '/proxy') {
+          if (request.uri.path == '/proxy/index.m3u8' ||
+              request.uri.path == '/proxy') {
             await _handleProxyRequest(request);
           } else {
             request.response.statusCode = HttpStatus.notFound;
@@ -59,7 +60,7 @@ class AdBlockService {
   String getProxyUrl(String originalUrl, {String? referer}) {
     if (_port == null) return originalUrl;
     final encodedUrl = base64Url.encode(utf8.encode(originalUrl));
-    String proxyUrl = 'http://127.0.0.1:$_port/proxy?url=$encodedUrl';
+    String proxyUrl = 'http://127.0.0.1:$_port/proxy/index.m3u8?url=$encodedUrl';
     if (referer != null && referer.isNotEmpty) {
       final encodedReferer = base64Url.encode(utf8.encode(referer));
       proxyUrl += '&referer=$encodedReferer';

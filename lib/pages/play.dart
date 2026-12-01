@@ -6,8 +6,13 @@ import '../widgets/video_player.dart';
 class PlayPage extends ConsumerStatefulWidget {
   final String videoUrl;
   final String title;
+  final bool isLive;
+  final Map<String, String> httpHeaders;
 
-  const PlayPage({super.key, required this.videoUrl, required this.title});
+  const PlayPage({
+    super.key, required this.videoUrl, required this.title,
+    this.isLive = true, this.httpHeaders = const {},
+  });
 
   @override
   ConsumerState<PlayPage> createState() => _PlayPageState();
@@ -34,8 +39,10 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                   key: _playerKey,
                   url: widget.videoUrl,
                   title: widget.title,
-                  isLive: true,
-                  referer: widget.videoUrl.startsWith('http') ? Uri.parse(widget.videoUrl).origin : '',
+                  isLive: widget.isLive,
+                  httpHeaders: widget.httpHeaders,
+                  referer: widget.isLive && widget.videoUrl.startsWith('http')
+                      ? Uri.parse(widget.videoUrl).origin : '',
                 ),
               ),
             ),

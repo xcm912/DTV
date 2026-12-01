@@ -13,6 +13,14 @@ flutter --version
 flutter pub get --enforce-lockfile
 flutter test --no-pub
 
+# Keep the staging paths available to CocoaPods and to both Xcode builds.
+export SERIOUS_PYTHON_VERSION=3.13
+export SERIOUS_PYTHON_APP="$PWD/build/tvbox/app"
+export SERIOUS_PYTHON_SITE_PACKAGES="$PWD/build/tvbox/site-packages"
+export SERIOUS_PYTHON_BUNDLE_ID=com.hoowhoami.echotv
+export SERIOUS_PYTHON_DARWIN_SPM=false
+dart run serious_python:main package python/tvbox --platform iOS -r -r -r python/tvbox/requirements.txt
+
 bundle_id=com.hoowhoami.echotv
 simulator_config=$(xcrun simctl list devices available -j | python3 -c '
 import json
@@ -52,6 +60,8 @@ test ! -e "$app/embedded.mobileprovision"
 test ! -e "$app/_CodeSignature/CodeResources"
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
 xcrun lipo "$app/$executable" -verify_arch arm64
+python_entry=$(find "$app" -path '*/python.bundle/app/main.py' -print -quit)
+test -n "$python_entry"
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")
 build_number=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info")
 

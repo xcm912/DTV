@@ -19,6 +19,7 @@ import 'services/ad_block_service.dart';
 import 'services/config_service.dart';
 import 'services/subscription_service.dart';
 import 'widgets/main_layout.dart';
+import 'widgets/windows_fullscreen.dart';
 import 'widgets/edit_dialog.dart';
 import 'widgets/zen_ui.dart';
 
@@ -185,7 +186,10 @@ class _EchoTVAppState extends ConsumerState<EchoTVApp> with WindowListener, Tray
       themeMode: themeMode,
       routerConfig: _router,
       builder: (context, child) {
-        return TermsGate(child: child!);
+        final content = TermsGate(child: child!);
+        return Platform.isWindows
+            ? WindowsFullscreenFrame(child: content)
+            : content;
       },
     );
   }

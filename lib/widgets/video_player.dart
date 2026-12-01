@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
@@ -8,18 +9,21 @@ import '../models/site.dart';
 import '../services/ad_block_service.dart';
 import '../providers/settings_provider.dart';
 import 'video_controls.dart';
+import 'windows_fullscreen.dart';
 
 class EchoVideoPlayer extends ConsumerStatefulWidget {
   final String url;
   final String title;
   final String? referer;
+  final Map<String, String> httpHeaders;
   final bool isLive;
   final double? initialPosition;
   final SkipConfig? skipConfig;
   final Function(SkipConfig)? onSkipConfigChange;
   final VoidCallback? onNextEpisode;
   final bool hasNextEpisode;
-  final Function(Duration position, Duration duration, {bool isFinal})? onProgress;
+  final Function(Duration position, Duration duration, {bool isFinal})?
+  onProgress;
   final VoidCallback? onEnded;
 
   const EchoVideoPlayer({
@@ -27,6 +31,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     required this.url,
     required this.title,
     this.referer,
+    this.httpHeaders = const {},
     this.isLive = false,
     this.initialPosition,
     this.skipConfig,
@@ -41,12 +46,17 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   ConsumerState<EchoVideoPlayer> createState() => EchoVideoPlayerState();
 }
 
-class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer> with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
+class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
+    with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
   VideoPlayerController? _videoController;
+  VideoPlayerController? _openingController;
   ChewieController? _chewieController;
+  ModalRoute<void>? _fullScreenRoute;
   bool _isInitializing = false;
   bool _isDisposed = false;
-  Timer? _bufferingTimer;
+  int _requestId = 0;
+  bool _retryDirectOnError = false;
+  Duration _playbackStart = Duration.zero;
   String? _errorMessage;
 
   @override
@@ -63,99 +73,134 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer> with WidgetsBi
   @override
   void didUpdateWidget(EchoVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
+    if (oldWidget.url != widget.url ||
+        oldWidget.isLive != widget.isLive ||
+        oldWidget.referer != widget.referer ||
+        !mapEquals(oldWidget.httpHeaders, widget.httpHeaders)) {
       _initializePlayer();
     }
   }
 
-  Future<void> _initializePlayer() async {
+  Future<void> _initializePlayer({
+    bool direct = false,
+    Duration? resumeAt,
+  }) async {
     if (_isDisposed) return;
+    final requestId = ++_requestId;
+    bool isCurrent() => !_isDisposed && requestId == _requestId;
+
+    // Let Chewie finish closing its own route before disposing its controllers.
+    final route = _fullScreenRoute;
+    if (route != null) {
+      _closeFullScreen(route);
+      await route.completed;
+      if (!isCurrent()) return;
+    }
+
+    _retryDirectOnError = false;
+    _lastProgressSaveTime = null;
+    final oldController = _videoController;
+    oldController?.removeListener(_videoListener);
+    if (oldController != null) unawaited(_releaseVideo(oldController));
+    final openingController = _openingController;
+    if (openingController != null) unawaited(_releaseVideo(openingController));
+    _openingController = null;
+    _videoController = null;
+    _chewieController?.dispose();
+    _chewieController = null;
     setState(() {
       _isInitializing = true;
       _errorMessage = null;
     });
 
     try {
-      final oldVideoController = _videoController;
-      final oldChewieController = _chewieController;
-      
-      _videoController = null;
-      _chewieController = null;
-
-      if (oldChewieController != null) {
-        oldChewieController.dispose();
-      }
-      if (oldVideoController != null) {
-        oldVideoController.removeListener(_videoListener);
-        await oldVideoController.dispose();
-      }
-
-      // 为了确保旧播放器资源完全释放，稍微等一下
-      await Future.delayed(const Duration(milliseconds: 200));
-      if (_isDisposed) return;
-
-      // 1. 判定是否为标准的 M3U8 格式（用于代理服务器处理）
-      final isM3u8 = widget.url.toLowerCase().contains('.m3u8');
-      
-      // 2. 判定是否需要开启去广告代理（仅限点播且是 M3U8）
+      final uri = Uri.parse(widget.url);
+      final path = uri.path.toLowerCase();
+      final isM3u8 = path.endsWith('.m3u8');
       final isAdBlockEnabled = ref.read(adBlockEnabledProvider);
-      final playUrl = (!widget.isLive && isAdBlockEnabled && isM3u8)
-          ? ref.read(adBlockServiceProvider).getProxyUrl(widget.url, referer: widget.referer)
-          : widget.url;
-
-      // 3. 判定是否给播放器 HLS 格式提示
-      bool useHlsHint = isM3u8;
-      if (widget.isLive && !isM3u8) {
-        final otherExtensions = ['.mp4', '.mov', '.mpd', '.mkv', '.webm'];
-        if (!otherExtensions.any((ext) => widget.url.toLowerCase().contains(ext))) {
-          useHlsHint = true; 
-        }
-      }
-
-      final controller = VideoPlayerController.networkUrl(
-        Uri.parse(playUrl),
-        httpHeaders: {
-          'User-Agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36',
-          if (widget.referer != null && widget.referer!.isNotEmpty) 'Referer': widget.referer!,
-        },
-        formatHint: useHlsHint ? VideoFormat.hls : null,
+      final suppliedHeaders = widget.httpHeaders.map(
+        (name, value) => MapEntry(name.toLowerCase(), value),
       );
-      
-      _videoController = controller;
-      await controller.initialize();
-      if (_isDisposed) return;
-
-      // 如果有初始进度，计算跳转位置
-      Duration? startAt;
-      if (widget.initialPosition != null && widget.initialPosition! > 0) {
-        final seconds = widget.initialPosition!.toInt();
-        // 只有当进度小于总时长（或者总时长还未获取到）时才跳转
-        if (controller.value.duration == Duration.zero || seconds < controller.value.duration.inSeconds) {
-          startAt = Duration(seconds: seconds);
-          debugPrint('🎬 播放器准备跳转至: ${seconds}s');
-        }
+      final referer = suppliedHeaders['referer'] ?? widget.referer;
+      final headers = {
+        'user-agent':
+            'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36',
+        if (referer?.isNotEmpty == true) 'referer': referer!,
+        ...suppliedHeaders,
+      };
+      final requiresHeaders = suppliedHeaders.keys.any(
+        (name) => name != 'referer',
+      );
+      final proxyUri =
+          !direct &&
+              !widget.isLive &&
+              isAdBlockEnabled &&
+              isM3u8 &&
+              !requiresHeaders
+          ? Uri.parse(
+              ref
+                  .read(adBlockServiceProvider)
+                  .getProxyUrl(widget.url, referer: referer),
+            )
+          : uri;
+      final useHlsHint =
+          isM3u8 ||
+          widget.isLive &&
+              !['.mp4', '.mov', '.mpd', '.mkv', '.webm'].any(path.endsWith);
+      final volume = ref.read(playerVolumeProvider);
+      final requestedStart =
+          resumeAt ?? Duration(seconds: (widget.initialPosition ?? 0).toInt());
+      final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
+      var usingProxy = proxyUri != uri;
+      VideoPlayerController controller;
+      try {
+        controller = await _openVideo(
+          proxyUri,
+          headers,
+          useHlsHint,
+          volume,
+          requestedStart,
+          requestId,
+        );
+      } catch (_) {
+        if (!isCurrent()) return;
+        if (!isIOS || !usingProxy) rethrow;
+        usingProxy = false;
+        controller = await _openVideo(
+          uri,
+          headers,
+          useHlsHint,
+          volume,
+          requestedStart,
+          requestId,
+        );
+      }
+      if (!isCurrent()) {
+        unawaited(_releaseVideo(controller));
+        return;
       }
 
-      // 设置音量
-      final volume = ref.read(playerVolumeProvider);
-      await controller.setVolume(volume);
+      _videoController = controller;
+      _retryDirectOnError = isIOS && usingProxy;
+      _playbackStart = controller.value.position;
 
       // 进度监听
       controller.addListener(_videoListener);
 
       _chewieController = ChewieController(
         videoPlayerController: controller,
-        autoPlay: true,
         looping: false,
-        startAt: startAt,
-        aspectRatio: controller.value.aspectRatio,
         allowFullScreen: true,
+        routePageBuilder: _buildFullScreen,
         isLive: widget.isLive,
         customControls: ZenVideoControls(
           isAdBlockingEnabled: isAdBlockEnabled,
+          onRetry: () => _initializePlayer(),
           onAdBlockingToggle: () {
             final currentEnabled = ref.read(adBlockEnabledProvider);
-            ref.read(adBlockEnabledProvider.notifier).setEnabled(!currentEnabled);
+            ref
+                .read(adBlockEnabledProvider.notifier)
+                .setEnabled(!currentEnabled);
           },
           skipConfig: widget.skipConfig ?? SkipConfig(),
           onSkipConfigChange: widget.onSkipConfigChange,
@@ -169,74 +214,159 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer> with WidgetsBi
         materialProgressColors: ChewieProgressColors(
           playedColor: widget.isLive ? Colors.white : const Color(0xFF0A84FF),
           handleColor: widget.isLive ? Colors.white : const Color(0xFF0A84FF),
-          bufferedColor: Colors.white.withOpacity(0.3),
-          backgroundColor: Colors.white.withOpacity(0.1),
+          bufferedColor: Colors.white.withValues(alpha: 0.3),
+          backgroundColor: Colors.white.withValues(alpha: 0.1),
         ),
       );
     } catch (e) {
       debugPrint('EchoVideoPlayer error: $e');
-      if (mounted) {
+      if (isCurrent()) {
         setState(() {
-          _errorMessage = e.toString().contains('404') ? '资源不存在 (404)' : '无法加载视频，请检查网络或更换线路';
+          _errorMessage = e.toString().contains('404')
+              ? '资源不存在 (404)'
+              : '无法加载视频，请检查网络或更换线路';
         });
       }
     } finally {
-      if (!_isDisposed && mounted) {
+      if (isCurrent()) {
         setState(() => _isInitializing = false);
       }
     }
   }
 
+  Future<VideoPlayerController> _openVideo(
+    Uri uri,
+    Map<String, String> headers,
+    bool useHlsHint,
+    double volume,
+    Duration startAt,
+    int requestId,
+  ) async {
+    final controller = VideoPlayerController.networkUrl(
+      uri,
+      httpHeaders: headers,
+      formatHint: useHlsHint ? VideoFormat.hls : null,
+    );
+    _openingController = controller;
+    try {
+      await (() async {
+        await controller.initialize();
+        final duration = controller.value.duration;
+        if (startAt > Duration.zero &&
+            (duration == Duration.zero || startAt < duration)) {
+          await controller.seekTo(startAt);
+        }
+        await controller.setVolume(volume);
+        if (_isDisposed ||
+            requestId != _requestId ||
+            !identical(_openingController, controller)) {
+          throw StateError('Playback request superseded');
+        }
+        await controller.play();
+        if (controller.value.hasError)
+          throw StateError(controller.value.errorDescription!);
+      })().timeout(const Duration(seconds: 20));
+      return controller;
+    } catch (_) {
+      unawaited(_releaseVideo(controller));
+      rethrow;
+    } finally {
+      if (identical(_openingController, controller)) _openingController = null;
+    }
+  }
+
+  Future<void> _releaseVideo(VideoPlayerController controller) async {
+    try {
+      await controller.dispose();
+    } catch (e) {
+      debugPrint('EchoVideoPlayer dispose: $e');
+    }
+  }
+
+  void _closeFullScreen(ModalRoute<void> route) {
+    if (route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  Widget _buildFullScreen(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    ChewieControllerProvider controls,
+  ) {
+    final route = ModalRoute.of<void>(context)!;
+    if (!identical(_fullScreenRoute, route)) {
+      _fullScreenRoute = route;
+      unawaited(
+        route.completed.then((_) {
+          if (identical(_fullScreenRoute, route)) _fullScreenRoute = null;
+        }),
+      );
+    }
+    final player = Scaffold(
+      backgroundColor: Colors.black,
+      resizeToAvoidBottomInset: false,
+      body: Center(child: controls),
+    );
+    return defaultTargetPlatform == TargetPlatform.windows
+        ? WindowsFullscreenVideo(
+            onExit: () => _closeFullScreen(route),
+            child: player,
+          )
+        : player;
+  }
+
   void _videoListener() {
     if (_videoController == null || _isDisposed) return;
-    
-    final value = _videoController!.value;
-    
-    // 监听缓冲状态（通用逻辑）
-    if (value.isInitialized && value.isBuffering && !_isInitializing) {
-      _bufferingTimer ??= Timer(const Duration(seconds: 15), () { // 点播宽限到 15s
-        if (mounted && _videoController!.value.isBuffering) {
-          setState(() {
-            _errorMessage = '网络连接不稳定或资源加载失败';
-          });
-        }
-      });
-    } else {
-      _bufferingTimer?.cancel();
-      _bufferingTimer = null;
-    }
 
-    // 监听视频尺寸异常（通用逻辑：初始化完成但无有效画面数据）
-    if (value.isInitialized && !value.isBuffering && value.size.width == 0) {
-      // 排除掉纯音频流的情况（如果业务不需要显示纯音频，这里统一视为源异常）
-      setState(() {
-        _errorMessage = '无法解析视频画面，请尝试切换线路';
-      });
+    final value = _videoController!.value;
+
+    if (_retryDirectOnError && value.position > _playbackStart) {
+      _retryDirectOnError = false;
+    }
+    if (value.hasError) {
+      if (_retryDirectOnError) {
+        _retryDirectOnError = false;
+        final requestId = _requestId;
+        scheduleMicrotask(() {
+          if (!_isDisposed && requestId == _requestId) {
+            _initializePlayer(direct: true, resumeAt: _playbackStart);
+          }
+        });
+      }
+      return;
     }
 
     // 进度回调
     // 进度回调 (每秒最多回调一次，且在播放时回调)
     if (widget.onProgress != null && value.isPlaying) {
       final currentPos = value.position;
-      if (_lastProgressSaveTime == null || (currentPos.inSeconds != _lastProgressSaveTime!.inSeconds)) {
+      if (_lastProgressSaveTime == null ||
+          (currentPos.inSeconds != _lastProgressSaveTime!.inSeconds)) {
         widget.onProgress!(currentPos, value.duration, isFinal: false);
         _lastProgressSaveTime = currentPos;
       }
     }
 
     // --- 新增：跳过片头片尾逻辑 ---
-    if (value.isPlaying && widget.skipConfig != null && widget.skipConfig!.enable) {
+    if (value.isPlaying &&
+        widget.skipConfig != null &&
+        widget.skipConfig!.enable) {
       final position = value.position.inSeconds;
       final duration = value.duration.inSeconds;
 
       // 跳过片头
-      if (widget.skipConfig!.introTime > 0 && position < widget.skipConfig!.introTime) {
-        _videoController!.seekTo(Duration(seconds: widget.skipConfig!.introTime));
+      if (widget.skipConfig!.introTime > 0 &&
+          position < widget.skipConfig!.introTime) {
+        _videoController!.seekTo(
+          Duration(seconds: widget.skipConfig!.introTime),
+        );
         debugPrint('🛡️ 已跳过片头: ${widget.skipConfig!.introTime}s');
       }
 
       // 跳过片尾
-      if (widget.skipConfig!.outroTime > 0 && duration > 0 && position > (duration - widget.skipConfig!.outroTime)) {
+      if (widget.skipConfig!.outroTime > 0 &&
+          duration > 0 &&
+          position > (duration - widget.skipConfig!.outroTime)) {
         debugPrint('🛡️ 已触碰片尾: ${widget.skipConfig!.outroTime}s');
         if (widget.onEnded != null) {
           widget.onEnded!();
@@ -247,7 +377,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer> with WidgetsBi
     }
 
     // 结束回调
-    if (value.position >= value.duration && value.duration > Duration.zero && !value.isPlaying) {
+    if (value.position >= value.duration &&
+        value.duration > Duration.zero &&
+        !value.isPlaying) {
       if (widget.onEnded != null) {
         widget.onEnded!();
       }
@@ -259,9 +391,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer> with WidgetsBi
   @override
   void dispose() {
     _isDisposed = true;
-    _bufferingTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    
+
     // 销毁前保存最后进度
     if (_videoController != null && widget.onProgress != null) {
       final value = _videoController!.value;
@@ -269,10 +400,21 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer> with WidgetsBi
         widget.onProgress!(value.position, value.duration, isFinal: true);
       }
     }
-    
-    _videoController?.removeListener(_videoListener);
-    _videoController?.dispose();
-    _chewieController?.dispose();
+
+    final video = _videoController;
+    final chewie = _chewieController;
+    final opening = _openingController;
+    final route = _fullScreenRoute;
+    video?.removeListener(_videoListener);
+    if (opening != null) unawaited(_releaseVideo(opening));
+    scheduleMicrotask(() async {
+      if (route != null) {
+        _closeFullScreen(route);
+        await route.completed;
+      }
+      chewie?.dispose();
+      if (video != null) await _releaseVideo(video);
+    });
     WakelockPlus.disable();
     super.dispose();
   }
@@ -290,11 +432,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer> with WidgetsBi
     // 核心修正：监听去广告开关，变化时重新初始化播放器
     ref.listen(adBlockEnabledProvider, (previous, next) {
       if (previous != next) {
-        _initializePlayer();
+        _initializePlayer(resumeAt: _videoController?.value.position);
       }
     });
 
-    if (_errorMessage != null || (_videoController?.value.hasError ?? false)) {
+    if (_errorMessage != null) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -302,7 +444,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer> with WidgetsBi
             const Icon(Icons.error_outline, color: Colors.white54, size: 42),
             const SizedBox(height: 16),
             Text(
-              _errorMessage ?? '播放失败: ${widget.title}',
+              _errorMessage!,
               style: const TextStyle(color: Colors.white70, fontSize: 13),
               textAlign: TextAlign.center,
             ),
@@ -316,7 +458,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer> with WidgetsBi
       );
     }
 
-    if (_isInitializing || _chewieController == null || !_videoController!.value.isInitialized) {
+    if (_isInitializing || _chewieController == null) {
       return const Center(
         child: CircularProgressIndicator(color: Colors.white),
       );

@@ -58,6 +58,7 @@ class VideoDetail {
   final String? year;
   final String? desc;
   final String? typeName;
+  final bool isTvBox;
 
   VideoDetail({
     required this.id,
@@ -69,6 +70,7 @@ class VideoDetail {
     this.year,
     this.desc,
     this.typeName,
+    this.isTvBox = false,
   });
 
   @override

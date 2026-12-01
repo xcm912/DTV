@@ -1,0 +1,363 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:serious_python/bridge.dart';
+import 'package:serious_python/serious_python.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/site.dart';
+import '../providers/settings_provider.dart';
+
+final tvBoxServiceProvider = Provider((ref) {
+  final service = TvBoxService(ref);
+  ref.onDispose(service.close);
+  return service;
+});
+
+final tvBoxSourcesProvider = FutureProvider(
+  (ref) => ref.watch(tvBoxServiceProvider).sources(),
+);
+
+class TvBoxSource {
+  const TvBoxSource(this.id, this.name, this.filename, this.enabled);
+
+  final String id;
+  final String name;
+  final String filename;
+  final bool enabled;
+
+  factory TvBoxSource.fromJson(Map<String, dynamic> data) => TvBoxSource(
+    data['id'] as String,
+    data['name'] as String,
+    data['filename'] as String,
+    data['enabled'] as bool,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'filename': filename,
+    'enabled': enabled,
+  };
+
+  TvBoxSource copyWith({String? name, bool? enabled}) =>
+      TvBoxSource(id, name ?? this.name, filename, enabled ?? this.enabled);
+}
+
+typedef TvBoxPlayback = ({Uri url, Map<String, String> headers});
+
+class TvBoxService {
+  TvBoxService(this._ref);
+
+  final Ref _ref;
+  static const _prefsKey = 'tvbox_python_sources_v1';
+  static const maxScriptSize = 2 * 1024 * 1024;
+  static bool get supported =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isWindows);
+
+  final _pending = <int, Completer<Map<String, dynamic>>>{};
+  PythonBridge? _bridge;
+  Future<void>? _startup;
+  int _nextId = 0;
+  bool _closed = false;
+
+  Future<Directory> _directory() async {
+    final support = await getApplicationSupportDirectory();
+    return Directory(
+      '${support.path}${Platform.pathSeparator}tvbox-sources',
+    ).create(recursive: true);
+  }
+
+  Future<List<TvBoxSource>> sources() async {
+    if (!supported) return [];
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getStringList(_prefsKey) ?? [])
+        .map((value) => TvBoxSource.fromJson(jsonDecode(value)))
+        .toList();
+  }
+
+  Future<void> _save(List<TvBoxSource> sources) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setStringList(
+      _prefsKey,
+      sources.map((source) => jsonEncode(source.toJson())).toList(),
+    )) {
+      throw StateError('无法保存站源配置');
+    }
+    _ref.invalidate(tvBoxSourcesProvider);
+  }
+
+  Future<void> add(String filename, Uint8List bytes) async {
+    if (!filename.toLowerCase().endsWith('.py') ||
+        bytes.isEmpty ||
+        bytes.length > maxScriptSize) {
+      throw const FormatException('请选择非空且不超过 2 MB 的 .py 文件');
+    }
+    final list = await sources();
+    final id = sha256.convert(bytes).toString();
+    if (list.any((source) => source.id == id)) {
+      throw const FormatException('这个站源已导入');
+    }
+    if (list.length >= 100) throw StateError('最多可保存 100 个站源');
+    final directory = await _directory();
+    final file = File('${directory.path}${Platform.pathSeparator}$id.py');
+    await file.writeAsBytes(bytes, flush: true);
+    try {
+      await _call('validate', id);
+      final name = filename.substring(0, filename.length - 3).trim();
+      await _save([
+        ...list,
+        TvBoxSource(id, name.isEmpty ? filename : name, filename, true),
+      ]);
+    } catch (_) {
+      await file.delete();
+      rethrow;
+    }
+  }
+
+  Future<void> update(TvBoxSource source) async {
+    final name = source.name.trim();
+    if (name.isEmpty || name.length > 80) {
+      throw const FormatException('站源名称需为 1–80 个字符');
+    }
+    final list = await sources();
+    if (!list.any((item) => item.id == source.id)) return;
+    await _save([
+      for (final item in list)
+        if (item.id == source.id) source.copyWith(name: name) else item,
+    ]);
+  }
+
+  Future<void> remove(TvBoxSource source) async {
+    final list = await sources();
+    await _save(list.where((item) => item.id != source.id).toList());
+    final directory = await _directory();
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}${source.id}.py',
+    );
+    if (await file.exists()) await file.delete();
+    if (_bridge != null) {
+      unawaited(
+        _call('forget', source.id).then<void>((_) {}, onError: (_, _) {}),
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> browse(
+    TvBoxSource source,
+    String operation, [
+    List<dynamic> args = const [],
+  ]) {
+    if (!source.enabled) throw StateError('此站源已停用');
+    return _call(operation, source.id, args);
+  }
+
+  Future<List<VideoDetail>> search(TvBoxSource source, String query) async {
+    final response = await browse(source, 'search', [query, false, '1']);
+    return videos(source, response);
+  }
+
+  List<VideoDetail> videos(TvBoxSource source, Map<String, dynamic> response) {
+    final rows = response['list'];
+    if (rows is! List) return [];
+    final restricted = _ref.read(teenageModeProvider);
+    final keywords = restricted
+        ? _ref.read(filteredKeywordsProvider)
+        : const <String>[];
+    final videos = <VideoDetail>[];
+    for (final row in rows.whereType<Map>()) {
+      final id = row['vod_id']?.toString().trim() ?? '';
+      final title = row['vod_name']?.toString().trim() ?? '';
+      final type = row['type_name']?.toString() ?? '';
+      if (id.isEmpty ||
+          title.isEmpty ||
+          keywords.any(
+            (key) => '$title$type${source.name}'.toLowerCase().contains(
+              key.toLowerCase(),
+            ),
+          )) {
+        continue;
+      }
+      final names = (row['vod_play_from'] ?? '').toString().split(r'$$$');
+      final streams = (row['vod_play_url'] ?? '').toString().split(r'$$$');
+      final groups = <PlayGroup>[];
+      for (var index = 0; index < streams.length; index++) {
+        final urls = <String>[];
+        final titles = <String>[];
+        for (final item in streams[index].split('#')) {
+          final divider = item.indexOf(r'$');
+          final url = item.substring(divider + 1).trim();
+          if (url.isEmpty) continue;
+          urls.add(url);
+          titles.add(divider == -1 ? '正片' : item.substring(0, divider).trim());
+        }
+        if (urls.isNotEmpty) {
+          groups.add(
+            PlayGroup(
+              name: index < names.length ? names[index] : '',
+              urls: urls,
+              titles: titles,
+            ),
+          );
+        }
+      }
+      videos.add(
+        VideoDetail(
+          id: id,
+          title: title,
+          poster: row['vod_pic']?.toString() ?? '',
+          playGroups: groups,
+          source: source.id,
+          sourceName: source.name,
+          year: row['vod_year']?.toString(),
+          typeName: type,
+          desc: row['vod_content']
+              ?.toString()
+              .replaceAll(RegExp(r'<[^>]*>'), '')
+              .trim(),
+          isTvBox: true,
+        ),
+      );
+    }
+    return videos;
+  }
+
+  Future<TvBoxPlayback> resolve(
+    TvBoxSource source,
+    String flag,
+    String id,
+  ) async {
+    final data = await browse(source, 'player', [flag, id, <String>[]]);
+    final url = Uri.tryParse(data['url']?.toString() ?? '');
+    if (url == null ||
+        !['https', 'http'].contains(url.scheme) ||
+        url.host.isEmpty ||
+        url.userInfo.isNotEmpty) {
+      throw const FormatException('站源没有返回可播放的 HTTP 地址');
+    }
+    final raw = data['header'] ?? data['headers'];
+    final decoded = raw is String && raw.isNotEmpty ? jsonDecode(raw) : raw;
+    final headers = <String, String>{};
+    if (decoded is Map) {
+      for (final entry in decoded.entries.take(50)) {
+        final name = entry.key.toString().toLowerCase();
+        final value = entry.value.toString();
+        if (RegExp(r'^[a-z0-9_-]+$').hasMatch(name) &&
+            ![
+              'host',
+              'content-length',
+              'transfer-encoding',
+              'connection',
+            ].contains(name) &&
+            value.length <= 8192 &&
+            !value.contains(RegExp(r'[\r\n]'))) {
+          headers[name] = value;
+        }
+      }
+    }
+    return (url: url, headers: headers);
+  }
+
+  Future<void> _start() async {
+    final root = await _directory();
+    if (_closed) throw StateError('TVBox 站源已关闭');
+    final bridge = PythonBridge();
+    _bridge = bridge;
+    bridge.messages.listen(_receive);
+    try {
+      final app = await SeriousPython.prepareApp();
+      final error = await SeriousPython.runProgram(
+        '$app${Platform.pathSeparator}main.py',
+        environmentVariables: {
+          'DTV_TVBOX_PORT': '${bridge.port}',
+          'DTV_TVBOX_SOURCES': root.path,
+        },
+      );
+      if (error != null) throw StateError(error);
+      await _send('ping', '', const [], starting: true);
+    } catch (error) {
+      _stop(error);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _call(
+    String operation,
+    String source, [
+    List<dynamic> args = const [],
+  ]) async {
+    if (_closed || !supported) throw StateError('当前平台无法运行 TVBox 站源');
+    await (_startup ??= _start());
+    return _send(operation, source, args);
+  }
+
+  Future<Map<String, dynamic>> _send(
+    String operation,
+    String source,
+    List<dynamic> args, {
+    bool starting = false,
+  }) async {
+    final id = _nextId++;
+    final completer = Completer<Map<String, dynamic>>();
+    _pending[id] = completer;
+    // Install timeout/error handling before waiting for the native dispatcher.
+    final reply = completer.future.timeout(const Duration(seconds: 45));
+    final bytes = Uint8List.fromList(
+      utf8.encode(
+        jsonEncode({
+          'id': id,
+          'operation': operation,
+          'source': source,
+          'args': args,
+        }),
+      ),
+    );
+    if (!(_bridge?.send(bytes) ?? false)) {
+      if (starting) {
+        Timer.periodic(const Duration(milliseconds: 100), (timer) {
+          if (!_pending.containsKey(id) || (_bridge?.send(bytes) ?? false)) {
+            timer.cancel();
+          }
+        });
+      } else {
+        completer.completeError(StateError('Python 站源运行时未就绪'));
+      }
+    }
+    try {
+      return await reply;
+    } finally {
+      _pending.remove(id);
+    }
+  }
+
+  void _receive(Uint8List bytes) {
+    final response = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    final pending = _pending.remove(response['id']);
+    if (pending == null) return;
+    if (response['error'] case final String error) {
+      pending.completeError(FormatException(error));
+    } else {
+      pending.complete(response['result'] as Map<String, dynamic>);
+    }
+  }
+
+  void _stop(Object error) {
+    _bridge?.close();
+    _bridge = null;
+    for (final pending in _pending.values) {
+      pending.completeError(error);
+    }
+    _pending.clear();
+  }
+
+  void close() {
+    _closed = true;
+    if (_bridge == null) return;
+    _stop(StateError('TVBox 站源已关闭'));
+  }
+}

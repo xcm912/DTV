@@ -152,9 +152,17 @@ class CmsService {
 
   /// 流式搜索：并发搜索所有站点，每个站点有结果就立即返回
   /// 返回的 Stream 会持续发送累积的结果列表
-  Stream<List<VideoDetail>> searchAllStream(List<SiteConfig> sites, String query) async* {
-    final activeSites = sites.where((s) => !s.disabled).toList();
-    if (activeSites.isEmpty) {
+  Stream<List<VideoDetail>> searchAllStream(
+    List<SiteConfig> sites,
+    String query, {
+    List<Future<List<VideoDetail>> Function()> extraSources = const [],
+  }) async* {
+    final searches = [
+      for (final site in sites)
+        if (!site.disabled) () => search(site, query),
+      ...extraSources,
+    ];
+    if (searches.isEmpty) {
       yield [];
       return;
     }
@@ -164,23 +172,25 @@ class CmsService {
     int completedCount = 0;
 
     // 并发搜索所有站点
-    for (var site in activeSites) {
-      search(site, query).then((siteResults) {
+    for (final searchSource in searches) {
+      searchSource().then((siteResults) {
         if (siteResults.isNotEmpty) {
           // 过滤掉没有任何集数的无效资源
-          final validResults = siteResults.where((res) => res.playGroups.isNotEmpty).toList();
+          final validResults = siteResults
+              .where((res) => res.isTvBox || res.playGroups.isNotEmpty)
+              .toList();
           if (validResults.isNotEmpty) {
             allResults.addAll(validResults);
             controller.add(List.from(allResults));
           }
         }
         completedCount++;
-        if (completedCount == activeSites.length) {
+        if (completedCount == searches.length) {
           controller.close();
         }
       }).catchError((_) {
         completedCount++;
-        if (completedCount == activeSites.length) {
+        if (completedCount == searches.length) {
           controller.close();
         }
       });

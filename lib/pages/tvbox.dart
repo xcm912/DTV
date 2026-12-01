@@ -1,0 +1,553 @@
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons/lucide_icons.dart';
+
+import '../models/site.dart';
+import '../services/tvbox_service.dart';
+import '../widgets/cover_image.dart';
+import '../widgets/zen_ui.dart';
+import 'play.dart';
+
+class EnhancedSourcesPage extends StatelessWidget {
+  const EnhancedSourcesPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => ZenScaffold(
+    appBar: AppBar(title: const Text('增强功能')),
+    body: ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        ListTile(
+          leading: const Icon(LucideIcons.fileCode),
+          title: const Text('TVBox 站源'),
+          trailing: const Icon(LucideIcons.chevronRight),
+          onTap: () => _open(context, const TvBoxSourcesPage()),
+        ),
+      ],
+    ),
+  );
+}
+
+class TvBoxSourcesPage extends ConsumerStatefulWidget {
+  const TvBoxSourcesPage({super.key});
+
+  @override
+  ConsumerState<TvBoxSourcesPage> createState() => _TvBoxSourcesPageState();
+}
+
+class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
+  bool _saving = false;
+  String? _error;
+
+  Future<void> _change(Future<void> Function() action) async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _import() => _change(() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'TVBox Python',
+          extensions: ['py'],
+          uniformTypeIdentifiers: [
+            'public.python-script',
+            'public.source-code',
+            'public.plain-text',
+          ],
+          mimeTypes: [
+            'text/x-python',
+            'text/plain',
+            'application/octet-stream',
+          ],
+        ),
+      ],
+    );
+    if (file == null || !mounted) return;
+    final length = await file.length();
+    if (length == 0 || length > TvBoxService.maxScriptSize) {
+      throw const FormatException('请选择非空且不超过 2 MB 的 .py 文件');
+    }
+    if (mounted) {
+      await ref
+          .read(tvBoxServiceProvider)
+          .add(file.name, await file.readAsBytes());
+    }
+  });
+
+  Future<void> _rename(TvBoxSource source) async {
+    var name = source.name;
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('重命名站源'),
+        content: TextFormField(
+          initialValue: name,
+          autofocus: true,
+          maxLength: 80,
+          onChanged: (value) => name = value,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, name),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (edited != null && mounted) {
+      await _change(
+        () => ref
+            .read(tvBoxServiceProvider)
+            .update(source.copyWith(name: edited)),
+      );
+    }
+  }
+
+  Future<void> _delete(TvBoxSource source) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('删除 ${source.name}？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await _change(() => ref.read(tvBoxServiceProvider).remove(source));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sources = ref.watch(tvBoxSourcesProvider);
+    return ZenScaffold(
+      appBar: AppBar(
+        title: const Text('TVBox 站源'),
+        actions: [
+          TextButton.icon(
+            onPressed: _saving || !TvBoxService.supported ? null : _import,
+            icon: const Icon(LucideIcons.plus),
+            label: const Text('添加 .py'),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Text(
+            TvBoxService.supported
+                ? '导入并启用后，站源会立即参与主搜索。请只导入你信任的 Python 脚本。'
+                : 'TVBox Python 站源支持 Android、iOS 和 Windows。',
+          ),
+          if (_saving) const LinearProgressIndicator(),
+          if (_error != null)
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ...sources.when(
+            loading: () => [const Center(child: CircularProgressIndicator())],
+            error: (error, _) => [Text(_message(error))],
+            data: (items) => items.isEmpty
+                ? [const ListTile(title: Text('还没有 TVBox 站源'))]
+                : [
+                    for (final source in items)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(LucideIcons.fileCode),
+                        title: Text(source.name),
+                        subtitle: Text(source.filename),
+                        onTap: _saving || !source.enabled
+                            ? null
+                            : () => _open(
+                                context,
+                                TvBoxBrowsePage(source: source),
+                              ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ZenSwitch(
+                              value: source.enabled,
+                              onChanged: _saving
+                                  ? null
+                                  : (enabled) => _change(
+                                      () => ref
+                                          .read(tvBoxServiceProvider)
+                                          .update(
+                                            source.copyWith(enabled: enabled),
+                                          ),
+                                    ),
+                            ),
+                            PopupMenuButton<String>(
+                              enabled: !_saving,
+                              onSelected: (action) => action == 'rename'
+                                  ? _rename(source)
+                                  : _delete(source),
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(
+                                  value: 'rename',
+                                  child: Text('重命名'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text('删除'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class TvBoxBrowsePage extends ConsumerStatefulWidget {
+  const TvBoxBrowsePage({super.key, required this.source});
+  final TvBoxSource source;
+
+  @override
+  ConsumerState<TvBoxBrowsePage> createState() => _TvBoxBrowsePageState();
+}
+
+class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
+  final _query = TextEditingController();
+  final _filters = <String, String>{};
+  Map<String, dynamic>? _home;
+  List<VideoDetail> _videos = [];
+  String? _category;
+  String _search = '';
+  String? _error;
+  int _page = 1;
+  bool _hasMore = false;
+  bool _loading = true;
+  int _request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load(1);
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load(int page) async {
+    final request = ++_request;
+    final service = ref.read(tvBoxServiceProvider);
+    final source = widget.source;
+    setState(() {
+      _loading = true;
+      _error = null;
+      _videos = [];
+    });
+    try {
+      final home = _home ?? await service.browse(source, 'home', [true]);
+      if (!mounted || request != _request) return;
+      final data = _search.isNotEmpty
+          ? await service.browse(source, 'search', [_search, false, '$page'])
+          : _category != null
+          ? await service.browse(source, 'category', [
+              _category,
+              '$page',
+              true,
+              Map.of(_filters),
+            ])
+          : await service.browse(source, 'recommend');
+      if (!mounted || request != _request) return;
+      final items = service.videos(source, data);
+      final count = int.tryParse(data['pagecount']?.toString() ?? '');
+      setState(() {
+        _home = home;
+        _videos = _category == null && _search.isEmpty && items.isEmpty
+            ? service.videos(source, home)
+            : items;
+        _page = page;
+        _hasMore =
+            (_category != null || _search.isNotEmpty) &&
+            items.isNotEmpty &&
+            (count == null || page < count);
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted || request != _request) return;
+      setState(() {
+        _loading = false;
+        _error = _message(error);
+      });
+    }
+  }
+
+  void _selectCategory(String? id) {
+    _query.clear();
+    _category = id;
+    _search = '';
+    _filters.clear();
+    _load(1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final categories = _rows(_home?['class']);
+    final filters = _home?['filters'];
+    final activeFilters = filters is Map
+        ? _rows(filters[_category])
+        : const <Map>[];
+    return ZenScaffold(
+      appBar: AppBar(title: Text(widget.source.name)),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          TextField(
+            controller: _query,
+            decoration: const InputDecoration(
+              labelText: '搜索此站源',
+              prefixIcon: Icon(LucideIcons.search),
+            ),
+            textInputAction: TextInputAction.search,
+            onSubmitted: (text) {
+              _search = text.trim();
+              _load(1);
+            },
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ChoiceChip(
+                label: const Text('推荐'),
+                selected: _category == null && _search.isEmpty,
+                onSelected: (_) => _selectCategory(null),
+              ),
+              for (final category in categories)
+                if (category['type_id'] != null)
+                  ChoiceChip(
+                    label: Text(category['type_name']?.toString() ?? ''),
+                    selected:
+                        _search.isEmpty &&
+                        _category == category['type_id'].toString(),
+                    onSelected: (_) =>
+                        _selectCategory(category['type_id'].toString()),
+                  ),
+            ],
+          ),
+          if (_search.isEmpty)
+            for (final filter in activeFilters)
+              if (filter['key'] != null)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text(filter['name']?.toString() ?? ''),
+                    ),
+                    for (final value in _rows(filter['value']))
+                      ChoiceChip(
+                        label: Text(value['n']?.toString() ?? ''),
+                        selected:
+                            (_filters[filter['key'].toString()] ?? '') ==
+                            (value['v']?.toString() ?? ''),
+                        onSelected: (_) {
+                          _filters[filter['key'].toString()] =
+                              value['v']?.toString() ?? '';
+                          _load(1);
+                        },
+                      ),
+                  ],
+                ),
+          if (_loading) const LinearProgressIndicator(),
+          if (_error != null)
+            ListTile(
+              title: Text(_error!),
+              trailing: TextButton(
+                onPressed: () => _load(_page),
+                child: const Text('重试'),
+              ),
+            ),
+          if (!_loading && _error == null && _videos.isEmpty)
+            const ListTile(title: Text('此页面没有资源')),
+          for (final item in _videos)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: item.poster.isEmpty
+                  ? const Icon(LucideIcons.film)
+                  : SizedBox(
+                      width: 44,
+                      height: 54,
+                      child: CoverImage(imageUrl: item.poster),
+                    ),
+              title: Text(item.title),
+              subtitle: item.year == null ? null : Text(item.year!),
+              trailing: const Icon(LucideIcons.chevronRight),
+              onTap: () => _open(
+                context,
+                TvBoxVideoPage(source: widget.source, video: item),
+              ),
+            ),
+          if (!_loading && (_page > 1 || _hasMore))
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TextButton(
+                  onPressed: _page > 1 ? () => _load(_page - 1) : null,
+                  child: const Text('上一页'),
+                ),
+                Text('第 $_page 页'),
+                TextButton(
+                  onPressed: _hasMore ? () => _load(_page + 1) : null,
+                  child: const Text('下一页'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class TvBoxVideoPage extends ConsumerStatefulWidget {
+  const TvBoxVideoPage({super.key, required this.source, required this.video});
+  final TvBoxSource source;
+  final VideoDetail video;
+
+  @override
+  ConsumerState<TvBoxVideoPage> createState() => _TvBoxVideoPageState();
+}
+
+class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
+  late Future<VideoDetail> _detail;
+  bool _resolving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _detail = _loadDetail();
+  }
+
+  Future<VideoDetail> _loadDetail() async {
+    final service = ref.read(tvBoxServiceProvider);
+    final data = await service.browse(widget.source, 'detail', [
+      [widget.video.id],
+    ]);
+    return service.videos(widget.source, data).firstOrNull ?? widget.video;
+  }
+
+  Future<void> _play(PlayGroup group, int index) async {
+    setState(() => _resolving = true);
+    try {
+      final playback = await ref
+          .read(tvBoxServiceProvider)
+          .resolve(widget.source, group.name, group.urls[index]);
+      if (!mounted) return;
+      await _open(
+        context,
+        PlayPage(
+          videoUrl: playback.url.toString(),
+          title: '${widget.video.title} · ${group.titles[index]}',
+          isLive: false,
+          httpHeaders: playback.headers,
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(_message(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _resolving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ZenScaffold(
+    appBar: AppBar(title: Text(widget.video.title)),
+    body: FutureBuilder(
+      future: _detail,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final video = snapshot.data ?? widget.video;
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(
+              video.sourceName,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (video.desc?.isNotEmpty == true) ...[
+              const SizedBox(height: 10),
+              Text(video.desc!),
+            ],
+            if (snapshot.hasError)
+              ListTile(
+                title: Text(_message(snapshot.error!)),
+                trailing: TextButton(
+                  onPressed: () => setState(() => _detail = _loadDetail()),
+                  child: const Text('重试'),
+                ),
+              ),
+            if (_resolving) const LinearProgressIndicator(),
+            if (video.playGroups.isEmpty)
+              const ListTile(title: Text('没有可用的播放线路')),
+            for (final group in video.playGroups) ...[
+              const SizedBox(height: 16),
+              Text(group.name.isEmpty ? '播放线路' : group.name),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var index = 0; index < group.urls.length; index++)
+                    ActionChip(
+                      label: Text(group.titles[index]),
+                      onPressed: _resolving ? null : () => _play(group, index),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        );
+      },
+    ),
+  );
+}
+
+List<Map> _rows(Object? value) =>
+    value is List ? value.whereType<Map>().toList() : [];
+
+String _message(Object error) =>
+    error is FormatException ? error.message : error.toString();
+
+Future<void> _open(BuildContext context, Widget page) =>
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));

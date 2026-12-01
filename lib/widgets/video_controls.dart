@@ -1,17 +1,15 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:window_manager/window_manager.dart';
 import '../models/site.dart';
 import 'zen_ui.dart';
 
 class ZenVideoControls extends StatefulWidget {
   final bool isAdBlockingEnabled;
+  final VoidCallback onRetry;
   final VoidCallback? onAdBlockingToggle;
   final VoidCallback? onNextEpisode;
   final bool hasNextEpisode;
@@ -23,6 +21,7 @@ class ZenVideoControls extends StatefulWidget {
   const ZenVideoControls({
     super.key,
     this.isAdBlockingEnabled = true,
+    required this.onRetry,
     this.onAdBlockingToggle,
     this.onNextEpisode,
     this.hasNextEpisode = false,
@@ -36,7 +35,8 @@ class ZenVideoControls extends StatefulWidget {
   State<ZenVideoControls> createState() => _ZenVideoControlsState();
 }
 
-class _ZenVideoControlsState extends State<ZenVideoControls> with WindowListener {
+class _ZenVideoControlsState extends State<ZenVideoControls> {
+  final _keyboardFocus = FocusNode();
   VideoPlayerValue? _latestValue;
   Timer? _hideTimer;
   Timer? _hintTimer;
@@ -71,16 +71,6 @@ class _ZenVideoControlsState extends State<ZenVideoControls> with WindowListener
     super.initState();
     _localSkipConfig = widget.skipConfig;
     _lastVolume = widget.initialVolume;
-    windowManager.addListener(this);
-    _initBrightness();
-  }
-
-  Future<void> _initBrightness() async {
-    if (!kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
-      // Desktop brightness handled by window manager or system
-    }
-    // For mobile, we'd need a plugin like screen_brightness. 
-    // For now we'll just track it locally for the UI hint.
   }
 
   @override
@@ -111,15 +101,8 @@ class _ZenVideoControlsState extends State<ZenVideoControls> with WindowListener
     _videoPlayerController?.removeListener(_updateState);
     _hideTimer?.cancel();
     _hintTimer?.cancel();
-    windowManager.removeListener(this);
+    _keyboardFocus.dispose();
     super.dispose();
-  }
-
-  @override
-  void onWindowLeaveFullScreen() {
-    if (_chewieController?.isFullScreen ?? false) {
-      _chewieController?.exitFullScreen();
-    }
   }
 
   void _updateState() {
@@ -217,7 +200,7 @@ class _ZenVideoControlsState extends State<ZenVideoControls> with WindowListener
             const SizedBox(height: 12),
             const Text('播放出错', style: TextStyle(color: Colors.white70, fontSize: 12)),
             TextButton(
-              onPressed: () => _videoPlayerController?.initialize(),
+              onPressed: widget.onRetry,
               child: const Text('点击重试', style: TextStyle(color: Colors.white, fontSize: 12)),
             ),
           ],
@@ -226,7 +209,8 @@ class _ZenVideoControlsState extends State<ZenVideoControls> with WindowListener
     }
 
     return KeyboardListener(
-      focusNode: FocusNode()..requestFocus(),
+      focusNode: _keyboardFocus,
+      autofocus: true,
       onKeyEvent: _handleKeyEvent,
       child: MouseRegion(
         onHover: (_) => _cancelAndRestartTimer(),
@@ -506,37 +490,7 @@ class _ZenVideoControlsState extends State<ZenVideoControls> with WindowListener
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
         child: Row(
           children: [
-            GestureDetector(
-              onTap: () {
-                if (_chewieController?.isFullScreen ?? false) {
-                  _chewieController?.exitFullScreen();
-                  // 针对部分机型 exitFullScreen 不触发路由返回的补丁
-                  if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
-                    Future.delayed(const Duration(milliseconds: 300), () {
-                      if (context.mounted && (_chewieController?.isFullScreen ?? false)) {
-                        Navigator.of(context).maybePop();
-                      }
-                    });
-                  }
-                } else {
-                  Navigator.of(context).maybePop();
-                }
-              },
-              child: _buildIconBtn(LucideIcons.chevronLeft, () {
-                if (_chewieController?.isFullScreen ?? false) {
-                  _chewieController?.exitFullScreen();
-                  if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
-                    Future.delayed(const Duration(milliseconds: 300), () {
-                      if (context.mounted && (_chewieController?.isFullScreen ?? false)) {
-                        Navigator.of(context).maybePop();
-                      }
-                    });
-                  }
-                } else {
-                  Navigator.of(context).maybePop();
-                }
-              }, size: 28),
-            ),
+            _buildIconBtn(LucideIcons.chevronLeft, _toggleFullScreen, size: 28),
           ],
         ),
       ),
@@ -574,7 +528,6 @@ class _ZenVideoControlsState extends State<ZenVideoControls> with WindowListener
                   
                   const Spacer(),
                   
-                  // 右侧组合：[设置] [应用全屏] [桌面全屏]
                   if (!isLive)
                     _buildIconBtn(LucideIcons.settings, () {
                       setState(() {
@@ -583,20 +536,12 @@ class _ZenVideoControlsState extends State<ZenVideoControls> with WindowListener
                       });
                     }),
 
-                  _buildIconBtn(LucideIcons.expand, () {
-                    if (_chewieController?.isFullScreen ?? false) {
-                      _chewieController?.exitFullScreen();
-                      if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
-                        Future.delayed(const Duration(milliseconds: 100), () {
-                          if (context.mounted && Navigator.of(context).canPop()) {
-                            Navigator.of(context).maybePop();
-                          }
-                        });
-                      }
-                    } else {
-                      _chewieController?.enterFullScreen();
-                    }
-                  }),
+                  _buildIconBtn(
+                    _chewieController?.isFullScreen == true
+                        ? LucideIcons.shrink
+                        : LucideIcons.expand,
+                    _toggleFullScreen,
+                  ),
                 ],
               ],
             ),
@@ -604,6 +549,16 @@ class _ZenVideoControlsState extends State<ZenVideoControls> with WindowListener
         ),
       ),
     );
+  }
+
+  void _toggleFullScreen() {
+    final controller = _chewieController;
+    if (controller == null) return;
+    if (controller.isFullScreen) {
+      controller.exitFullScreen();
+    } else {
+      controller.enterFullScreen();
+    }
   }
 
   Widget _buildIconBtn(IconData icon, VoidCallback onTap, {double size = 18}) {

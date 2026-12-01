@@ -4,11 +4,13 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/cms_service.dart';
 import '../services/config_service.dart';
+import '../services/tvbox_service.dart';
 import '../models/site.dart';
 import '../models/movie.dart';
 import '../widgets/zen_ui.dart';
 import '../providers/settings_provider.dart';
 import 'video_detail.dart';
+import 'tvbox.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -28,6 +30,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   bool _isLoading = false;
   bool _isSearching = false;
   bool _noSitesConfigured = false;
+  int _searchRequest = 0;
 
   @override
   void initState() {
@@ -35,6 +38,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _loadHistory();
     _controller.addListener(() {
       if (_controller.text.isEmpty && _isSearching) {
+        _searchRequest++;
         setState(() {
           _isSearching = false;
           _results = [];
@@ -54,6 +58,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   Future<void> _loadHistory() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _history = prefs.getStringList('search_history') ?? [];
     });
@@ -62,11 +67,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Future<void> _saveHistory(String query) async {
     if (query.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     _history.remove(query);
     _history.insert(0, query);
     if (_history.length > 15) _history = _history.sublist(0, 15);
     await prefs.setStringList('search_history', _history);
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   Future<void> _deleteHistory(String query) async {
@@ -87,12 +93,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (searchText.isEmpty) return;
     
     if (query != null) _controller.text = query;
+    final request = ++_searchRequest;
     _focusNode.unfocus();
     
     setState(() {
       _isLoading = true;
       _isSearching = true;
       _results = [];
+      _aggregatedResults = {};
       _noSitesConfigured = false;
     });
 
@@ -100,10 +108,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     final cmsService = ref.read(cmsServiceProvider);
     final configService = ref.read(configServiceProvider);
+    final tvBoxService = ref.read(tvBoxServiceProvider);
     final sites = await configService.getSites();
+    final tvBoxSources = (await tvBoxService.sources()).where((source) => source.enabled).toList();
+    if (!mounted || request != _searchRequest) return;
     final activeSites = sites.where((s) => !s.disabled).toList();
 
-    if (activeSites.isEmpty) {
+    if (activeSites.isEmpty && tvBoxSources.isEmpty) {
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -113,14 +124,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       return;
     }
 
-    await for (final allResults in cmsService.searchAllStream(activeSites, searchText)) {
-      if (!mounted) break;
+    await for (final allResults in cmsService.searchAllStream(
+      activeSites, searchText,
+      extraSources: [for (final source in tvBoxSources) () => tvBoxService.search(source, searchText)],
+    )) {
+      if (!mounted || request != _searchRequest) break;
       final filteredResults = _filterAndSortResults(allResults, searchText);
       
       // 聚合逻辑：按标题、年份和类型（集数）分组
       final aggregated = <String, List<VideoDetail>>{};
       for (var result in filteredResults) {
-        final key = '${result.title.replaceAll(' ', '')}-${result.year ?? '未知'}-${result.playGroups.first.urls.length > 1 ? 'tv' : 'movie'}';
+        final episodic = (result.playGroups.firstOrNull?.urls.length ?? 0) > 1;
+        final key = '${result.title.replaceAll(' ', '')}-${result.year ?? '未知'}-${episodic ? 'tv' : 'movie'}';
         if (!aggregated.containsKey(key)) aggregated[key] = [];
         aggregated[key]!.add(result);
       }
@@ -131,12 +146,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         _isLoading = false;
       });
     }
-    if (mounted) setState(() => _isLoading = false);
+    if (mounted && request == _searchRequest) setState(() => _isLoading = false);
   }
 
   List<VideoDetail> _filterAndSortResults(List<VideoDetail> results, String query) {
     final q = query.replaceAll(' ', '').toLowerCase();
-    return results.where((res) => res.title.replaceAll(' ', '').toLowerCase().contains(q)).toList()
+    return results.where((res) => res.isTvBox || res.title.replaceAll(' ', '').toLowerCase().contains(q)).toList()
       ..sort((a, b) {
         final aExact = a.title.replaceAll(' ', '').toLowerCase() == q;
         final bExact = b.title.replaceAll(' ', '').toLowerCase() == q;
@@ -254,7 +269,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           (context, index) {
             final group = entries[index];
             final representative = group.first;
-            return _buildMovieCard(representative, badge: '${group.length} 源');
+            return _buildMovieCard(representative, badge: '${group.length} 源', group: group);
           },
           childCount: entries.length,
         ),
@@ -463,13 +478,42 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  Widget _buildMovieCard(VideoDetail item, {String? badge}) {
+  Future<void> _openResult(VideoDetail item, List<VideoDetail>? group) async {
+    if (group != null && group.length > 1 && group.any((video) => video.isTvBox)) {
+      final chosen = await showModalBottomSheet<VideoDetail>(
+        context: context,
+        builder: (context) => SafeArea(child: ListView(shrinkWrap: true, children: [
+          for (final video in group)
+            ListTile(title: Text(video.sourceName), onTap: () => Navigator.pop(context, video)),
+        ])),
+      );
+      if (chosen == null || !mounted) return;
+      item = chosen;
+    }
+    if (item.isTvBox) {
+      final sources = await ref.read(tvBoxServiceProvider).sources();
+      if (!mounted) return;
+      final source = sources.where((source) => source.id == item.source && source.enabled).firstOrNull;
+      if (source == null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('此 TVBox 站源已停用或删除')));
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => TvBoxVideoPage(source: source, video: item),
+      ));
+    } else {
+      final subject = DoubanSubject(id: '', title: item.title, rate: '0.0', cover: item.poster, year: item.year);
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => VideoDetailPage(subject: subject)));
+    }
+  }
+
+  Widget _buildMovieCard(VideoDetail item, {String? badge, List<VideoDetail>? group}) {
     // ID 传空，让详情页自动匹配豆瓣 ID，避免 CMS ID 误导导致获取不到详情和评分
     final subject = DoubanSubject(id: '', title: item.title, rate: '0.0', cover: item.poster, year: item.year);
     return MovieCard(
       movie: subject, 
       badge: badge,
-      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (context) => VideoDetailPage(subject: subject)))
+      onTap: () => _openResult(item, group),
     );
   }
 
