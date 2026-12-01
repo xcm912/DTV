@@ -2,13 +2,14 @@ name: Build and release DTV
 on:
   push:
     branches: [main]
-    paths: [DTV-build-source.zip]
+    paths: [DTV-1.0.8-source.zip]
     tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
 env:
   FLUTTER_VERSION: '3.41.4'
+  SERIOUS_PYTHON_VERSION: '3.13'
 jobs:
   source:
     runs-on: ubuntu-24.04
@@ -22,12 +23,12 @@ jobs:
       - id: import
         run: |
           set -euo pipefail
-          if [[ -f DTV-build-source.zip ]]; then
-            echo '301da0953f4e2e10bd3788717903db23ae6001139b0a3ef6e51865667d045162  DTV-build-source.zip' | sha256sum --check
-            unzip -qo DTV-build-source.zip -x './.github/*'
-            git rm -- DTV-build-source.zip
+          if [[ -f DTV-1.0.8-source.zip ]]; then
+            echo '9d98501d1aca2a5b50040d128892c7b0b7493a077ec3b124db094776081e2c93  DTV-1.0.8-source.zip' | sha256sum --check
+            unzip -qo DTV-1.0.8-source.zip
+            git rm -- DTV-1.0.8-source.zip
             git add --all
-            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Import DTV source and branding'
+            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Import DTV 1.0.8 source'
             git push origin HEAD:main
           fi
           tag="$GITHUB_REF_NAME"
@@ -40,7 +41,7 @@ jobs:
   android:
     needs: source
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,7 +55,17 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get --enforce-lockfile
+      - name: Bundle Python for Android
+        env:
+          SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
+          SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
+          SERIOUS_PYTHON_ANDROID_EXTRACT_PACKAGES: certifi
+        run: dart run serious_python:main package python/tvbox --platform Android -r -r -r python/tvbox/requirements.txt
       - run: flutter build apk --release --no-pub
+        env:
+          SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
+          SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
+          SERIOUS_PYTHON_ANDROID_EXTRACT_PACKAGES: certifi
       - name: Verify APK signing and DTV label
         run: |
           apk=build/app/outputs/flutter-apk/app-release.apk
@@ -62,6 +73,9 @@ jobs:
           "$signer" verify --verbose "$apk"
           "$(dirname "$signer")/aapt" dump badging "$apk" > android-badging.txt
           grep -Fx "application-label:'DTV'" android-badging.txt
+          unzip -Z1 "$apk" > apk-files.txt
+          grep -Fx 'assets/app.zip' apk-files.txt
+          grep -Fx 'lib/arm64-v8a/libpython3.13.so' apk-files.txt
       - run: cp build/app/outputs/flutter-apk/app-release.apk DTV-Android-test.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -118,7 +132,7 @@ jobs:
   windows:
     needs: source
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -128,13 +142,24 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get --enforce-lockfile
+      - name: Bundle Python for Windows
+        env:
+          SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
+          SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
+        run: dart run serious_python:main package python/tvbox --platform Windows -r -r -r python/tvbox/requirements.txt
       - run: flutter build windows --release --no-pub
+        env:
+          SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
+          SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
       - name: Verify and package Windows build
         shell: pwsh
         run: |
           $release = (Resolve-Path 'build/windows/x64/runner/Release').Path
           $exe = Join-Path $release 'DTV.exe'
           if ((Get-Item -LiteralPath $exe).VersionInfo.ProductName -ne 'DTV') { throw 'Incorrect product name' }
+          if (!(Test-Path (Join-Path $release 'app/main.py') -PathType Leaf)) {
+            throw 'TVBox Python entrypoint is missing'
+          }
           $app = Start-Process -FilePath $exe -WorkingDirectory $release -WindowStyle Hidden -PassThru
           try {
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
@@ -180,5 +205,7 @@ jobs:
           files: release/*
           fail_on_unmatched_files: true
           body: |
-            DTV Android、iOS 和 Windows 构建。
+            - 在「设置 → 数据源管理 → 增强功能」导入 TVBox `.py` 站源，已启用站源会参与全局搜索。
+            - Windows 新增右上角应用全屏和播放器原生全屏，播放器可用 Esc 退出并恢复窗口状态。
+            - iOS 修复 HLS 代理识别、切集时旧请求覆盖新播放器，以及缓冲恢复问题。
             Android APK 使用测试签名。iOS IPA 需要签名后安装。Windows 解压后运行 DTV.exe。
