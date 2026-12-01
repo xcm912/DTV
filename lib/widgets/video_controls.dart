@@ -106,19 +106,20 @@ class _ZenVideoControlsState extends State<ZenVideoControls> {
   }
 
   void _updateState() {
-    if (mounted && _videoPlayerController != null) {
-      setState(() {
-        _latestValue = _videoPlayerController!.value;
-      });
-    }
+    final value = _videoPlayerController?.value;
+    if (!mounted || value == null) return;
+    final previous = _latestValue;
+    _latestValue = value;
+    if (_displayToggles || _showSettings ||
+        previous?.isInitialized != value.isInitialized ||
+        previous?.isBuffering != value.isBuffering ||
+        previous?.errorDescription != value.errorDescription) setState(() {});
   }
 
   void _cancelAndRestartTimer() {
     _hideTimer?.cancel();
     _startHideTimer();
-    setState(() {
-      _displayToggles = true;
-    });
+    if (!_displayToggles) setState(() => _displayToggles = true);
   }
 
   void _startHideTimer() {

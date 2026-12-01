@@ -305,8 +305,9 @@ class MovieCard extends ConsumerWidget {
   final DoubanSubject movie;
   final VoidCallback onTap;
   final String? badge;
+  final String? subtitle;
 
-  const MovieCard({super.key, required this.movie, required this.onTap, this.badge});
+  const MovieCard({super.key, required this.movie, required this.onTap, this.badge, this.subtitle});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -358,8 +359,10 @@ class MovieCard extends ConsumerWidget {
               color: Theme.of(context).colorScheme.primary,
             ),
           ),
-          Text(
-            '⭐ ${movie.rate}',
+          if ((subtitle ?? movie.rate).isNotEmpty) Text(
+            subtitle ?? '⭐ ${movie.rate}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: Theme.of(context).colorScheme.secondary,
               fontSize: 11,

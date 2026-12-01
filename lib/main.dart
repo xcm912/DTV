@@ -6,7 +6,6 @@ import 'package:window_manager/window_manager.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:flutter_single_instance/flutter_single_instance.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'core/theme.dart';
 import 'pages/home.dart';
 import 'pages/explore.dart';
@@ -18,6 +17,7 @@ import 'providers/settings_provider.dart';
 import 'services/ad_block_service.dart';
 import 'services/config_service.dart';
 import 'services/subscription_service.dart';
+import 'services/windows_video_backend.dart';
 import 'widgets/main_layout.dart';
 import 'widgets/windows_fullscreen.dart';
 import 'widgets/edit_dialog.dart';
@@ -26,7 +26,7 @@ import 'widgets/zen_ui.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows) {
-    VideoPlayerMediaKit.ensureInitialized(windows: true);
+    WindowsVideoBackend.initialize();
     final executable =
         Uri.file(Platform.resolvedExecutable, windows: true).pathSegments.last;
     FlutterSingleInstance.processName =

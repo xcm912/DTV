@@ -93,23 +93,23 @@ class _CoverImageState extends ConsumerState<CoverImage> {
     }
 
     final finalUrl = _processedUrl ?? widget.imageUrl;
+    final unavailable = widget.errorWidget ?? const ColoredBox(
+      color: Colors.black12,
+      child: Center(child: Icon(Icons.broken_image_outlined, size: 24, color: Colors.grey)),
+    );
 
     return AspectRatio(
       aspectRatio: widget.aspectRatio,
-      child: CachedNetworkImage(
+      child: finalUrl.trim().isEmpty ? unavailable : CachedNetworkImage(
         imageUrl: finalUrl,
         fit: widget.fit,
-        // 添加 Referer 绕过豆瓣防盗链
-        httpHeaders: const {
-          'Referer': 'https://movie.douban.com/',
-        },
+        httpHeaders: widget.imageUrl.contains('doubanio.com')
+            ? const {'Referer': 'https://movie.douban.com/'}
+            : null,
         // 使用 memCache 优化性能
         memCacheHeight: 600, 
         placeholder: (context, url) => loadingPlaceholder,
-        errorWidget: (context, url, error) => widget.errorWidget ?? Container(
-          color: Colors.black12,
-          child: const Center(child: Icon(Icons.broken_image_outlined, size: 24, color: Colors.grey)),
-        ),
+        errorWidget: (context, url, error) => unavailable,
       ),
     );
   }

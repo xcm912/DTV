@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -20,12 +22,22 @@ class _LivePageState extends ConsumerState<LivePage> {
   List<LiveChannel> _channels = [];
   LiveChannel? _currentChannel;
   bool _isLoading = false;
-  final GlobalKey _playerKey = GlobalKey();
+  int _sourceRequest = 0;
+  Map<String, List<LiveProgramme>> _guide = {};
+  bool _loadingGuide = false;
+  bool _guideFailed = false;
+  Timer? _guideClock;
 
   @override
   void initState() {
     super.initState();
     _loadSources();
+  }
+
+  @override
+  void dispose() {
+    _guideClock?.cancel();
+    super.dispose();
   }
 
   void _loadSources() async {
@@ -41,20 +53,43 @@ class _LivePageState extends ConsumerState<LivePage> {
   }
 
   void _loadChannels(LiveSource source) async {
-    setState(() => _isLoading = true);
+    final request = ++_sourceRequest;
+    _guideClock?.cancel();
+    setState(() {
+      _selectedSource = source;
+      _isLoading = true;
+      _currentChannel = null;
+      _channels = [];
+      _guide = {};
+      _guideFailed = false;
+      _loadingGuide = source.epg?.trim().isNotEmpty == true;
+    });
     final service = ref.read(liveServiceProvider);
-    final channels = await service.fetchChannels(source.url);
-    if (mounted) {
+    final channels = await service.fetchChannels(source);
+    if (!mounted || request != _sourceRequest) return;
+    setState(() {
+      _channels = channels;
+      _isLoading = false;
+      _currentChannel = channels.firstOrNull;
+    });
+    if (!_loadingGuide) return;
+    try {
+      final guide = await service.fetchGuide(source, channels);
+      if (!mounted || request != _sourceRequest) return;
       setState(() {
-        _channels = channels;
-        _isLoading = false;
-        _selectedSource = source;
-        // 优化：切换源后自动选中并播放新源的第一个频道
-        if (channels.isNotEmpty) {
-          _currentChannel = channels.first;
-        } else {
-          _currentChannel = null;
-        }
+        _guide = guide;
+        _loadingGuide = false;
+      });
+      if (guide.isNotEmpty) {
+        _guideClock = Timer.periodic(const Duration(minutes: 1), (_) {
+          if (mounted) setState(() {});
+        });
+      }
+    } catch (_) {
+      if (!mounted || request != _sourceRequest) return;
+      setState(() {
+        _guideFailed = true;
+        _loadingGuide = false;
       });
     }
   }
@@ -78,6 +113,12 @@ class _LivePageState extends ConsumerState<LivePage> {
               title: '电视直播',
               subtitle: _selectedSource?.name ?? '全球高清直播频道',
               actions: [
+                if (_selectedSource?.epg?.trim().isNotEmpty == true)
+                  IconButton(
+                    tooltip: '节目单',
+                    icon: const Icon(LucideIcons.calendarDays, size: 20),
+                    onPressed: _currentChannel == null ? null : _showGuide,
+                  ),
                 if (_sources.length > 1)
                   PopupMenuButton<LiveSource>(
                     icon: const Icon(LucideIcons.listVideo, size: 20),
@@ -211,12 +252,41 @@ class _LivePageState extends ConsumerState<LivePage> {
       return const Center(child: Text('请选择频道', style: TextStyle(color: Colors.white54)));
     }
 
+    final url = Uri.tryParse(_currentChannel!.url);
     return EchoVideoPlayer(
       key: ValueKey(_currentChannel!.url), // 频道切换时强制重建播放器
       url: _currentChannel!.url,
       title: _currentChannel!.name,
       isLive: true,
-      referer: _currentChannel!.url.startsWith('http') ? Uri.parse(_currentChannel!.url).origin : '',
+      httpHeaders: _selectedSource?.requestHeaders ?? const {},
+      referer: url != null && (url.scheme == 'http' || url.scheme == 'https') && url.hasAuthority ? url.origin : null,
+    );
+  }
+
+  void _showGuide() {
+    final channel = _currentChannel!;
+    final now = DateTime.now();
+    final programmes = (_guide[channel.guideKey] ?? const <LiveProgramme>[])
+        .where((programme) => programme.stop.isAfter(now)).toList();
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        children: [
+          Text('${channel.name} · 节目单', style: Theme.of(context).textTheme.titleLarge),
+          if (programmes.isEmpty)
+            ListTile(title: Text(_loadingGuide ? '正在加载节目单…' : _guideFailed ? '节目单加载失败' : '暂无节目')),
+          for (final programme in programmes)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(programme.title),
+              subtitle: Text(MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(programme.start.toLocal()), alwaysUse24HourFormat: true)),
+              trailing: programme.isOnAir(now) ? const Text('正在播出') : null,
+            ),
+        ],
+      )),
     );
   }
 
@@ -229,12 +299,14 @@ class _LivePageState extends ConsumerState<LivePage> {
       return const Center(child: Text('暂无频道'));
     }
 
+    final now = DateTime.now();
     return ListView.builder(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       itemCount: _channels.length,
       itemBuilder: (context, index) {
         final channel = _channels[index];
         final isSelected = _currentChannel == channel;
+        final programme = _guide[channel.guideKey]?.where((item) => item.isOnAir(now)).firstOrNull;
 
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -280,9 +352,11 @@ class _LivePageState extends ConsumerState<LivePage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        if (channel.group != null)
+                        if (programme != null || channel.group != null)
                           Text(
-                            channel.group!,
+                            programme?.title ?? channel.group!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6)),
                           ),
                       ],

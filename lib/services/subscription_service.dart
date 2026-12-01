@@ -118,7 +118,10 @@ class SubscriptionService {
         newLives.add(LiveSource(
           key: key,
           name: val['name'] ?? key,
-          url: val['url'] ?? '',
+          url: val['url'] ?? val['api'] ?? '',
+          ua: val['ua'] ?? val['userAgent'],
+          referer: val['referer'] ?? val['referrer'],
+          epg: val['epg'],
           from: subscriptionId != null ? 'subscription' : 'custom',
           subscriptionId: subscriptionId,
         ));

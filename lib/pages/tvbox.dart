@@ -4,8 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import '../models/site.dart';
+import '../models/movie.dart';
 import '../services/tvbox_service.dart';
-import '../widgets/cover_image.dart';
+import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import 'play.dart';
 
@@ -343,111 +344,142 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
         : const <Map>[];
     return ZenScaffold(
       appBar: AppBar(title: Text(widget.source.name)),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          TextField(
-            controller: _query,
-            decoration: const InputDecoration(
-              labelText: '搜索此站源',
-              prefixIcon: Icon(LucideIcons.search),
-            ),
-            textInputAction: TextInputAction.search,
-            onSubmitted: (text) {
-              _search = text.trim();
-              _load(1);
-            },
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              ChoiceChip(
-                label: const Text('推荐'),
-                selected: _category == null && _search.isEmpty,
-                onSelected: (_) => _selectCategory(null),
-              ),
-              for (final category in categories)
-                if (category['type_id'] != null)
-                  ChoiceChip(
-                    label: Text(category['type_name']?.toString() ?? ''),
-                    selected:
-                        _search.isEmpty &&
-                        _category == category['type_id'].toString(),
-                    onSelected: (_) =>
-                        _selectCategory(category['type_id'].toString()),
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            sliver: SliverList.list(
+              children: [
+                TextField(
+                  controller: _query,
+                  decoration: const InputDecoration(
+                    labelText: '搜索此站源',
+                    prefixIcon: Icon(LucideIcons.search),
                   ),
-            ],
-          ),
-          if (_search.isEmpty)
-            for (final filter in activeFilters)
-              if (filter['key'] != null)
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (text) {
+                    _search = text.trim();
+                    _load(1);
+                  },
+                ),
+                const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
+                  runSpacing: 6,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Text(filter['name']?.toString() ?? ''),
+                    ChoiceChip(
+                      label: const Text('推荐'),
+                      selected: _category == null && _search.isEmpty,
+                      onSelected: (_) => _selectCategory(null),
                     ),
-                    for (final value in _rows(filter['value']))
-                      ChoiceChip(
-                        label: Text(value['n']?.toString() ?? ''),
-                        selected:
-                            (_filters[filter['key'].toString()] ?? '') ==
-                            (value['v']?.toString() ?? ''),
-                        onSelected: (_) {
-                          _filters[filter['key'].toString()] =
-                              value['v']?.toString() ?? '';
-                          _load(1);
-                        },
-                      ),
+                    for (final category in categories)
+                      if (category['type_id'] != null)
+                        ChoiceChip(
+                          label: Text(category['type_name']?.toString() ?? ''),
+                          selected:
+                              _search.isEmpty &&
+                              _category == category['type_id'].toString(),
+                          onSelected: (_) =>
+                              _selectCategory(category['type_id'].toString()),
+                        ),
                   ],
                 ),
-          if (_loading) const LinearProgressIndicator(),
-          if (_error != null)
-            ListTile(
-              title: Text(_error!),
-              trailing: TextButton(
-                onPressed: () => _load(_page),
-                child: const Text('重试'),
-              ),
-            ),
-          if (!_loading && _error == null && _videos.isEmpty)
-            const ListTile(title: Text('此页面没有资源')),
-          for (final item in _videos)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: item.poster.isEmpty
-                  ? const Icon(LucideIcons.film)
-                  : SizedBox(
-                      width: 44,
-                      height: 54,
-                      child: CoverImage(imageUrl: item.poster),
+                if (_search.isEmpty)
+                  for (final filter in activeFilters)
+                    if (filter['key'] != null)
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Text(filter['name']?.toString() ?? ''),
+                          ),
+                          for (final value in _rows(filter['value']))
+                            ChoiceChip(
+                              label: Text(value['n']?.toString() ?? ''),
+                              selected:
+                                  (_filters[filter['key'].toString()] ?? '') ==
+                                  (value['v']?.toString() ?? ''),
+                              onSelected: (_) {
+                                _filters[filter['key'].toString()] =
+                                    value['v']?.toString() ?? '';
+                                _load(1);
+                              },
+                            ),
+                        ],
+                      ),
+                if (_loading) const LinearProgressIndicator(),
+                if (_error != null)
+                  ListTile(
+                    title: Text(_error!),
+                    trailing: TextButton(
+                      onPressed: () => _load(_page),
+                      child: const Text('重试'),
                     ),
-              title: Text(item.title),
-              subtitle: item.year == null ? null : Text(item.year!),
-              trailing: const Icon(LucideIcons.chevronRight),
-              onTap: () => _open(
-                context,
-                TvBoxVideoPage(source: widget.source, video: item),
-              ),
-            ),
-          if (!_loading && (_page > 1 || _hasMore))
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                TextButton(
-                  onPressed: _page > 1 ? () => _load(_page - 1) : null,
-                  child: const Text('上一页'),
-                ),
-                Text('第 $_page 页'),
-                TextButton(
-                  onPressed: _hasMore ? () => _load(_page + 1) : null,
-                  child: const Text('下一页'),
-                ),
+                  ),
+                if (!_loading && _error == null && _videos.isEmpty)
+                  const ListTile(title: Text('此页面没有资源')),
               ],
             ),
+          ),
+          SliverLayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.crossAxisExtent;
+              final padding = width >= 900 ? 28.0 : 16.0;
+              final tileWidth = width >= 720 ? 126.0 : 108.0;
+              final columns = ((width - 2 * padding + 14) / (tileWidth + 14))
+                  .floor()
+                  .clamp(2, 14);
+              final cardWidth =
+                  (width - 2 * padding - (columns - 1) * 14) / columns;
+              return SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: padding),
+                sliver: SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: 14,
+                    mainAxisSpacing: 14,
+                    mainAxisExtent: cardWidth * 1.5 + 50,
+                  ),
+                  itemCount: _videos.length,
+                  itemBuilder: (context, index) {
+                    final item = _videos[index];
+                    return MovieCard(
+                      movie: DoubanSubject(
+                        id: item.id,
+                        title: item.title,
+                        rate: '',
+                        cover: item.poster,
+                      ),
+                      subtitle: item.year ?? '',
+                      onTap: () => _open(
+                        context,
+                        TvBoxVideoPage(source: widget.source, video: item),
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
+          ),
+          if (!_loading && (_page > 1 || _hasMore))
+            SliverToBoxAdapter(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton(
+                    onPressed: _page > 1 ? () => _load(_page - 1) : null,
+                    child: const Text('上一页'),
+                  ),
+                  Text('第 $_page 页'),
+                  TextButton(
+                    onPressed: _hasMore ? () => _load(_page + 1) : null,
+                    child: const Text('下一页'),
+                  ),
+                ],
+              ),
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
       ),
     );
@@ -465,6 +497,7 @@ class TvBoxVideoPage extends ConsumerStatefulWidget {
 
 class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
   late Future<VideoDetail> _detail;
+  int _lineIndex = 0;
   bool _resolving = false;
 
   @override
@@ -473,13 +506,8 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
     _detail = _loadDetail();
   }
 
-  Future<VideoDetail> _loadDetail() async {
-    final service = ref.read(tvBoxServiceProvider);
-    final data = await service.browse(widget.source, 'detail', [
-      [widget.video.id],
-    ]);
-    return service.videos(widget.source, data).firstOrNull ?? widget.video;
-  }
+  Future<VideoDetail> _loadDetail() =>
+      ref.read(tvBoxServiceProvider).detail(widget.source, widget.video);
 
   Future<void> _play(PlayGroup group, int index) async {
     setState(() => _resolving = true);
@@ -518,6 +546,9 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
           return const Center(child: CircularProgressIndicator());
         }
         final video = snapshot.data ?? widget.video;
+        final lines = video.playGroups;
+        final selected = _lineIndex < lines.length ? _lineIndex : 0;
+        final group = lines.isEmpty ? null : lines[selected];
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
@@ -538,11 +569,15 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
                 ),
               ),
             if (_resolving) const LinearProgressIndicator(),
-            if (video.playGroups.isEmpty)
-              const ListTile(title: Text('没有可用的播放线路')),
-            for (final group in video.playGroups) ...[
-              const SizedBox(height: 16),
-              Text(group.name.isEmpty ? '播放线路' : group.name),
+            if (group == null) const ListTile(title: Text('没有可用的播放线路')),
+            if (group != null) ...[
+              const SizedBox(height: 20),
+              PlaybackLinePicker(
+                lines: lines,
+                selected: selected,
+                onSelected: (index) => setState(() => _lineIndex = index),
+              ),
+              const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,

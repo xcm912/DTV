@@ -83,6 +83,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 
   Widget _buildSection(BuildContext context, String title, String route, String key, AsyncValue<List<DoubanSubject>> data) {
+    final posterWidth = MediaQuery.sizeOf(context).width > 800 ? 118.0 : 104.0;
     final scrollController = _getScrollController(key);
     final showLeft = _showLeftArrow[key] ?? false;
     final showRight = _showRightArrow[key] ?? true;
@@ -112,7 +113,7 @@ class _HomePageState extends ConsumerState<HomePage> {
           ),
         ),
         SizedBox(
-          height: 260, // 增加高度以适应 MovieCard 的内容（图片210px + 间距和文本约40px）
+          height: posterWidth * 1.5 + 48,
           child: data.maybeWhen(
             skipLoadingOnReload: true,
             skipLoadingOnRefresh: true,
@@ -126,8 +127,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                   itemCount: movies.length,
                   itemBuilder: (context, index) {
                     return Container(
-                      width: 140,
-                      margin: EdgeInsets.only(right: index < movies.length - 1 ? 16 : 0),
+                      width: posterWidth,
+                      margin: EdgeInsets.only(right: index < movies.length - 1 ? 14 : 0),
                       child: MovieCard(
                         movie: movies[index],
                         onTap: () => _handleMovieTap(context, movies[index]),
@@ -209,8 +210,8 @@ class _HomePageState extends ConsumerState<HomePage> {
               itemCount: 8,
               itemBuilder: (context, index) {
                 return Container(
-                  width: 140,
-                  margin: EdgeInsets.only(right: index < 7 ? 16 : 0),
+                  width: posterWidth,
+                  margin: EdgeInsets.only(right: index < 7 ? 14 : 0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

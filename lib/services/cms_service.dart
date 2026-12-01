@@ -258,16 +258,12 @@ class CmsService {
         if (i >= urlsGroups.length) break;
         List<String> urls = [];
         List<String> titles = [];
-        final episodesList = urlsGroups[i].split('#');
-        for (var ep in episodesList) {
-          final parts = ep.split('\$');
-          if (parts.length == 2) {
-            titles.add(parts[0].trim());
-            urls.add(parts[1].trim());
-          } else if (parts.length == 1 && parts[0].isNotEmpty) {
-            titles.add('正片');
-            urls.add(parts[0].trim());
-          }
+        for (final episode in urlsGroups[i].split('#')) {
+          final separator = episode.indexOf(r'$');
+          final url = episode.substring(separator + 1).trim();
+          if (url.isEmpty) continue;
+          titles.add(separator < 0 ? '正片' : episode.substring(0, separator).trim());
+          urls.add(url);
         }
         if (urls.isNotEmpty) {
           playGroups.add(PlayGroup(name: froms[i], urls: urls, titles: titles));
@@ -284,7 +280,6 @@ class CmsService {
         final byLength = b.urls.length.compareTo(a.urls.length);
         return byLength == 0 ? hlsCount(b).compareTo(hlsCount(a)) : byLength;
       });
-      playGroups = [playGroups.first];
     }
 
     return VideoDetail(

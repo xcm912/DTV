@@ -163,6 +163,11 @@ class TvBoxService {
     return videos(source, response);
   }
 
+  Future<VideoDetail> detail(TvBoxSource source, VideoDetail video) async {
+    final response = await browse(source, 'detail', [[video.id]]);
+    return videos(source, response).firstOrNull ?? video;
+  }
+
   List<VideoDetail> videos(TvBoxSource source, Map<String, dynamic> response) {
     final rows = response['list'];
     if (rows is! List) return [];
