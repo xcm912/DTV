@@ -76,6 +76,8 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
+          disk-size: 2048M
+          emulator-boot-timeout: 300
           disable-animations: true
           script: |
             adb install build/app/outputs/flutter-apk/app-release.apk
