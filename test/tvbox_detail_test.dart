@@ -78,7 +78,7 @@ void main() {
       );
       await tester.pumpWidget(ProviderScope(
         overrides: [
-          tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, onResolve: () => resolutions++)),
+          tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, onResolve: () => ++resolutions)),
           doubanServiceProvider.overrideWith(_FixtureDouban.new),
           configServiceProvider.overrideWithValue(_FixtureConfig()),
           cmsServiceProvider.overrideWith(_FixtureCms.new),
@@ -101,10 +101,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       final player = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
-      expect(player.url, 'https://fixture.test/tvbox.mp4');
+      final firstPlay = manual ? 1 : 2;
+      expect(player.url, 'https://fixture.test/tvbox.mp4?attempt=$firstPlay');
       expect(player.httpHeaders['referer'], 'https://fixture.test/');
-      expect(quality.measured, containsAll(['https://fixture.test/tvbox.mp4', 'https://fixture.test/cms.mp4']));
-      expect(resolutions, 1);
+      expect(quality.measured, contains('https://fixture.test/cms.mp4'));
+      expect(quality.measured.contains('https://fixture.test/tvbox.mp4?attempt=1'), !manual);
+      expect(quality.measured, isNot(contains(player.url)));
+      expect(resolutions, firstPlay);
+      player.onRetry!();
+      await tester.pumpAndSettle();
+      expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
+          'https://fixture.test/tvbox.mp4?attempt=${firstPlay + 1}');
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -122,7 +129,7 @@ class _FixtureDouban extends DoubanService {
 class _FixtureTvBox extends TvBoxService {
   _FixtureTvBox(super.ref, {this.onResolve});
 
-  final void Function()? onResolve;
+  final int Function()? onResolve;
 
   @override
   Future<List<TvBoxSource>> sources() async => [_source];
@@ -134,9 +141,9 @@ class _FixtureTvBox extends TvBoxService {
     String id,
   ) async {
     if (onResolve != null) {
-      onResolve!();
+      final attempt = onResolve!();
       return (
-        url: Uri.parse('https://fixture.test/tvbox.mp4'),
+        url: Uri.parse('https://fixture.test/tvbox.mp4?attempt=$attempt'),
         headers: {'referer': 'https://fixture.test/'},
       );
     }
@@ -210,7 +217,7 @@ class _FixtureQuality extends VideoQualityService {
   @override
   Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}}) async {
     measured.add(url);
-    final tvbox = url.endsWith('/tvbox.mp4');
+    final tvbox = Uri.parse(url).path.endsWith('/tvbox.mp4');
     if (tvbox) expect(headers['referer'], 'https://fixture.test/');
     return VideoQualityInfo(quality: '未知', loadSpeed: tvbox ? '900 KB/s' : '120 KB/s', pingTime: 100);
   }

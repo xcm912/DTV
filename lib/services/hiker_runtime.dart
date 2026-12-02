@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -50,6 +51,8 @@ class HikerRuntime {
     final bootstrap = await (_bootstrap ??= _loadBootstrap());
     final base = HikerHttp.url(url) ?? HikerHttp.url(rule['url']);
     final responses = <String, String>{};
+    final networkFailures = <String, String>{};
+    var successfulRequests = 0;
     final spec = {
       'code': code,
       'rule': rule,
@@ -90,11 +93,19 @@ class HikerRuntime {
         if (remaining <= Duration.zero) break;
         final contents = await Future.wait([
           for (final request in requests.values)
-            _request(request, base, remaining),
+            _request(
+              request,
+              base,
+              remaining,
+              onFailure: (host, message) {
+                networkFailures[host] = message;
+              },
+            ),
         ]);
         var index = 0;
         for (final key in requests.keys) {
           final value = contents[index++];
+          if (value != 'error') successfulRequests++;
           responseChars += value.length;
           if (responseChars > _maxResponseChars) {
             throw const FormatException('规则网络响应过大');
@@ -103,12 +114,36 @@ class HikerRuntime {
         }
         continue;
       }
+      final items = data['items'];
+      final useful =
+          items is List &&
+          items.whereType<Map>().any((item) {
+            final kind = item['col_type']?.toString() ?? '';
+            final target = item['url']?.toString() ?? '';
+            return kind.startsWith('movie') && target.isNotEmpty;
+          });
+      if (networkFailures.isNotEmpty &&
+          successfulRequests == 0 &&
+          (action == 'home' || action == 'search') &&
+          !useful) {
+        final failure = networkFailures.entries.first;
+        throw FormatException('站点 ${failure.key} ${failure.value}');
+      }
       return data;
+    }
+    if (networkFailures.isNotEmpty && successfulRequests == 0) {
+      final failure = networkFailures.entries.first;
+      throw FormatException('站点 ${failure.key} ${failure.value}');
     }
     throw const FormatException('规则执行超时');
   }
 
-  Future<String> _request(Map request, Uri? base, Duration remaining) async {
+  Future<String> _request(
+    Map request,
+    Uri? base,
+    Duration remaining, {
+    required void Function(String host, String message) onFailure,
+  }) async {
     final uri = HikerHttp.url(request['url'], base);
     final method = request['method'];
     final body = request['body'];
@@ -122,25 +157,58 @@ class HikerRuntime {
         ? time.toInt().clamp(500, 12000)
         : 12000;
     try {
+      final headers = HikerHttp.headers(request['headers']);
+      final timeout = Duration(
+        milliseconds: min(millis, remaining.inMilliseconds),
+      );
+      if (request['toHex'] == true) {
+        final bytes = await HikerHttp.readBytes(
+          uri.removeFragment(),
+          method: method as String,
+          body: body as String?,
+          headers: headers,
+          timeout: timeout,
+          maxBytes: 512 * 1024,
+        );
+        final hex = StringBuffer();
+        for (final byte in bytes) {
+          hex.write(byte.toRadixString(16).padLeft(2, '0'));
+        }
+        return hex.toString();
+      }
       return await _read(
         uri.removeFragment(),
         method: method as String,
         body: body as String?,
-        headers: HikerHttp.headers(request['headers']),
-        timeout: Duration(milliseconds: min(millis, remaining.inMilliseconds)),
+        headers: headers,
+        timeout: timeout,
         maxBytes: 2 * 1024 * 1024,
       );
-    } catch (_) {
+    } catch (error) {
+      final status = RegExp(r'^HTTP \d{3}$');
+      final reason = switch (error) {
+        TimeoutException() => '连接或响应超时',
+        HandshakeException() => 'HTTPS 连接失败',
+        SocketException() => '无法连接',
+        HttpException(:final message) when status.hasMatch(message) =>
+          '返回 $message',
+        _ => '请求失败',
+      };
+      onFailure(uri.host, reason);
       return 'error';
     }
   }
 
   static Future<void> _nativeQueue = Future.value();
+  static Future<String>? _iosRunner;
+  static const _iosChannel = MethodChannel('dtv/hiker');
 
   static Future<String> _evaluateNative(String source) {
     final evaluation = _nativeQueue.then(
       (_) => Platform.isWindows
           ? _runWorker(source)
+          : Platform.isIOS
+          ? _runIos(source)
           : Isolate.run(() => _runNative(source)),
     );
     _nativeQueue = evaluation.then<void>(
@@ -150,25 +218,58 @@ class HikerRuntime {
     return evaluation;
   }
 
+  static Future<String> _runIos(String source) async {
+    final runner = await (_iosRunner ??= rootBundle.loadString(
+      'assets/hiker_evaluator.html',
+    ));
+    try {
+      final result = await _iosChannel.invokeMethod<String>('evaluate', {
+        'source': source,
+        'runner': runner,
+      });
+      if (result == null) throw const FormatException('规则没有返回结果');
+      return result;
+    } on MissingPluginException {
+      throw const FormatException('安装包缺少 iOS 海阔运行组件');
+    } on PlatformException catch (error) {
+      throw FormatException(error.message ?? '规则进程运行失败');
+    }
+  }
+
   static Future<String> _runWorker(String source) async {
     final directory = File(Platform.resolvedExecutable).parent;
     final executable = File('${directory.path}\\dtv_hiker_worker.exe');
     if (!await executable.exists()) {
       throw const FormatException('安装包缺少海阔规则运行组件');
     }
-    final process = await Process.start(executable.path, const []);
+    Process process;
+    try {
+      process = await Process.start(
+        executable.path,
+        const [],
+        workingDirectory: directory.path,
+      );
+    } on ProcessException catch (error) {
+      throw FormatException('无法启动海阔运行组件（Windows 错误 ${error.errorCode}）');
+    }
     try {
       final output = process.stdout.transform(utf8.decoder).join();
       final errors = process.stderr.drain<void>();
       final exit = process.exitCode;
       process.stdin.add(utf8.encode(source));
-      await process.stdin.close();
-      final result = await output.timeout(const Duration(seconds: 3));
+      final result = await (() async {
+        await process.stdin.flush();
+        await process.stdin.close();
+        return await output;
+      })().timeout(const Duration(seconds: 5));
       await errors;
-      if (await exit != 0 || result.isEmpty) {
-        throw const FormatException('规则运行失败或超过资源限制');
+      final status = await exit.timeout(const Duration(seconds: 2));
+      if (status != 0 || result.isEmpty) {
+        throw FormatException('海阔规则运行失败（退出代码 $status）');
       }
       return result;
+    } on TimeoutException {
+      throw const FormatException('Windows 海阔运行组件响应超时');
     } finally {
       process.kill();
     }
@@ -177,7 +278,6 @@ class HikerRuntime {
   static String _runNative(String source) {
     final library = switch (Platform.operatingSystem) {
       'android' => DynamicLibrary.open('libdtv_hiker_js.so'),
-      'ios' => DynamicLibrary.process(),
       _ => throw UnsupportedError('当前平台不支持海阔小程序'),
     };
     final evaluate = library

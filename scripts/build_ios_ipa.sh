@@ -73,6 +73,9 @@ xcrun simctl boot "$simulator_id"
 xcrun simctl bootstatus "$simulator_id" -b
 xcrun simctl install "$simulator_id" build/ios/iphonesimulator/Runner.app
 xcrun simctl launch "$simulator_id" "$bundle_id"
+xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
+  -destination "platform=iOS Simulator,id=$simulator_id" \
+  -parallel-testing-enabled NO -only-testing:RunnerTests test
 xcrun simctl shutdown "$simulator_id"
 xcrun simctl delete "$simulator_id"
 trap - EXIT

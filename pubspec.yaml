@@ -2,7 +2,7 @@ name: echotv
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.12+13
+version: 1.0.13+14
 
 environment:
   sdk: ^3.8.1
@@ -57,6 +57,7 @@ flutter:
   assets:
     - assets/icon/
     - assets/hiker_runtime.js
+    - assets/hiker_evaluator.html
 
   fonts:
     - family: MiSans

@@ -70,7 +70,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   final _probeQueue = <VideoDetail>[];
   final _probes = <VideoDetail>{};
   final _tvBoxDetails = <VideoDetail, Future<VideoDetail>>{};
-  final _resolvedPlayback = <(String, String, String), Future<TvBoxPlayback>>{};
   
   final GlobalKey<EchoVideoPlayerState> _playerKey = GlobalKey<EchoVideoPlayerState>();
 
@@ -271,6 +270,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   Future<void> _runProbe(VideoDetail source) async {
     var quality = VideoQualityInfo.error();
+    var skipped = false;
     try {
       final detail = source.isTvBox ? await _getTvBoxDetail(source) : source;
       if (!mounted) return;
@@ -278,6 +278,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       for (var lineIndex = 0; lineIndex < detail.playGroups.length; lineIndex++) {
         final group = detail.playGroups[lineIndex];
         if (group.urls.isEmpty) continue;
+        if (_isTvBoxPlayingOrSelected(source)) {
+          skipped = true;
+          return;
+        }
         final episode = _currentEpisodeIndex >= 0 && _currentEpisodeIndex < group.urls.length
             ? _currentEpisodeIndex : 0;
         try {
@@ -285,6 +289,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               ? await _resolveTvBox(detail, group, episode)
               : (url: Uri.parse(group.urls[episode]), headers: const <String, String>{});
           if (!mounted) return;
+          if (_isTvBoxPlayingOrSelected(source)) {
+            skipped = true;
+            return;
+          }
           quality = await service.detectQuality(playback.url.toString(), headers: playback.headers);
           if (!quality.hasError) {
             _testedLines[source] = lineIndex;
@@ -299,7 +307,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     } finally {
       if (mounted) {
         _probes.remove(source);
-        _qualityInfoMap[source] = quality;
+        if (!skipped) _qualityInfoMap[source] = quality;
         final scores = ref.read(sourceOptimizerServiceProvider).scores(_qualityInfoMap);
         _scoreMap
           ..clear()
@@ -308,6 +316,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       }
     }
   }
+
+  bool _isTvBoxPlayingOrSelected(VideoDetail video) =>
+      video.isTvBox && (video.source == _currentSource?.source ||
+          video.source == _pendingSource?.source);
 
   Future<VideoDetail> _getTvBoxDetail(VideoDetail video) async {
     final station = _tvBoxSources[video.source];
@@ -335,17 +347,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Future<TvBoxPlayback> _resolveTvBox(VideoDetail video, PlayGroup group, int episode) async {
     final station = _tvBoxSources[video.source];
     if (station == null) throw const FormatException('此 TVBox 站源已停用或删除');
-    final id = group.urls[episode];
-    final key = (video.source, group.name, id);
-    final pending = _resolvedPlayback.putIfAbsent(
-      key, () => ref.read(tvBoxServiceProvider).resolve(station, group.name, id),
+    return ref.read(tvBoxServiceProvider).resolve(
+      station, group.name, group.urls[episode],
     );
-    try {
-      return await pending;
-    } catch (_) {
-      if (identical(_resolvedPlayback[key], pending)) _resolvedPlayback.remove(key);
-      rethrow;
-    }
   }
 
   void _handlePlayAction(int index, {double? resumePosition}) {
@@ -638,6 +642,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         key: _playerKey,
         url: url,
         httpHeaders: headers,
+        onRetry: source.isTvBox ? () => _handlePlayAction(episode) : null,
         title: '${widget.subject.title} - ${group.titles[episode]}',
         initialPosition: _initialResumePosition,
         skipConfig: _skipConfig,

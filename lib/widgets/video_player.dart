@@ -27,6 +27,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final Function(Duration position, Duration duration, {bool isFinal})?
   onProgress;
   final VoidCallback? onEnded;
+  final VoidCallback? onRetry;
 
   const EchoVideoPlayer({
     super.key,
@@ -42,6 +43,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.hasNextEpisode = false,
     this.onProgress,
     this.onEnded,
+    this.onRetry,
   });
 
   @override
@@ -224,7 +226,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         isLive: widget.isLive,
         customControls: ZenVideoControls(
           isAdBlockingEnabled: isAdBlockEnabled,
-          onRetry: () => _initializePlayer(),
+          onRetry: widget.onRetry ?? () => _initializePlayer(),
           onAdBlockingToggle: () {
             final currentEnabled = ref.read(adBlockEnabledProvider);
             ref
@@ -489,7 +491,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             ),
             const SizedBox(height: 8),
             TextButton(
-              onPressed: _initializePlayer,
+              onPressed: widget.onRetry ?? _initializePlayer,
               child: const Text('重试', style: TextStyle(color: Colors.white)),
             ),
           ],

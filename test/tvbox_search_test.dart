@@ -53,4 +53,76 @@ void main() {
     expect(video.playGroups.first.urls, [r'opaque$token', 'id-2']);
     expect(video.playGroups.last.urls, ['id-3']);
   });
+
+  test(
+    'passes compound resolution IDs and stringified HTTP headers through to playback',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final container = ProviderContainer(
+        overrides: [
+          tvBoxServiceProvider.overrideWith(_CompoundResolutionSource.new),
+        ],
+      );
+      addTearDown(container.dispose);
+      final service = container.read(tvBoxServiceProvider);
+      const source = TvBoxSource('compound', '分辨率测试源', 'source.py', true);
+      final results = await service.search(source, '演示');
+      final video = await service.detail(source, results.single);
+      final line = video.playGroups.single;
+      final playback = await service.resolve(
+        source,
+        line.name,
+        line.urls.single,
+      );
+      expect(playback.url.path, '/media');
+      expect(playback.url.queryParameters['ticket'], 'abc');
+      expect(playback.headers, {
+        'user-agent': 'TestPlayer/1.0',
+        'referer': 'http://example.test/',
+      });
+    },
+  );
+}
+
+class _CompoundResolutionSource extends TvBoxService {
+  _CompoundResolutionSource(super.ref);
+
+  @override
+  Future<Map<String, dynamic>> browse(
+    TvBoxSource source,
+    String operation, [
+    List<dynamic> args = const [],
+  ]) async {
+    const identifier = 'episode=example%2F1&language=cn||720@1080';
+    switch (operation) {
+      case 'search':
+        return {
+          'list': [
+            {'vod_id': '123/0', 'vod_name': '演示资源'},
+          ],
+        };
+      case 'detail':
+        expect(args.single, ['123/0']);
+        return {
+          'list': [
+            {
+              'vod_id': '123',
+              'vod_name': '演示资源',
+              'vod_play_from': '线路',
+              'vod_play_url': r'正片$' + identifier,
+            },
+          ],
+        };
+      case 'player':
+        expect(args[1], identifier);
+        return {
+          'parse': 0,
+          'playUrl': '',
+          'url': 'https://example.test/media?ticket=abc',
+          'header':
+              '{"User-Agent":"TestPlayer/1.0","Referer":"http://example.test/"}',
+        };
+    }
+    throw StateError(operation);
+  }
 }

@@ -519,9 +519,10 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
   Future<void> _play(PlayGroup group, int index) async {
     setState(() => _resolving = true);
     try {
-      final playback = await ref
-          .read(tvBoxServiceProvider)
-          .resolve(widget.source, group.name, group.urls[index]);
+      final service = ref.read(tvBoxServiceProvider);
+      Future<TvBoxPlayback> resolve() =>
+          service.resolve(widget.source, group.name, group.urls[index]);
+      final playback = await resolve();
       if (!mounted) return;
       await _open(
         context,
@@ -530,6 +531,7 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
           title: '${widget.video.title} · ${group.titles[index]}',
           isLive: false,
           httpHeaders: playback.headers,
+          reloadPlayback: resolve,
         ),
       );
     } catch (error) {
