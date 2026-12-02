@@ -201,6 +201,11 @@ jobs:
               throw "Hiker runtime component missing: $engine"
             }
           }
+          $engine = Join-Path $release 'dtv_hiker_worker.exe'
+          $result = 'JSON.stringify({value:6*7})' | & $engine
+          if ($LASTEXITCODE -ne 0 -or ($result | ConvertFrom-Json).value -ne 42) {
+            throw 'Packaged Hiker worker evaluation failed'
+          }
           $app = Start-Process -FilePath $exe -WorkingDirectory $release -WindowStyle Hidden -PassThru
           try {
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
