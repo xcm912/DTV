@@ -196,14 +196,26 @@ jobs:
           if (!(Test-Path (Join-Path $release 'app/main.py') -PathType Leaf)) {
             throw 'TVBox Python entrypoint is missing'
           }
-          foreach ($engine in @('dtv_hiker_worker.exe', 'dtv_hiker_js.dll')) {
+          foreach ($engine in @('dtv_hiker_worker.exe', 'dtv_hiker_js.dll', 'webview_windows_plugin.dll')) {
             if (!(Test-Path (Join-Path $release $engine) -PathType Leaf)) {
               throw "Hiker runtime component missing: $engine"
             }
           }
           $engine = Join-Path $release 'dtv_hiker_worker.exe'
-          $result = 'JSON.stringify({value:6*7})' | & $engine
-          if ($LASTEXITCODE -ne 0 -or ($result | ConvertFrom-Json).value -ne 42) {
+          $bootstrap = Get-Content -Raw -Encoding utf8 'assets/hiker_runtime.js'
+          $spec = @{
+            action = 'lazy'; url = 'hiker://empty'; page = 1; now = 0; seed = 1
+            state = @{}; responses = @{}
+            code = '$.require("episode").url(2)'
+            rule = @{ pages = @(@{
+              path = 'episode'
+              rule = '$.exports = { url: n => "https://example.test/ep" + n + ".m3u8" };'
+            }) }
+          } | ConvertTo-Json -Depth 8 -Compress
+          $output = $bootstrap + "`nhikerRun($spec);"
+          $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          $result = $output | & $engine
+          if ($LASTEXITCODE -ne 0 -or ($result | ConvertFrom-Json).result -ne 'https://example.test/ep2.m3u8') {
             throw 'Packaged Hiker worker evaluation failed'
           }
           $app = Start-Process -FilePath $exe -WorkingDirectory $release -WindowStyle Hidden -PassThru
