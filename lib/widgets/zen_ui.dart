@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../models/movie.dart';
 import 'cover_image.dart';
+import 'remote_action.dart';
 
 class ZenScaffold extends StatelessWidget {
   final Widget body;
@@ -124,7 +125,9 @@ class _ZenButtonState extends State<ZenButton> {
       if (_isHovered) bgColor = bgColor.withValues(alpha: 0.9);
     }
 
-    return MouseRegion(
+    return RemoteAction(
+      onActivate: widget.onPressed,
+      child: MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       cursor: SystemMouseCursors.click,
@@ -162,6 +165,7 @@ class _ZenButtonState extends State<ZenButton> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -312,7 +316,7 @@ class MovieCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return MouseRegion(
+    return RemoteAction(onActivate: onTap, child: MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: onTap,
@@ -329,11 +333,7 @@ class MovieCard extends ConsumerWidget {
                 Positioned(
                   top: 8,
                   right: 8,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                      child: Container(
+                  child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.4),
@@ -343,8 +343,6 @@ class MovieCard extends ConsumerWidget {
                           badge!,
                           style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                         ),
-                      ),
-                    ),
                   ),
                 ),
             ],
@@ -372,6 +370,6 @@ class MovieCard extends ConsumerWidget {
           ),
         ],
       ),
-    ));
+    )));
   }
 }

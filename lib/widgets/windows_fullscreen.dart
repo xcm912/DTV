@@ -17,6 +17,20 @@ class _WindowFullscreen extends ChangeNotifier {
     _updateWindow();
   }
 
+  void minimize() {
+    if (appFullscreen) {
+      appFullscreen = false;
+      _updateWindow();
+    }
+    _pending = _pending.then((_) async {
+      try {
+        await windowManager.minimize();
+      } on PlatformException catch (error) {
+        debugPrint('Windows minimize: ${error.message}');
+      }
+    });
+  }
+
   void enterVideo(Object route) {
     videoRoute = route;
     _updateWindow();
@@ -71,7 +85,7 @@ class WindowsFullscreenFrame extends StatelessWidget {
                       _CaptionButton(
                         label: '最小化',
                         icon: LucideIcons.minus,
-                        onPressed: windowManager.minimize,
+                        onPressed: _windowFullscreen.minimize,
                       ),
                       _CaptionButton(
                         label: fullscreen ? '退出全屏' : '全屏',

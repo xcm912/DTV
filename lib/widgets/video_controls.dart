@@ -152,7 +152,9 @@ class _ZenVideoControlsState extends State<ZenVideoControls> {
     final key = event.logicalKey;
     if (_isLocked && key != LogicalKeyboardKey.keyL) return;
 
-    if (key == LogicalKeyboardKey.space) {
+    if (key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.mediaPlayPause) {
       if (_videoPlayerController!.value.isPlaying) {
         _videoPlayerController!.pause();
         _showActionHint('已暂停', LucideIcons.pause);

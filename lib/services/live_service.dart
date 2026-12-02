@@ -89,10 +89,12 @@ class LiveService {
     String? currentGroup;
     String? currentLogo;
     String? currentId;
+    final headers = <String, String>{};
 
     for (var line in lines) {
       line = line.trim();
       if (line.startsWith('#EXTINF:')) {
+        headers.clear();
         final marker = RegExp(r'^(?:[^",]|"[^"]*")*,').matchAsPrefix(line)?.end;
         final attributes = marker == null ? line : line.substring(0, marker);
         String? attribute(String name) => RegExp(
@@ -105,8 +107,28 @@ class LiveService {
         currentGroup = attribute('group-title');
         currentLogo = attribute('tvg-logo');
         currentId = attribute('tvg-id');
+      } else if (line.startsWith('#EXTVLCOPT:')) {
+        final option = line.substring('#EXTVLCOPT:'.length).split('=');
+        if (option.length >= 2) {
+          _channelHeader(headers, option.first, option.skip(1).join('='));
+        }
       } else if (line.isNotEmpty && !line.startsWith('#')) {
-        final url = Uri.tryParse(line);
+        final pipe = line.indexOf('|');
+        final url = Uri.tryParse(pipe < 0 ? line : line.substring(0, pipe));
+        if (pipe >= 0) {
+          for (final entry in line.substring(pipe + 1).split('&')) {
+            final separator = entry.indexOf('=');
+            if (separator < 0) continue;
+            final raw = entry.substring(separator + 1);
+            String value;
+            try {
+              value = Uri.decodeComponent(raw);
+            } on FormatException {
+              value = raw;
+            }
+            _channelHeader(headers, entry.substring(0, separator), value);
+          }
+        }
         if (currentName != null && currentName.isNotEmpty && url != null) {
           channels.add(
             LiveChannel(
@@ -117,6 +139,7 @@ class LiveService {
                   ? null
                   : base.resolve(currentLogo).toString(),
               epgId: currentId,
+              requestHeaders: Map.unmodifiable(headers),
             ),
           );
         }
@@ -124,9 +147,20 @@ class LiveService {
         currentGroup = null;
         currentLogo = null;
         currentId = null;
+        headers.clear();
       }
     }
     return channels;
+  }
+
+  static void _channelHeader(Map<String, String> headers, String key, String value) {
+    final name = key.trim().toLowerCase().replaceFirst(RegExp(r'^http-'), '');
+    final normalized = name == 'referrer' ? 'referer' : name;
+    if (const {'user-agent', 'referer'}.contains(normalized) &&
+        value.trim().isNotEmpty && value.length <= 4096 &&
+        !value.contains(RegExp(r'[\r\n]'))) {
+      headers[normalized] = value.trim();
+    }
   }
 }
 

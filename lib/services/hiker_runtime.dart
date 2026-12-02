@@ -60,7 +60,7 @@ class HikerRuntime {
       'host': base?.origin ?? '',
       'state': {...state, if (keyword.isNotEmpty) 'keyword': keyword},
       'now': DateTime.now().millisecondsSinceEpoch,
-      'seed': Random.secure().nextInt(1 << 32),
+      'seed': Random.secure().nextInt(1 << 30),
       'responses': responses,
     };
     final clock = Stopwatch()..start();
@@ -135,12 +135,47 @@ class HikerRuntime {
     }
   }
 
-  static Future<String> _evaluateNative(String source) =>
-      Isolate.run(() => _runNative(source));
+  static Future<void> _nativeQueue = Future.value();
+
+  static Future<String> _evaluateNative(String source) {
+    final evaluation = _nativeQueue.then(
+      (_) => Platform.isWindows
+          ? _runWorker(source)
+          : Isolate.run(() => _runNative(source)),
+    );
+    _nativeQueue = evaluation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return evaluation;
+  }
+
+  static Future<String> _runWorker(String source) async {
+    final directory = File(Platform.resolvedExecutable).parent;
+    final executable = File('${directory.path}\\dtv_hiker_worker.exe');
+    if (!await executable.exists()) {
+      throw const FormatException('安装包缺少海阔规则运行组件');
+    }
+    final process = await Process.start(executable.path, const []);
+    try {
+      final output = process.stdout.transform(utf8.decoder).join();
+      final errors = process.stderr.drain<void>();
+      final exit = process.exitCode;
+      process.stdin.add(utf8.encode(source));
+      await process.stdin.close();
+      final result = await output.timeout(const Duration(seconds: 3));
+      await errors;
+      if (await exit != 0 || result.isEmpty) {
+        throw const FormatException('规则运行失败或超过资源限制');
+      }
+      return result;
+    } finally {
+      process.kill();
+    }
+  }
 
   static String _runNative(String source) {
     final library = switch (Platform.operatingSystem) {
-      'windows' => DynamicLibrary.open('dtv_hiker_js.dll'),
       'android' => DynamicLibrary.open('libdtv_hiker_js.so'),
       'ios' => DynamicLibrary.process(),
       _ => throw UnsupportedError('当前平台不支持海阔小程序'),
@@ -166,7 +201,7 @@ class HikerRuntime {
       }
     } finally {
       malloc.free(input);
-      if (!Platform.isIOS) library.close();
+      if (Platform.isAndroid) library.close();
     }
   }
 }

@@ -93,6 +93,7 @@ class _CoverImageState extends ConsumerState<CoverImage> {
     }
 
     final finalUrl = _processedUrl ?? widget.imageUrl;
+    final uri = finalUrl.length <= 8192 ? Uri.tryParse(finalUrl) : null;
     final unavailable = widget.errorWidget ?? const ColoredBox(
       color: Colors.black12,
       child: Center(child: Icon(Icons.broken_image_outlined, size: 24, color: Colors.grey)),
@@ -100,14 +101,16 @@ class _CoverImageState extends ConsumerState<CoverImage> {
 
     return AspectRatio(
       aspectRatio: widget.aspectRatio,
-      child: finalUrl.trim().isEmpty ? unavailable : CachedNetworkImage(
+      child: uri == null || !const {'http', 'https'}.contains(uri.scheme) ||
+          uri.host.isEmpty || uri.userInfo.isNotEmpty ? unavailable : CachedNetworkImage(
         imageUrl: finalUrl,
         fit: widget.fit,
         httpHeaders: widget.imageUrl.contains('doubanio.com')
             ? const {'Referer': 'https://movie.douban.com/'}
             : null,
         // 使用 memCache 优化性能
-        memCacheHeight: 600, 
+        memCacheHeight: 420,
+        maxHeightDiskCache: 540,
         placeholder: (context, url) => loadingPlaceholder,
         errorWidget: (context, url, error) => unavailable,
       ),

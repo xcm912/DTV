@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:go_router/go_router.dart';
+import 'remote_action.dart';
 
 class MainLayout extends StatelessWidget {
   final Widget child;
@@ -95,6 +96,7 @@ class MainLayout extends StatelessWidget {
                                     icon: item['icon'] as IconData,
                                     label: item['label'] as String,
                                     isActive: isActive,
+                                    autofocus: isActive && Theme.of(context).platform == TargetPlatform.android,
                                     onTap: () => context.go(item['path'] as String),
                                   ),
                                 );
@@ -139,8 +141,12 @@ class MainLayout extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: coreNavItems.map((item) {
                     final isActive = currentPath == item['path'];
-                    return GestureDetector(
-                      onTap: () => context.go(item['path'] as String),
+                    void activate() => context.go(item['path'] as String);
+                    return RemoteAction(
+                      onActivate: activate,
+                      autofocus: isActive && theme.platform == TargetPlatform.android,
+                      child: GestureDetector(
+                      onTap: activate,
                       behavior: HitTestBehavior.opaque,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -165,7 +171,7 @@ class MainLayout extends StatelessWidget {
                           ),
                         ],
                       ),
-                    );
+                    ));
                   }).toList(),
                 ),
               ),
@@ -182,12 +188,14 @@ class _SidebarItem extends StatefulWidget {
   final String label;
   final bool isActive;
   final VoidCallback onTap;
+  final bool autofocus;
 
   const _SidebarItem({
     required this.icon,
     required this.label,
     required this.isActive,
     required this.onTap,
+    this.autofocus = false,
   });
 
   @override
@@ -202,7 +210,10 @@ class _SidebarItemState extends State<_SidebarItem> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    return MouseRegion(
+    return RemoteAction(
+      onActivate: widget.onTap,
+      autofocus: widget.autofocus,
+      child: MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       cursor: SystemMouseCursors.click,
@@ -245,6 +256,7 @@ class _SidebarItemState extends State<_SidebarItem> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

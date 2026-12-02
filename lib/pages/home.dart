@@ -13,17 +13,17 @@ import 'package:go_router/go_router.dart';
 
 final hotMoviesProvider = FutureProvider<List<DoubanSubject>>((ref) async {
   final service = ref.watch(doubanServiceProvider);
-  return service.getRexxarList('movie', '热门', '全部', count: 12);
+  return service.getRexxarList('movie', '热门', '全部', count: 24);
 });
 
 final hotTvShowsProvider = FutureProvider<List<DoubanSubject>>((ref) async {
   final service = ref.watch(doubanServiceProvider);
-  return service.getRexxarList('tv', 'tv', 'tv', count: 12);
+  return service.getRexxarList('tv', 'tv', 'tv', count: 24);
 });
 
 final hotVarietyShowsProvider = FutureProvider<List<DoubanSubject>>((ref) async {
   final service = ref.watch(doubanServiceProvider);
-  return service.getRexxarList('tv', 'show', 'show', count: 12);
+  return service.getRexxarList('tv', 'show', 'show', count: 24);
 });
 
 class HomePage extends ConsumerStatefulWidget {
@@ -45,7 +45,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     super.initState();
     // 启动时自动检查更新
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_hasCheckedUpdate) {
+        if (mounted && !_hasCheckedUpdate) {
         _hasCheckedUpdate = true;
         UpdateService.checkUpdate(context);
       }
@@ -64,6 +64,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (!_scrollControllers.containsKey(key)) {
       final controller = ScrollController();
       controller.addListener(() {
+        if (!mounted || !controller.hasClients) return;
         setState(() {
           _showLeftArrow[key] = controller.offset > 0;
           _showRightArrow[key] = controller.offset < controller.position.maxScrollExtent - 10;

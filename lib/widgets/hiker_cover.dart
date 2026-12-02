@@ -36,6 +36,7 @@ class _HikerCoverState extends State<HikerCover> {
         'Referer': parts.length == 2 ? parts.last : uri.origin,
       }),
       maxBytes: 2 * 1024 * 1024,
+      timeout: const Duration(seconds: 6),
     );
   }
 
@@ -52,7 +53,7 @@ class _HikerCoverState extends State<HikerCover> {
         builder: (_, snapshot) => snapshot.hasData
             ? Image.memory(
                 snapshot.data!,
-                cacheWidth: 500,
+                cacheWidth: 320,
                 fit: BoxFit.cover,
                 errorBuilder: (_, _, _) => placeholder,
               )

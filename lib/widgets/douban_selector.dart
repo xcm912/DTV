@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'remote_action.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 class DoubanSelector extends StatefulWidget {
@@ -308,7 +309,7 @@ class _FilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return GestureDetector(
+    return RemoteAction(onActivate: onTap, child: GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
@@ -328,7 +329,7 @@ class _FilterChip extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

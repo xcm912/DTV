@@ -1,0 +1,62 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+class RemoteAction extends StatefulWidget {
+  const RemoteAction({
+    super.key,
+    required this.onActivate,
+    required this.child,
+    this.autofocus = false,
+  });
+
+  final VoidCallback onActivate;
+  final Widget child;
+  final bool autofocus;
+
+  @override
+  State<RemoteAction> createState() => _RemoteActionState();
+}
+
+class _RemoteActionState extends State<RemoteAction> {
+  bool _highlight = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusableActionDetector(
+      autofocus: widget.autofocus,
+      onShowFocusHighlight: (value) => setState(() => _highlight = value),
+      onFocusChange: (focused) {
+        if (!focused) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) Scrollable.ensureVisible(context, alignment: 0.35);
+        });
+      },
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+      },
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onActivate();
+            return null;
+          },
+        ),
+      },
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: _highlight
+              ? Border.all(
+                  color: Theme.of(context).colorScheme.primary,
+                  width: 2,
+                )
+              : null,
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}

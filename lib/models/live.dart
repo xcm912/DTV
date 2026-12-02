@@ -4,6 +4,7 @@ class LiveChannel {
   final String? group;
   final String? logo;
   final String? epgId;
+  final Map<String, String> requestHeaders;
   String get guideKey => epgId ?? name;
 
   LiveChannel({
@@ -12,6 +13,7 @@ class LiveChannel {
     this.group,
     this.logo,
     this.epgId,
+    this.requestHeaders = const {},
   });
 }
 

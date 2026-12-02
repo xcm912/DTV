@@ -138,7 +138,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       ],
     )) {
       if (!mounted || request != _searchRequest) break;
-      final filteredResults = _filterAndSortResults(allResults, searchText);
+      final filteredResults = _filterAndSortResults(allResults, searchText).take(1200).toList();
       
       // 聚合逻辑：按标题、年份和类型（集数）分组
       final aggregated = _groupResults(filteredResults);

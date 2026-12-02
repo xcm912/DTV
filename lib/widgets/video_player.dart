@@ -7,9 +7,11 @@ import 'package:chewie/chewie.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
+import '../services/live_playback_service.dart';
 import '../providers/settings_provider.dart';
 import 'video_controls.dart';
 import 'windows_fullscreen.dart';
+import 'ios_flv_player.dart';
 
 class EchoVideoPlayer extends ConsumerStatefulWidget {
   final String url;
@@ -59,6 +61,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Timer? _startupWatchdog;
   Duration _playbackStart = Duration.zero;
   String? _errorMessage;
+  ({Uri url, Map<String, String> headers})? _iosFlv;
 
   @override
   bool get wantKeepAlive => true;
@@ -113,12 +116,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     setState(() {
       _isInitializing = true;
       _errorMessage = null;
+      _iosFlv = null;
     });
 
     try {
-      final uri = Uri.parse(widget.url);
-      final path = uri.path.toLowerCase();
-      final isM3u8 = path.endsWith('.m3u8');
+      var uri = Uri.parse(widget.url);
+      final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
       final isAdBlockEnabled = ref.read(adBlockEnabledProvider);
       final suppliedHeaders = widget.httpHeaders.map(
         (name, value) => MapEntry(name.toLowerCase(), value),
@@ -130,6 +133,19 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         if (referer?.isNotEmpty == true) 'referer': referer!,
         ...suppliedHeaders,
       };
+      var liveFormat = LiveMediaFormat.unknown;
+      if (isIOS && widget.isLive) {
+        final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
+        if (!isCurrent()) return;
+        uri = route.uri;
+        liveFormat = route.format;
+        if (liveFormat == LiveMediaFormat.flv) {
+          setState(() => _iosFlv = (url: uri, headers: headers));
+          return;
+        }
+      }
+      final path = uri.path.toLowerCase();
+      final isM3u8 = path.endsWith('.m3u8') || liveFormat == LiveMediaFormat.hls;
       final requiresHeaders = suppliedHeaders.keys.any(
         (name) => name != 'referer',
       );
@@ -147,12 +163,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           : uri;
       final useHlsHint =
           isM3u8 ||
-          widget.isLive &&
+          widget.isLive && liveFormat != LiveMediaFormat.progressive &&
               !['.mp4', '.mov', '.mpd', '.mkv', '.webm'].any(path.endsWith);
       final volume = ref.read(playerVolumeProvider);
       final requestedStart =
           resumeAt ?? Duration(seconds: (widget.initialPosition ?? 0).toInt());
-      final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
       var usingProxy = proxyUri != uri;
       VideoPlayerController controller;
       try {
@@ -482,6 +497,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       );
     }
 
+    if (_iosFlv case final stream?) {
+      return IosFlvPlayer(key: ValueKey(stream.url), url: stream.url, headers: stream.headers);
+    }
     if (_isInitializing || _chewieController == null) {
       return const Center(
         child: CircularProgressIndicator(color: Colors.white),

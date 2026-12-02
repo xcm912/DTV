@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:window_manager/window_manager.dart';
@@ -187,6 +188,12 @@ class _EchoTVAppState extends ConsumerState<EchoTVApp> with WindowListener, Tray
       routerConfig: _router,
       builder: (context, child) {
         final content = TermsGate(child: child!);
+        if (Platform.isAndroid) {
+          return Shortcuts(
+            shortcuts: const {SingleActivator(LogicalKeyboardKey.select): ActivateIntent()},
+            child: content,
+          );
+        }
         return Platform.isWindows
             ? WindowsFullscreenFrame(child: content)
             : content;

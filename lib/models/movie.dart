@@ -18,14 +18,16 @@ class DoubanSubject {
   });
 
   factory DoubanSubject.fromJson(Map<String, dynamic> json) {
+    final picture = json['pic'];
+    final rating = json['rating'];
     return DoubanSubject(
       id: json['id']?.toString() ?? '',
-      title: json['title'] ?? '',
-      rate: json['rate']?.toString() ?? json['rating']?['value']?.toString() ?? '0.0',
-      cover: json['cover'] ?? json['pic']?['normal'] ?? json['pic']?['large'] ?? '',
-      url: json['url'],
-      year: json['year'],
-      description: json['description'] ?? json['intro'],
+      title: json['title']?.toString() ?? '',
+      rate: json['rate']?.toString() ?? (rating is Map ? rating['value']?.toString() : null) ?? '0.0',
+      cover: (json['cover'] ?? (picture is Map ? picture['normal'] ?? picture['large'] : null))?.toString() ?? '',
+      url: json['url']?.toString(),
+      year: json['year']?.toString(),
+      description: (json['description'] ?? json['intro'])?.toString(),
     );
   }
 }

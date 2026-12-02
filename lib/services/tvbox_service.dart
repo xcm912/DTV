@@ -11,6 +11,7 @@ import 'package:serious_python/serious_python.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/site.dart';
+import 'live_playback_service.dart';
 import '../providers/settings_provider.dart';
 
 final tvBoxServiceProvider = Provider((ref) {
@@ -164,11 +165,15 @@ class TvBoxService {
   }
 
   Future<VideoDetail> detail(TvBoxSource source, VideoDetail video) async {
-    final response = await browse(source, 'detail', [[video.id]]);
+    final response = await browse(source, 'detail', [
+      [video.id],
+    ]);
     final details = videos(source, response);
-    final detail = details.where((item) => item.id == video.id).firstOrNull ??
+    final detail =
+        details.where((item) => item.id == video.id).firstOrNull ??
         (details.length == 1 ? details.single : null);
-    if (detail == null || detail.playGroups.isEmpty && video.playGroups.isNotEmpty) {
+    if (detail == null ||
+        detail.playGroups.isEmpty && video.playGroups.isNotEmpty) {
       return video;
     }
     return detail;
@@ -245,8 +250,21 @@ class TvBoxService {
     String id,
   ) async {
     final data = await browse(source, 'player', [flag, id, <String>[]]);
-    final address = data['url']?.toString().trim() ?? '';
-    final url = Uri.tryParse(address.startsWith('//') ? 'https:$address' : address);
+    final returned = data['url'];
+    final address =
+        (returned is List
+                ? returned.whereType<String>().firstWhere(
+                    (value) =>
+                        value.startsWith('http://') ||
+                        value.startsWith('https://') ||
+                        value.startsWith('//'),
+                    orElse: () => '',
+                  )
+                : returned?.toString() ?? '')
+            .trim();
+    var url = Uri.tryParse(
+      address.startsWith('//') ? 'https:$address' : address,
+    );
     if (url == null ||
         !['https', 'http'].contains(url.scheme) ||
         url.host.isEmpty ||
@@ -255,13 +273,15 @@ class TvBoxService {
     }
     final format = data['format']?.toString().toLowerCase() ?? '';
     final parse = data['parse']?.toString();
-    if ((parse == '1' || parse == 'true') && !format.contains('mpegurl') &&
-        !RegExp(r'\.(m3u8?|mp4|m4v|mov|mkv|webm|mpd|flv|ts)$', caseSensitive: false)
-            .hasMatch(url.path)) {
-      throw const FormatException('此线路需要网页解析，请选择其他播放线路');
-    }
     final raw = data['header'] ?? data['headers'];
-    final decoded = raw is String && raw.isNotEmpty ? jsonDecode(raw) : raw;
+    Object? decoded = raw;
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        decoded = jsonDecode(raw);
+      } on FormatException {
+        decoded = null;
+      }
+    }
     final headers = <String, String>{};
     if (decoded is Map) {
       for (final entry in decoded.entries.take(50)) {
@@ -279,6 +299,20 @@ class TvBoxService {
           headers[name] = value;
         }
       }
+    }
+    if ((parse == '1' || parse == 'true') &&
+        LivePlaybackService.format(url, format) == LiveMediaFormat.unknown &&
+        !RegExp(
+          r'\.(m3u|mkv|webm|mpd|ts)$',
+          caseSensitive: false,
+        ).hasMatch(url.path)) {
+      final playback = await _ref
+          .read(livePlaybackServiceProvider)
+          .resolve(url, headers);
+      if (playback.format == LiveMediaFormat.unknown) {
+        throw const FormatException('此线路需要网页解析，请选择其他播放线路');
+      }
+      url = playback.uri;
     }
     return (url: url, headers: headers);
   }

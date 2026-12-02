@@ -10,6 +10,8 @@ class DoubanService {
   final Ref _ref;
 
   final Dio _dio = Dio(BaseOptions(
+    connectTimeout: const Duration(seconds: 4),
+    receiveTimeout: const Duration(seconds: 5),
     headers: {
       'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1',
       'Referer': 'https://m.douban.com/',
@@ -17,6 +19,47 @@ class DoubanService {
   ));
 
   DoubanService(this._ref);
+
+  final _catalogCache = <String, ({DateTime expires, List<DoubanSubject> items})>{};
+  final _catalogRequests = <String, Future<List<DoubanSubject>>>{};
+
+  Future<List<DoubanSubject>> _getCatalog(
+    String base,
+    String path,
+    Map<String, Object> parameters,
+  ) async {
+    final key = '$base$path?${jsonEncode(parameters)}';
+    final cached = _catalogCache[key];
+    if (cached != null && cached.expires.isAfter(DateTime.now())) return cached.items;
+    final pending = _catalogRequests.putIfAbsent(key, () async {
+      final candidates = [base, if (base != 'https://m.douban.com') 'https://m.douban.com'];
+      for (final candidate in candidates) {
+        try {
+          final response = await _dio.get('$candidate$path', queryParameters: parameters);
+          final data = response.data is String ? jsonDecode(response.data as String) : response.data;
+          if (data is! Map || data['items'] is! List) continue;
+          final items = [
+            for (final row in (data['items'] as List).whereType<Map<String, dynamic>>())
+              if (row['title'] is String && (row['type'] == null || row['type'] == 'movie' || row['type'] == 'tv'))
+                DoubanSubject.fromJson(row),
+          ];
+          if (items.isEmpty && candidate != candidates.last && parameters['start'] == 0) continue;
+          final result = List<DoubanSubject>.unmodifiable(items);
+          if (_catalogCache.length >= 48) _catalogCache.remove(_catalogCache.keys.first);
+          _catalogCache[key] = (expires: DateTime.now().add(const Duration(minutes: 10)), items: result);
+          return result;
+        } catch (_) {
+          continue;
+        }
+      }
+      return cached?.items ?? const <DoubanSubject>[];
+    });
+    try {
+      return await pending;
+    } finally {
+      if (identical(_catalogRequests[key], pending)) _catalogRequests.remove(key);
+    }
+  }
 
   Future<String> getDoubanBase(String subdomain) async {
     final configService = _ref.read(configServiceProvider);
@@ -126,28 +169,13 @@ class DoubanService {
   Future<List<DoubanSubject>> getRexxarList(String kind, String category, String type, {int pageStart = 0, int count = 24}) async {
     try {
       final baseUrl = await getDoubanBase('m');
-      final response = await _dio.get('$baseUrl/rexxar/api/v2/subject/recent_hot/$kind', queryParameters: {
+      return await _getCatalog(baseUrl, '/rexxar/api/v2/subject/recent_hot/$kind', {
         'start': pageStart,
         'count': count,
         'category': category,
         'type': type,
       });
 
-      Map<String, dynamic> data;
-      if (response.data is String) {
-        try {
-          data = jsonDecode(response.data);
-        } catch (e) {
-          return [];
-        }
-      } else if (response.data is Map) {
-        data = Map<String, dynamic>.from(response.data);
-      } else {
-        return [];
-      }
-
-      final items = data['items'] as List;
-      return items.map((s) => DoubanSubject.fromJson(Map<String, dynamic>.from(s))).toList();
     } catch (e) {
       return [];
     }
@@ -207,23 +235,7 @@ class DoubanService {
         queryParams['sort'] = sort;
       }
 
-      final response = await _dio.get('$baseUrl/rexxar/api/v2/$kind/recommend', queryParameters: queryParams);
-
-      Map<String, dynamic> data;
-      if (response.data is String) {
-        try {
-          data = jsonDecode(response.data);
-        } catch (e) {
-          return [];
-        }
-      } else if (response.data is Map) {
-        data = Map<String, dynamic>.from(response.data);
-      } else {
-        return [];
-      }
-
-      final items = data['items'] as List;
-      return items.where((i) => i['type'] == 'movie' || i['type'] == 'tv').map((s) => DoubanSubject.fromJson(s)).toList();
+      return await _getCatalog(baseUrl, '/rexxar/api/v2/$kind/recommend', queryParams);
     } catch (e) {
       return [];
     }

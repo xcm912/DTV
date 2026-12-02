@@ -252,14 +252,12 @@ class _LivePageState extends ConsumerState<LivePage> {
       return const Center(child: Text('请选择频道', style: TextStyle(color: Colors.white54)));
     }
 
-    final url = Uri.tryParse(_currentChannel!.url);
     return EchoVideoPlayer(
       key: ValueKey(_currentChannel!.url), // 频道切换时强制重建播放器
       url: _currentChannel!.url,
       title: _currentChannel!.name,
       isLive: true,
-      httpHeaders: _selectedSource?.requestHeaders ?? const {},
-      referer: url != null && (url.scheme == 'http' || url.scheme == 'https') && url.hasAuthority ? url.origin : null,
+      httpHeaders: {...?_selectedSource?.requestHeaders, ..._currentChannel!.requestHeaders},
     );
   }
 

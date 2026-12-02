@@ -168,34 +168,34 @@ class CmsService {
     }
 
     final allResults = <VideoDetail>[];
+    final seen = <VideoDetail>{};
     final controller = StreamController<List<VideoDetail>>();
-    int completedCount = 0;
+    var next = 0;
+    var cancelled = false;
+    controller.onCancel = () => cancelled = true;
 
-    // 并发搜索所有站点
-    for (final searchSource in searches) {
-      searchSource().then((siteResults) {
-        if (siteResults.isNotEmpty) {
-          // 过滤掉没有任何集数的无效资源
-          final validResults = siteResults
-              .where((res) => res.needsSourceDetail || res.playGroups.isNotEmpty)
-              .toList();
-          if (validResults.isNotEmpty) {
-            allResults.addAll(validResults);
-            controller.add(List.from(allResults));
-          }
+    Future<void> worker() async {
+      while (!cancelled && next < searches.length) {
+        final source = searches[next++];
+        try {
+          final results = await source();
+          if (cancelled) return;
+          final before = allResults.length;
+          allResults.addAll(results
+              .where((video) => video.needsSourceDetail || video.playGroups.isNotEmpty)
+              .take(160)
+              .where(seen.add));
+          if (before != allResults.length) controller.add(List.of(allResults));
+        } catch (_) {
+          // A failed source must not stop results from the other sources.
         }
-        completedCount++;
-        if (completedCount == searches.length) {
-          controller.close();
-        }
-      }).catchError((_) {
-        completedCount++;
-        if (completedCount == searches.length) {
-          controller.close();
-        }
-      });
+      }
     }
 
+    final count = searches.length < 6 ? searches.length : 6;
+    unawaited(Future.wait(List.generate(count, (_) => worker())).then((_) {
+      if (!cancelled) unawaited(controller.close());
+    }));
     yield* controller.stream;
   }
 

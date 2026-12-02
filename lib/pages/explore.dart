@@ -28,6 +28,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
   bool isLoadingMore = false;
   bool hasMore = true;
   int currentPage = 0;
+  int _loadGeneration = 0;
 
 
   final ScrollController _scrollController = ScrollController();
@@ -64,18 +65,19 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
   }
 
   void _onScroll() {
-    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 500) {
-      if (!isLoadingMore && hasMore) {
+    if (_scrollController.position.extentAfter < 900) {
+      if (!isLoading && !isLoadingMore && hasMore) {
         _loadMoreData();
       }
     }
   }
 
   Future<void> _loadData() async {
-    if (isLoading) return;
+    final generation = ++_loadGeneration;
 
     setState(() {
       isLoading = true;
+      isLoadingMore = false;
       movies = [];
       currentPage = 0;
       hasMore = true;
@@ -84,17 +86,19 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
     final service = ref.read(doubanServiceProvider);
     final data = await _fetchData(service, 0);
 
-    if (mounted) {
+    if (mounted && generation == _loadGeneration) {
       setState(() {
         movies = data;
         isLoading = false;
         hasMore = data.isNotEmpty;
       });
+      if (hasMore) _loadMoreData();
     }
   }
 
   Future<void> _loadMoreData() async {
-    if (isLoadingMore || !hasMore) return;
+    if (isLoading || isLoadingMore || !hasMore) return;
+    final generation = _loadGeneration;
 
     setState(() {
       isLoadingMore = true;
@@ -104,12 +108,15 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
     final nextPage = currentPage + 1;
     final data = await _fetchData(service, nextPage);
 
-    if (mounted) {
+    if (mounted && generation == _loadGeneration) {
       setState(() {
         if (data.isNotEmpty) {
-          movies.addAll(data);
+          final known = movies.map((item) => item.id.isEmpty ? item.title : item.id).toSet();
+          final added = data.where((item) => known.add(item.id.isEmpty ? item.title : item.id));
+          final unique = added.toList();
+          movies.addAll(unique);
           currentPage = nextPage;
-          hasMore = data.isNotEmpty;
+          hasMore = unique.isNotEmpty;
         } else {
           hasMore = false;
         }
@@ -335,6 +342,10 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                   child: CircularProgressIndicator(),
                 ),
               ),
+            ),
+          if (!isLoading && !isLoadingMore && hasMore && movies.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Center(child: TextButton(onPressed: _loadMoreData, child: const Text('加载更多'))),
             ),
 
           if (!hasMore && movies.isNotEmpty)
