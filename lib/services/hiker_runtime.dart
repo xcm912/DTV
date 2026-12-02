@@ -129,11 +129,22 @@ class HikerRuntime {
             return kind.startsWith('movie') && target.isNotEmpty;
           });
       if (networkFailures.isNotEmpty &&
-          successfulRequests == 0 &&
           (action == 'home' || action == 'search') &&
           !useful) {
         final failure = networkFailures.entries.first;
-        throw FormatException('站点 ${failure.key} ${failure.value}');
+        final message = '站点 ${failure.key} ${failure.value}';
+        final hasControls =
+            items is List &&
+            items.whereType<Map>().any(
+              (item) => const {
+                'scroll_button',
+                'flex_button',
+              }.contains(item['col_type']),
+            );
+        if (successfulRequests == 0 && !hasControls) {
+          throw FormatException(message);
+        }
+        return {...data, 'networkMessage': message};
       }
       return data;
     }
@@ -210,7 +221,7 @@ class HikerRuntime {
 
   static Future<void> _nativeQueue = Future.value();
   static Future<String>? _webRunner;
-  static bool _preferWebView = false;
+  static final _windows = HikerWindowsEvaluator(_runWorker, _runWindowsWebView);
   static const _iosChannel = MethodChannel('dtv/hiker');
   static Future<String> _loadWebRunner() =>
       _webRunner ??= rootBundle.loadString('assets/hiker_evaluator.html');
@@ -218,7 +229,7 @@ class HikerRuntime {
   static Future<String> _evaluateNative(String source) {
     final evaluation = _nativeQueue.then(
       (_) => Platform.isWindows
-          ? _runWindows(source)
+          ? _windows(source)
           : Platform.isIOS
           ? _runIos(source)
           : Isolate.run(() => _runNative(source)),
@@ -246,17 +257,6 @@ class HikerRuntime {
     }
   }
 
-  static Future<String> _runWindows(String source) async {
-    if (_preferWebView) return _runWindowsWebView(source);
-    try {
-      return await _runWorker(source);
-    } on _NativeRuleCrash {
-      final result = await _runWindowsWebView(source);
-      _preferWebView = true;
-      return result;
-    }
-  }
-
   static Future<String> _runWindowsWebView(String source) async {
     final controller = WebviewController();
     try {
@@ -280,7 +280,7 @@ class HikerRuntime {
         onError: (Object error, StackTrace stack) {
           if (!evaluated.isCompleted) {
             evaluated.completeError(
-              const FormatException('Windows 海阔备用组件返回的数据无效'),
+              const HikerWindowsTransportError('Windows 海阔备用组件返回的数据无效'),
               stack,
             );
           }
@@ -313,13 +313,13 @@ class HikerRuntime {
         await loading.cancel();
       }
     } on MissingPluginException {
-      throw const FormatException('安装包缺少 Windows 海阔备用运行组件');
+      throw const HikerWindowsTransportError('安装包缺少 Windows 海阔备用运行组件');
     } on PlatformException {
-      throw const FormatException(
+      throw const HikerWindowsTransportError(
         'Windows 海阔规则进程异常，请确认 Microsoft Edge WebView2 Runtime 可用',
       );
     } on TimeoutException {
-      throw const FormatException('Windows 海阔备用运行组件响应超时');
+      throw const HikerWindowsTransportError('Windows 海阔备用运行组件响应超时');
     } finally {
       unawaited(
         controller.dispose().then<void>(
@@ -334,17 +334,33 @@ class HikerRuntime {
     final directory = File(Platform.resolvedExecutable).parent;
     final executable = File('${directory.path}\\dtv_hiker_worker.exe');
     if (!await executable.exists()) {
-      throw const FormatException('安装包缺少海阔规则运行组件');
+      throw const HikerWindowsTransportError('安装包缺少海阔规则运行组件');
     }
+    const timeout = Duration(seconds: 5);
+    final clock = Stopwatch()..start();
     Process process;
     try {
-      process = await Process.start(
+      final started = Process.start(
         executable.path,
         const [],
         workingDirectory: directory.path,
       );
+      process = await started.timeout(
+        timeout,
+        onTimeout: () {
+          unawaited(
+            started.then<void>(
+              (lateProcess) => lateProcess.kill(),
+              onError: (Object _, StackTrace _) {},
+            ),
+          );
+          throw const HikerWindowsTransportError.timeout();
+        },
+      );
     } on ProcessException catch (error) {
-      throw FormatException('无法启动海阔运行组件（Windows 错误 ${error.errorCode}）');
+      throw HikerWindowsTransportError(
+        '无法启动海阔运行组件（Windows 错误 ${error.errorCode}）',
+      );
     }
     int? status;
     var output = '';
@@ -361,21 +377,23 @@ class HikerRuntime {
           await process.stdin.flush();
           await process.stdin.close();
         }(),
-      ]).timeout(const Duration(seconds: 5));
+      ]).timeout(timeout - clock.elapsed);
     } on Object catch (error) {
       if (status == null && error is TimeoutException) {
-        throw const FormatException('Windows 海阔运行组件响应超时');
+        throw const HikerWindowsTransportError.timeout();
       }
       // A crashed worker can close stdin before it reports an exit status.
       // Keep the status available for the WebView fallback in that case.
       if (status == null || status == 0) {
-        throw const FormatException('Windows 海阔运行组件通信失败');
+        throw const HikerWindowsTransportError('Windows 海阔运行组件通信失败');
       }
     } finally {
       process.kill();
     }
     final code = status!;
-    if ((code & 0xC0000000) == 0xC0000000) throw const _NativeRuleCrash();
+    if ((code & 0xC0000000) == 0xC0000000) {
+      throw HikerWindowsTransportError('海阔规则运行组件异常退出（退出代码 $code）');
+    }
     if (code != 0 || output.isEmpty) {
       throw FormatException('海阔规则运行失败（退出代码 $code）');
     }
@@ -413,6 +431,45 @@ class HikerRuntime {
   }
 }
 
-class _NativeRuleCrash implements Exception {
-  const _NativeRuleCrash();
+class HikerWindowsTransportError extends FormatException {
+  const HikerWindowsTransportError(super.message) : retryWorker = false;
+  const HikerWindowsTransportError.timeout()
+    : retryWorker = true,
+      super('Windows 海阔运行组件响应超时');
+
+  final bool retryWorker;
+}
+
+class HikerWindowsEvaluator {
+  HikerWindowsEvaluator(this._worker, this._webView);
+
+  final Future<String> Function(String) _worker;
+  final Future<String> Function(String) _webView;
+  bool _preferWebView = false;
+
+  Future<String> call(String source) async {
+    if (_preferWebView) {
+      try {
+        return await _webView(source);
+      } on HikerWindowsTransportError {
+        _preferWebView = false;
+        return _worker(source);
+      }
+    }
+    try {
+      return await _worker(source);
+    } on HikerWindowsTransportError catch (error) {
+      // The Dart network bridge only acts after a successful evaluation.
+      if (error.retryWorker) {
+        try {
+          return await _worker(source);
+        } on HikerWindowsTransportError {
+          // Use the browser worker if a fresh process also fails.
+        }
+      }
+      final result = await _webView(source);
+      _preferWebView = true;
+      return result;
+    }
+  }
 }

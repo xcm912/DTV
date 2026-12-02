@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:echotv/services/cms_service.dart';
+import 'package:echotv/services/hiker_http.dart';
 import 'package:echotv/services/hiker_runtime.dart';
 import 'package:echotv/services/hiker_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,6 +34,214 @@ bool _hasNode() {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'HTTP bridge sends fixed-length POST bodies and preserves binary replies',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final client = _LoopbackClient(
+        _FixtureHttpOverrides().createHttpClient(null),
+      );
+      addTearDown(() => server.close(force: true));
+      final requests = <({int length, List<int> bytes, String? type})>[];
+      const raw = [0xc3, 0xa9, 0, 0xff];
+      server.listen((request) async {
+        final bytes = await request.expand((chunk) => chunk).toList();
+        requests.add((
+          length: request.contentLength,
+          bytes: bytes,
+          type: request.headers.value('content-type'),
+        ));
+        request.response.headers.contentType = ContentType.binary;
+        request.response.add(requests.length == 1 ? raw : const [0xc3, 0xa9]);
+        await request.response.close();
+      });
+      final address = Uri.http('127.0.0.1:${server.port}', '/bootstrap');
+      final binary = await HttpOverrides.runZoned(
+        () => HikerHttp.read(address, method: 'POST', body: ''),
+        createHttpClient: (_) => client,
+      );
+      expect(binary.codeUnits, raw);
+      const body = '{"text":"短剧"}';
+      final secondClient = _LoopbackClient(
+        _FixtureHttpOverrides().createHttpClient(null),
+      );
+      final second = await HttpOverrides.runZoned(
+        () => HikerHttp.read(
+          address,
+          method: 'POST',
+          body: body,
+          headers: {'content-type': 'application/json'},
+        ),
+        createHttpClient: (_) => secondClient,
+      );
+      expect(second.codeUnits, [0xc3, 0xa9]);
+      expect(requests.map((request) => request.length), [
+        0,
+        utf8.encode(body).length,
+      ]);
+      expect(requests.first.bytes, isEmpty);
+      expect(utf8.decode(requests.last.bytes), body);
+      expect(requests.last.type, 'application/json');
+    },
+  );
+
+  test('retries a cold Windows rule worker without leaving the page', () async {
+    var workerCalls = 0;
+    final evaluate = HikerWindowsEvaluator((source) async {
+      if (++workerCalls == 1) throw const HikerWindowsTransportError.timeout();
+      return source;
+    }, (_) async => fail('A fresh worker responded'));
+    expect(await evaluate('page'), 'page');
+    expect(workerCalls, 2);
+  });
+
+  test(
+    'falls back after repeated worker timeouts and recovers from browser startup errors',
+    () async {
+      var workerCalls = 0;
+      var webViewCalls = 0;
+      final evaluate = HikerWindowsEvaluator(
+        (_) async {
+          if (++workerCalls <= 2) {
+            throw const HikerWindowsTransportError.timeout();
+          }
+          return 'worker';
+        },
+        (_) async {
+          if (++webViewCalls == 2) {
+            throw const HikerWindowsTransportError('WebView unavailable');
+          }
+          return 'webview';
+        },
+      );
+      expect(await evaluate('page'), 'webview');
+      expect(await evaluate('page'), 'worker');
+      expect(await evaluate('page'), 'worker');
+      expect(workerCalls, 4);
+      expect(webViewCalls, 2);
+    },
+  );
+
+  test(
+    'pre-rule declarations coexist with page declarations and state',
+    () async {
+      const source = HikerSource('legacy', {
+        'title': '分阶段短剧',
+        'col_type': 'movie_3',
+        'url': 'https://fixture.test/home?class=fyclass&page=fypage',
+        'search_url': 'https://fixture.test/search',
+        'class_url': '1&2',
+        'preRule': r'''js:
+        let html = post('https://fixture.test/session', { body: '' });
+        putVar('headers', { authorization: JSON.parse(html).session });
+        function displayName(value) { return value.title; }
+      ''',
+        'find_rule': r'''js:
+        let html = request(MY_URL, { headers: JSON.parse(getVar('headers')) });
+        setResult(JSON.parse(html).map(value => ({ title: displayName(value), url: value.url })));
+      ''',
+        'searchFind': r'''js:
+        let html = post(MY_URL, { headers: JSON.parse(getVar('headers')), body: { text: KEY } });
+        setResult(JSON.parse(html));
+      ''',
+        'detail_find_rule': r'''js:
+        let html = request(MY_URL, { headers: JSON.parse(getVar('headers')) });
+        setResult(JSON.parse(html));
+      ''',
+      });
+      final requests = <String>[];
+      Future<String> read(
+        Uri uri, {
+        String method = 'GET',
+        Map<String, String> headers = const {},
+        String? body,
+        Duration timeout = const Duration(seconds: 5),
+        int maxBytes = 1000000,
+      }) async {
+        requests.add(uri.path);
+        if (uri.path == '/session') {
+          expect(method, 'POST');
+          expect(body, '');
+          return '{"session":"fixture"}';
+        }
+        expect(headers['authorization'], 'fixture');
+        if (uri.path == '/detail') {
+          return '[{"title":1,"col_type":"text_4","url":"https://fixture.test/stream"}]';
+        }
+        if (uri.path == '/home') {
+          expect(uri.queryParameters, {'class': '1', 'page': '2'});
+        } else {
+          expect(method, 'POST');
+          expect(headers['content-type'], 'application/json');
+          expect(jsonDecode(body!), {'text': '短剧'});
+        }
+        return '[{"title":"短剧样本","url":"https://fixture.test/detail"}]';
+      }
+
+      final service = HikerService(
+        runtime: HikerRuntime(
+          evaluate: _evaluate,
+          read: read,
+          loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+        ),
+      );
+      final item = (await service.browse(source, page: 2)).videos.single;
+      expect(item.title, '短剧样本');
+      expect((await service.search(source, '短剧')).single.id, item.id);
+      final line = (await service.detail(source, item)).lines.single;
+      expect(line.titles, ['1']);
+      expect(line.urls, ['https://fixture.test/stream']);
+      expect(requests, [
+        '/session',
+        '/home',
+        '/session',
+        '/search',
+        '/session',
+        '/detail',
+      ]);
+    },
+    skip: !_hasNode(),
+  );
+
+  test(
+    'keeps navigation and reports an upstream error for an empty catalogue',
+    () async {
+      const source = HikerSource('navigation', {
+        'title': '分类测试',
+        'url': 'hiker://empty',
+        'find_rule': r'''js:
+        try { fetch('https://fixture.test/catalog'); } catch (_) {}
+        setResult([
+          {title:'分类', col_type:'scroll_button', url:$('hiker://empty').lazyRule(() => '')},
+          {title:'暂无数据', col_type:'text_center_1', url:'hiker://empty'}
+        ]);
+      ''',
+      });
+      final service = HikerService(
+        runtime: HikerRuntime(
+          evaluate: _evaluate,
+          loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+          read:
+              (
+                uri, {
+                method = 'GET',
+                headers = const {},
+                body,
+                timeout = const Duration(seconds: 1),
+                maxBytes = 2000000,
+              }) async {
+                throw const HttpException('HTTP 503');
+              },
+        ),
+      );
+      final page = await service.browse(source);
+      expect(page.controls.single.title, '分类');
+      expect(page.videos, isEmpty);
+      expect(page.message, '站点 fixture.test 返回 HTTP 503');
+    },
+    skip: !_hasNode(),
+  );
 
   test(
     'supports isolated module exports and links between reading pages',
@@ -265,4 +474,31 @@ void main() {
     },
     skip: !_hasNode(),
   );
+}
+
+// The fixture server is local. Production requests use HikerHttp's public-address check.
+class _FixtureHttpOverrides extends HttpOverrides {}
+
+class _LoopbackClient extends Fake implements HttpClient {
+  _LoopbackClient(this._client);
+
+  final HttpClient _client;
+
+  @override
+  set connectionTimeout(Duration? value) => _client.connectionTimeout = value;
+
+  @override
+  set findProxy(String Function(Uri)? callback) => _client.findProxy = callback;
+
+  @override
+  set connectionFactory(
+    Future<ConnectionTask<Socket>> Function(Uri, String?, int?)? callback,
+  ) {}
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) =>
+      _client.openUrl(method, url);
+
+  @override
+  void close({bool force = false}) => _client.close(force: force);
 }

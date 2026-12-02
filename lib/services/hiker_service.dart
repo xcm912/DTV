@@ -238,11 +238,25 @@ class HikerService {
     String? target,
   }) async {
     final link = target == null ? null : _split(target, _rule);
-    final url = _substitute(link?.url ?? _field(source, 'url'), page, '');
+    final template = link?.url ?? _field(source, 'url');
+    final classes = source.rule['class_url'];
+    final firstClass = classes is String ? classes.split('&').first.trim() : '';
+    final url = _substitute(
+      firstClass.isEmpty
+          ? template
+          : template.replaceAll('fyclass', firstClass),
+      page,
+      '',
+    );
     final code =
         link?.code ?? _pageCode(source, url) ?? _field(source, 'find_rule');
     final result = await _evaluate(source, code, url, 'home', page: page);
-    return _list(source, _items(result), url);
+    return _list(
+      source,
+      _items(result),
+      url,
+      result['networkMessage'] as String?,
+    );
   }
 
   Future<HikerPageData> searchPage(
@@ -259,7 +273,12 @@ class HikerService {
       keyword: keyword,
       page: page,
     );
-    return _list(source, _items(result), url);
+    return _list(
+      source,
+      _items(result),
+      url,
+      result['networkMessage'] as String?,
+    );
   }
 
   Future<List<VideoDetail>> search(HikerSource source, String keyword) async =>
@@ -290,6 +309,7 @@ class HikerService {
     HikerSource source,
     List<Map<String, dynamic>> items,
     String url,
+    String? networkMessage,
   ) {
     final base = HikerHttp.url(url) ?? HikerHttp.url(source.rule['url']);
     final videos = <VideoDetail>[];
@@ -317,7 +337,9 @@ class HikerService {
               !address.contains(_rule) &&
               !_isMedia(address))) {
         if (message == null &&
-            (title.startsWith('⚠') || title.startsWith('未找到'))) {
+            (title.startsWith('⚠') ||
+                title.startsWith('未找到') ||
+                (address == 'hiker://empty' && title.startsWith('暂无')))) {
           message = title;
         }
         continue;
@@ -339,7 +361,7 @@ class HikerService {
     return (
       videos: videos,
       controls: controls.take(32).toList(),
-      message: message,
+      message: videos.isEmpty ? networkMessage ?? message : message,
     );
   }
 
@@ -379,6 +401,7 @@ class HikerService {
   }
 
   static final _numberedEpisode = RegExp(r'^第\s*(\d+)\s*集');
+  static final _episodeLabel = RegExp(r'^(?:第\s*)?\d+(?:\s*集)?$');
 
   static Map<int, Uri?>? _publicShortDramaEpisodes(
     Uri uri,
@@ -517,7 +540,12 @@ class HikerService {
         finishLine();
         name = title.replaceFirst(RegExp(r'^[▶️\s]+'), '');
       }
+      final directEpisode =
+          kind.startsWith('text_') &&
+          _episodeLabel.hasMatch(title) &&
+          HikerHttp.url(target) != null;
       if (!_isMedia(url) &&
+          !directEpisode &&
           !(url.contains(_lazy) &&
               (kind.startsWith('text_') || kind.startsWith('movie')))) {
         if (kind.startsWith('rich_text') || kind == 'long_text') {

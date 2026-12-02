@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'hiker_rule_import.dart';
 
+typedef _Response = ({Uint8List bytes, ContentType? contentType});
+
 class HikerHttp {
   static Uri? url(Object? value, [Uri? base]) {
     if (value is! String || value.isEmpty || value.length > 8192) return null;
@@ -72,17 +74,26 @@ class HikerHttp {
     String? body,
     Duration timeout = const Duration(seconds: 12),
     int maxBytes = HikerRuleImport.maxBytes,
-  }) async => utf8.decode(
-    await readBytes(
-      uri,
-      method: method,
-      headers: headers,
-      body: body,
-      timeout: timeout,
-      maxBytes: maxBytes,
-    ),
-    allowMalformed: true,
-  );
+  }) async {
+    final response = await _load(uri, method, headers, body, timeout, maxBytes);
+    final contentType = response.contentType;
+    final charset = contentType?.charset?.toLowerCase();
+    final binary =
+        contentType?.mimeType == 'application/octet-stream' && charset == null;
+    if (charset == 'iso-8859-1' ||
+        charset == 'latin1' ||
+        (binary && method == 'POST')) {
+      return latin1.decode(response.bytes);
+    }
+    try {
+      return utf8.decode(response.bytes);
+    } on FormatException {
+      // Binary endpoints may pass raw bytes to the mini-program's decoder.
+      return binary
+          ? latin1.decode(response.bytes)
+          : utf8.decode(response.bytes, allowMalformed: true);
+    }
+  }
 
   static Future<Uint8List> readBytes(
     Uri uri, {
@@ -91,7 +102,17 @@ class HikerHttp {
     String? body,
     Duration timeout = const Duration(seconds: 12),
     int maxBytes = HikerRuleImport.maxBytes,
-  }) async {
+  }) async =>
+      (await _load(uri, method, headers, body, timeout, maxBytes)).bytes;
+
+  static Future<_Response> _load(
+    Uri uri,
+    String method,
+    Map<String, String> headers,
+    String? body,
+    Duration timeout,
+    int maxBytes,
+  ) async {
     final client = HttpClient()..connectionTimeout = timeout;
     client.findProxy = (_) => 'DIRECT';
     client.connectionFactory = (target, _, _) async {
@@ -128,7 +149,7 @@ class HikerHttp {
     }
   }
 
-  static Future<Uint8List> _read(
+  static Future<_Response> _read(
     HttpClient client,
     Uri target,
     String method,
@@ -142,7 +163,11 @@ class HikerHttp {
       final request = await client.openUrl(method, uri);
       request.followRedirects = false;
       headers.forEach(request.headers.set);
-      if (body != null) request.add(utf8.encode(body));
+      if (body != null) {
+        final encoded = utf8.encode(body);
+        request.contentLength = encoded.length;
+        if (encoded.isNotEmpty) request.add(encoded);
+      }
       final response = await request.close();
       final location = response.headers.value(HttpHeaders.locationHeader);
       if (location != null &&
@@ -174,7 +199,10 @@ class HikerHttp {
         }
         bytes.add(chunk);
       }
-      return bytes.takeBytes();
+      return (
+        bytes: bytes.takeBytes(),
+        contentType: response.headers.contentType,
+      );
     }
     throw const FormatException('规则地址跳转次数过多');
   }

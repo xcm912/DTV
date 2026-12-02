@@ -36,6 +36,9 @@ function hikerRun(spec) {
         (own(state, key) || Object.keys(state).length < 160)) state[key] = value;
   };
   const clearMyVar = key => delete state[key];
+  const getVar = getMyVar, clearVar = clearMyVar;
+  const putVar = (key, value) => putMyVar(key,
+    typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value));
   const getItem = getMyVar, setItem = putMyVar, clearItem = clearMyVar;
   const storage0 = { getItem, setItem, removeItem: clearItem };
   const refreshPage = () => {};
@@ -86,9 +89,14 @@ function hikerRun(spec) {
   const pause = {};
   function fetchOne(address, options, batch) {
     const method = String(options?.method || 'GET').toUpperCase();
-    const url = String(address || ''), headers = options?.headers;
+    const url = String(address || '');
+    let headers = options?.headers;
     const value = options?.body;
     const body = value == null ? null : typeof value === 'string' ? value : JSON.stringify(value);
+    if (value && typeof value === 'object' &&
+        !Object.keys(headers || {}).some(name => name.toLowerCase() === 'content-type')) {
+      headers = { ...headers, 'Content-Type': 'application/json' };
+    }
     const toHex = options?.toHex === true;
     const key = JSON.stringify([method, url, headers || null, body, toHex]);
     if (own(spec.responses, key)) return spec.responses[key];
@@ -154,8 +162,13 @@ function hikerRun(spec) {
 
   let result, error;
   try {
-    const prelude = spec.action !== 'lazy' && MY_RULE.preRule ? js(MY_RULE.preRule) + '\n;\n' : '';
-    result = eval(prelude + js(spec.code));
+    const code = js(spec.code);
+    if (spec.action !== 'lazy' && MY_RULE.preRule) {
+      // The page reads definitions from the pre-rule in its own declaration scope.
+      result = eval(js(MY_RULE.preRule) + '\n;(() => eval(' + JSON.stringify(code) + '))();');
+    } else {
+      result = eval(code);
+    }
   } catch (e) {
     if (e !== pause) error = String(e).slice(0, 500);
   }
@@ -167,6 +180,11 @@ function hikerRun(spec) {
     const out = {};
     for (const key of ['title', 'desc', 'img', 'pic', 'pic_url', 'url', 'col_type']) {
       if (typeof item[key] === 'string' && item[key].length <= (key === 'url' ? 65536 : 16384)) out[key] = item[key];
+    }
+    if (Number.isFinite(item.title)) out.title = String(item.title);
+    if (!out.col_type && (spec.action === 'home' || spec.action === 'search') &&
+        typeof MY_RULE.col_type === 'string' && MY_RULE.col_type.startsWith('movie')) {
+      out.col_type = MY_RULE.col_type;
     }
     if (item.extra && typeof item.extra.headers === 'object') out.headers = item.extra.headers;
     return [out];
