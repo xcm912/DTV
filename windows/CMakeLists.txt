@@ -52,7 +52,7 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 add_subdirectory("../native/hiker_js" "${CMAKE_CURRENT_BINARY_DIR}/hiker_js")
-add_dependencies(${BINARY_NAME} dtv_hiker_js)
+add_dependencies(${BINARY_NAME} dtv_hiker_worker)
 
 
 # Generated plugin build rules, which manage building the plugins and adding
@@ -76,7 +76,7 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
-install(TARGETS dtv_hiker_js RUNTIME DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+install(TARGETS dtv_hiker_js dtv_hiker_worker RUNTIME DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"

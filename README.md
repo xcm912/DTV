@@ -71,6 +71,8 @@ flutter test
 
 iOS 可在 macOS 上从项目目录运行 `bash scripts/build_ios_ipa.sh`，生成未签名 IPA。Android 和 Windows 的 Python 运行环境打包及应用构建命令见 [构建工作流](.github/workflows/release.yml)。海阔小程序的 QuickJS 源码和许可证位于 `native/hiker_js/`，由对应平台的构建配置编译。
 
+Android 电视使用带 Leanback 启动入口的 APK。构建工作流校验 APK 内的 ARM 32 位、ARM 64 位和 x86-64 原生库。当前 Flutter 和 Python 3.13 的完整功能以 Android 7.0（API 24）为最低目标。
+
 ### 在开发环境启动
 ```bash
 flutter run

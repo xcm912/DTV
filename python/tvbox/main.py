@@ -5,10 +5,16 @@ import importlib.util
 import inspect
 import json
 import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Full, Queue
 import re
+import secrets
 import sys
+import threading
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from base.spider import Spider
 
 
 METHODS = {
@@ -22,6 +28,66 @@ class SpiderHost:
     def __init__(self, root):
         self.root = Path(root)
         self.instances = {}
+        self.proxy_server = None
+        self.proxy_tokens = {}
+        self.proxy_lock = threading.Lock()
+
+    def proxy_url(self, identity, params=None):
+        with self.proxy_lock:
+            token = self.proxy_tokens.setdefault(identity, secrets.token_urlsafe(24))
+            if self.proxy_server is None:
+                host = self
+
+                class Handler(BaseHTTPRequestHandler):
+                    def log_message(self, *args):
+                        pass
+
+                    def do_GET(self):
+                        host.serve_proxy(self)
+
+                    def do_HEAD(self):
+                        host.serve_proxy(self)
+
+                self.proxy_server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+                threading.Thread(target=self.proxy_server.serve_forever, daemon=True).start()
+            address = f'http://127.0.0.1:{self.proxy_server.server_port}/proxy/{token}'
+        return address + ('?' + urlencode(params) if params else '')
+
+    def serve_proxy(self, request):
+        target = urlsplit(request.path)
+        identity = next((key for key, token in self.proxy_tokens.copy().items()
+                         if target.path == f'/proxy/{token}'), None)
+        spider = self.instances.get(identity)
+        if spider is None:
+            request.send_error(404)
+            return
+        try:
+            result = spider.localProxy(dict(parse_qsl(target.query, keep_blank_values=True)))
+            code, mime, body = result[:3]
+            if isinstance(body, str):
+                body = body.encode('utf-8')
+            if body is None:
+                body = b''
+            if not isinstance(body, bytes) or not 100 <= int(code) <= 599:
+                raise ValueError('Invalid proxy response')
+            headers = result[3] if len(result) > 3 and isinstance(result[3], dict) else {}
+        except Exception:
+            request.send_error(502)
+            return
+        request.send_response(int(code))
+        request.send_header('Content-Type', mime if isinstance(mime, str) and '\n' not in mime and '\r' not in mime else 'application/octet-stream')
+        request.send_header('Content-Length', str(len(body)))
+        for name, value in headers.items():
+            if (isinstance(name, str) and isinstance(value, str) and
+                    re.fullmatch(r'[A-Za-z0-9-]+', name) and not re.search(r'[\r\n]', value) and
+                    name.lower() not in {'content-type', 'content-length', 'transfer-encoding', 'connection'}):
+                request.send_header(name, value)
+        request.end_headers()
+        if request.command != 'HEAD':
+            try:
+                request.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def load(self, identity, path):
         if identity in self.instances:
@@ -33,6 +99,11 @@ class SpiderHost:
         try:
             spec.loader.exec_module(module)
             spider = module.Spider()
+            if callable(getattr(spider, 'localProxy', None)):
+                if getattr(type(spider), 'getProxyUrl', None) in (None, Spider.getProxyUrl):
+                    spider.getProxyUrl = lambda *args, **kwargs: self.proxy_url(identity)
+                if not callable(getattr(spider, 'proxyUrl', None)):
+                    spider.proxyUrl = lambda params: self.proxy_url(identity, params)
             for action, method in METHODS.items():
                 if action != 'recommend' and not callable(getattr(spider, method, None)):
                     raise ValueError(f'Spider 缺少接口：{method}')
@@ -57,6 +128,8 @@ class SpiderHost:
         if operation == 'forget':
             spider = self.instances.pop(identity, None)
             sys.modules.pop('dtv_spider_' + identity, None)
+            with self.proxy_lock:
+                self.proxy_tokens.pop(identity, None)
             destroy = getattr(spider, 'destroy', None)
             if callable(destroy):
                 destroy()
@@ -77,7 +150,7 @@ class SpiderHost:
         if operation == 'recommend' and not callable(method):
             return {'list': []}
         args = request.get('args', [])
-        if operation == 'search':
+        if operation in ('search', 'player'):
             try:
                 inspect.signature(method).bind(*args)
             except TypeError:

@@ -2,7 +2,7 @@ name: echotv
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.11+12
+version: 1.0.12+13
 
 environment:
   sdk: ^3.8.1
@@ -20,6 +20,7 @@ dependencies:
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
   media_kit_libs_windows_video: ^1.0.11
+  media_kit_libs_ios_video: 1.1.4
   chewie: ^1.13.0
   cached_network_image: ^3.4.1
   flutter_blurhash: ^0.9.1

@@ -40,6 +40,7 @@ void main() {
   for (final (id, title) in [
     ('hm131px4fkx2xdyd', '七猫短剧'),
     ('wat2hb1ptnljv852', '小小影视'),
+    ('covm00yhkl1gygqe', '每日大乱斗'),
   ]) {
     final sample = File('build/hiker-probe/$id.json');
     test('imports saved share response for $title', () async {

@@ -190,6 +190,13 @@ void main() {
       await tester.tap(find.byIcon(LucideIcons.minus));
       await tester.tap(find.byIcon(LucideIcons.x));
       expect(captionActions, ['minimize', 'close']);
+      await tester.tap(find.byIcon(LucideIcons.square));
+      await tester.pumpAndSettle();
+      expect(fullScreen, isTrue);
+      await tester.tap(find.byIcon(LucideIcons.minus));
+      await tester.pumpAndSettle();
+      expect(fullScreen, isFalse);
+      expect(captionActions.last, 'minimize');
       await tester.pumpWidget(const SizedBox.shrink());
       debugDefaultTargetPlatformOverride = null;
     },
