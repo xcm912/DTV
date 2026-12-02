@@ -7,11 +7,13 @@ class RemoteAction extends StatefulWidget {
     required this.onActivate,
     required this.child,
     this.autofocus = false,
+    this.focusNode,
   });
 
   final VoidCallback onActivate;
   final Widget child;
   final bool autofocus;
+  final FocusNode? focusNode;
 
   @override
   State<RemoteAction> createState() => _RemoteActionState();
@@ -23,6 +25,7 @@ class _RemoteActionState extends State<RemoteAction> {
   @override
   Widget build(BuildContext context) {
     return FocusableActionDetector(
+      focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       onShowFocusHighlight: (value) => setState(() => _highlight = value),
       onFocusChange: (focused) {
@@ -50,7 +53,9 @@ class _RemoteActionState extends State<RemoteAction> {
           borderRadius: BorderRadius.circular(12),
           border: _highlight
               ? Border.all(
-                  color: Theme.of(context).colorScheme.primary,
+                  color: widget.focusNode == null
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.onSurface,
                   width: 2,
                 )
               : null,

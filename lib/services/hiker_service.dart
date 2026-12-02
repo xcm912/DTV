@@ -220,6 +220,9 @@ class HikerService {
     r'\.(m3u8|mp4|m4v|flv|webm|mkv|mpd|mov|ts)(?:$|[?#])',
     caseSensitive: false,
   );
+  static final _inlineHeaders = RegExp(r';\{([^}]*)\}');
+  static final _mediaMarker = RegExp(r'#(?:isVideo=true|\.m3u8|\.mp4)#', caseSensitive: false);
+  static const _videoPrefix = 'video://';
 
   static ({String url, String? code}) _split(String value, RegExp marker) {
     final match = marker.firstMatch(value);
@@ -242,21 +245,13 @@ class HikerService {
     final classes = source.rule['class_url'];
     final firstClass = classes is String ? classes.split('&').first.trim() : '';
     final url = _substitute(
-      firstClass.isEmpty
-          ? template
-          : template.replaceAll('fyclass', firstClass),
+      firstClass.isEmpty ? template : template.replaceAll('fyclass', firstClass),
       page,
       '',
     );
-    final code =
-        link?.code ?? _pageCode(source, url) ?? _field(source, 'find_rule');
+    final code = link?.code ?? _pageCode(source, url) ?? _field(source, 'find_rule');
     final result = await _evaluate(source, code, url, 'home', page: page);
-    return _list(
-      source,
-      _items(result),
-      url,
-      result['networkMessage'] as String?,
-    );
+    return _list(source, _items(result), url, result['networkMessage'] as String?);
   }
 
   Future<HikerPageData> searchPage(
@@ -273,12 +268,7 @@ class HikerService {
       keyword: keyword,
       page: page,
     );
-    return _list(
-      source,
-      _items(result),
-      url,
-      result['networkMessage'] as String?,
-    );
+    return _list(source, _items(result), url, result['networkMessage'] as String?);
   }
 
   Future<List<VideoDetail>> search(HikerSource source, String keyword) async =>
@@ -322,8 +312,10 @@ class HikerService {
       final address = item['url'] as String? ?? '';
       final kind = item['col_type'] as String? ?? '';
       final poster = _poster(item, base);
-      if (kind == 'scroll_button' || kind == 'flex_button') {
-        if (address.contains(_lazy) || address.contains(_rule)) {
+      if (kind == 'scroll_button' || kind == 'flex_button' ||
+          kind == 'text_center_1' && address.contains(_lazy)) {
+        if (address.contains(_lazy) || address.contains(_rule) ||
+            address.startsWith('hiker://page/')) {
           controls.add(HikerLink(title, address));
         }
         continue;
@@ -337,8 +329,7 @@ class HikerService {
               !address.contains(_rule) &&
               !_isMedia(address))) {
         if (message == null &&
-            (title.startsWith('⚠') ||
-                title.startsWith('未找到') ||
+            (title.startsWith('⚠') || title.startsWith('未找到') ||
                 (address == 'hiker://empty' && title.startsWith('暂无')))) {
           message = title;
         }
@@ -369,27 +360,27 @@ class HikerService {
     if (value.isEmpty) return null;
     if (value.startsWith('hiker://')) {
       return value.startsWith('hiker://page/') ||
-              value.contains(_rule) ||
-              value.contains(_lazy)
+              value.contains(_rule) || value.contains(_lazy)
           ? value
           : null;
     }
     final marker = RegExp(r'@(?:rule|lazyRule)=').firstMatch(value);
     final head = marker == null ? value : value.substring(0, marker.start);
-    final url = HikerHttp.url(head.replaceAll(_flags, ''), base);
+    final sniff = head.startsWith(_videoPrefix);
+    final urlWithHeaders = _splitHeaders(
+      sniff ? head.substring(_videoPrefix.length) : head,
+    );
+    final url = HikerHttp.url(urlWithHeaders.url, base);
     return url == null
         ? null
-        : marker == null
-        ? url.toString()
-        : '$url${value.substring(marker.start)}';
+        : '${sniff ? _videoPrefix : ''}$url${urlWithHeaders.suffix}'
+          '${_mediaMarker.hasMatch(head) ? '#isVideo=true#' : ''}'
+          '${marker == null ? '' : value.substring(marker.start)}';
   }
 
   static String? _pageCode(HikerSource source, String address) {
     if (!address.startsWith('hiker://page/')) return null;
-    final name = address
-        .substring('hiker://page/'.length)
-        .split(RegExp(r'[?#]'))
-        .first;
+    final name = address.substring('hiker://page/'.length).split(RegExp(r'[?#]')).first;
     final pages = source.rule['pages'];
     if (pages is List) {
       for (final page in pages.whereType<Map>()) {
@@ -403,21 +394,14 @@ class HikerService {
   static final _numberedEpisode = RegExp(r'^第\s*(\d+)\s*集');
   static final _episodeLabel = RegExp(r'^(?:第\s*)?\d+(?:\s*集)?$');
 
-  static Map<int, Uri?>? _publicShortDramaEpisodes(
-    Uri uri,
-    String text,
-    String? id,
-  ) {
-    if (id == null ||
-        uri.origin != 'https://above.pirelto.cc' ||
+  static Map<int, Uri?>? _publicShortDramaEpisodes(Uri uri, String text, String? id) {
+    if (id == null || uri.origin != 'https://above.pirelto.cc' ||
         uri.path != '/api/toc/v1/dramas/$id') {
       return null;
     }
     try {
       final response = jsonDecode(text);
-      if (response is! Map ||
-          response['id'] != id ||
-          response['episodes'] is! List) {
+      if (response is! Map || response['id'] != id || response['episodes'] is! List) {
         return null;
       }
       final episodes = <int, Uri?>{};
@@ -427,10 +411,8 @@ class HikerService {
         final address = HikerHttp.url(episode['seoContentUrl']);
         if (episode['locked'] == true) {
           episodes[number] = null;
-        } else if (episode['locked'] == false &&
-            address != null &&
-            address.scheme == 'https' &&
-            _isMedia(address.toString())) {
+        } else if (episode['locked'] == false && address != null &&
+            address.scheme == 'https' && _isMedia(address.toString())) {
           episodes[number] = address;
         }
       }
@@ -441,8 +423,16 @@ class HikerService {
   }
 
   static bool _isMedia(String value) =>
-      value.contains('#isVideo=true#') ||
-      _media.hasMatch(value.replaceAll(_flags, ''));
+      _mediaMarker.hasMatch(value) ||
+      _media.hasMatch(_splitHeaders(value).url);
+
+  static ({String url, String suffix}) _splitHeaders(String value) {
+    final raw = value.replaceAll(_flags, '');
+    final suffix = _inlineHeaders.firstMatch(raw);
+    return suffix == null
+        ? (url: raw, suffix: '')
+        : (url: raw.replaceRange(suffix.start, suffix.end, ''), suffix: suffix.group(0)!);
+  }
 
   Future<String?> browseAction(HikerSource source, String target) async {
     final link = _split(target, _lazy);
@@ -473,9 +463,7 @@ class HikerService {
     }
     final result = await _evaluate(
       source,
-      address.code ??
-          _pageCode(source, address.url) ??
-          _field(source, 'detail_find_rule'),
+      address.code ?? _pageCode(source, address.url) ?? _field(source, 'detail_find_rule'),
       address.url,
       'detail',
       onRead: (uri, text) {
@@ -513,12 +501,9 @@ class HikerService {
         description = title;
       }
       if (kind == 'scroll_button' || kind == 'flex_button') continue;
-      final number = int.tryParse(
-        _numberedEpisode.firstMatch(title)?.group(1) ?? '',
-      );
+      final number = int.tryParse(_numberedEpisode.firstMatch(title)?.group(1) ?? '');
       final published = shortDramaEpisodes?[number];
-      if (published == null &&
-          shortDramaEpisodes?.containsKey(number) == true) {
+      if (published == null && shortDramaEpisodes?.containsKey(number) == true) {
         continue;
       }
       final target = published?.toString() ?? _resolve(url, base);
@@ -527,10 +512,8 @@ class HikerService {
         if (image.isNotEmpty) content.add(HikerContent(image: image));
         continue;
       }
-      if (target != null &&
-          (target.startsWith('hiker://page/') || target.contains(_rule)) &&
-          !target.contains(_lazy) &&
-          title.isNotEmpty) {
+      if (target != null && (target.startsWith('hiker://page/') ||
+          target.contains(_rule)) && !target.contains(_lazy) && title.isNotEmpty) {
         content.add(HikerContent(text: title, target: target));
         continue;
       }
@@ -540,12 +523,9 @@ class HikerService {
         finishLine();
         name = title.replaceFirst(RegExp(r'^[▶️\s]+'), '');
       }
-      final directEpisode =
-          kind.startsWith('text_') &&
-          _episodeLabel.hasMatch(title) &&
-          HikerHttp.url(target) != null;
-      if (!_isMedia(url) &&
-          !directEpisode &&
+      final directEpisode = kind.startsWith('text_') &&
+          _episodeLabel.hasMatch(title) && HikerHttp.url(target) != null;
+      if (!_isMedia(url) && !url.startsWith(_videoPrefix) && !directEpisode &&
           !(url.contains(_lazy) &&
               (kind.startsWith('text_') || kind.startsWith('movie')))) {
         if (kind.startsWith('rich_text') || kind == 'long_text') {
@@ -561,45 +541,64 @@ class HikerService {
       episodeHeaders[target] = HikerHttp.headers(entry['headers']);
     }
     finishLine();
-    return (
-      lines: groups,
-      description: description,
-      headers: episodeHeaders,
-      content: content,
-    );
+    return (lines: groups, description: description, headers: episodeHeaders, content: content);
   }
 
   Future<HikerPlayback> playback(
     HikerSource source,
     String target, {
     Map<String, String> headers = const {},
+    Uri? exclude,
   }) async {
     final link = _split(target, _lazy);
-    Object? raw = link.url;
+    Object? raw = target;
     if (link.code != null) {
       raw = (await _evaluate(source, link.code!, link.url, 'lazy'))['result'];
     }
-    if (raw is String && raw.startsWith('{')) {
+    if (raw is String && (raw.trimLeft().startsWith('{') || raw.trimLeft().startsWith('['))) {
       try {
         raw = jsonDecode(raw);
       } on FormatException {
         /* show parse failure below */
       }
     }
-    if (raw is Map) {
-      if (raw['urls'] case final List urls when urls.isNotEmpty) {
-        if (raw['headers'] case final List values when values.isNotEmpty) {
-          headers = {...headers, ...HikerHttp.headers(values.first)};
-        }
-        raw = urls.first;
-      } else {
-        headers = {...headers, ...HikerHttp.headers(raw['headers'])};
-        raw = raw['url'];
+    final entries = raw is Map ? raw['urls'] : raw;
+    final base = HikerHttp.url(link.url) ?? HikerHttp.url(source.rule['url']);
+    if (entries is List) {
+      final rootHeaders = raw is Map ? raw['headers'] : null;
+      for (var index = 0; index < entries.length && index < 24; index++) {
+        final candidate = _playbackAddress(entries[index], base, {
+          ...headers,
+          ...HikerHttp.headers(rootHeaders is List
+              ? (index < rootHeaders.length ? rootHeaders[index] : null)
+              : rootHeaders),
+        });
+        if (candidate != null && candidate.url != exclude) return candidate;
       }
     }
-    if (raw is! String) throw const FormatException('小程序未返回可播放地址');
-    if (raw.startsWith('toast://')) throw FormatException(raw.substring(8));
-    final suffix = RegExp(r';\{([^}]*)\}').firstMatch(raw);
+    final candidate = _playbackAddress(raw, base, headers);
+    if (candidate != null && candidate.url != exclude) return candidate;
+    if (raw is String && raw.startsWith('toast://')) {
+      throw FormatException(raw.substring(8));
+    }
+    throw const FormatException('小程序未返回可播放的 HTTP(S) 视频地址');
+  }
+
+  static HikerPlayback? _playbackAddress(
+    Object? raw, Uri? base, Map<String, String> headers,
+  ) {
+    if (raw is Map) {
+      headers = {...headers, ...HikerHttp.headers(raw['headers'] ?? raw['header'])};
+      raw = raw['url'];
+    }
+    if (raw is! String) return null;
+    final value = raw.trim();
+    if (const {'', 'error', 'null', 'undefined'}.contains(value)) return null;
+    final sniff = value.startsWith(_videoPrefix);
+    final media = sniff ? value.substring(_videoPrefix.length) : value;
+    if (sniff && !_isMedia(media)) return null;
+    final parts = _splitHeaders(media);
+    final suffix = _inlineHeaders.firstMatch(parts.suffix);
     if (suffix != null) {
       final values = <String, String>{};
       for (final pair in suffix.group(1)!.split('&&')) {
@@ -609,13 +608,9 @@ class HikerService {
         }
       }
       headers = {...headers, ...HikerHttp.headers(values)};
-      raw = raw.substring(0, suffix.start) + raw.substring(suffix.end);
     }
-    final uri = HikerHttp.url(
-      raw.replaceAll(_flags, ''),
-      HikerHttp.url(link.url),
-    );
-    if (uri == null) throw const FormatException('小程序未返回可播放的 HTTP(S) 视频');
+    final uri = HikerHttp.url(parts.url, base);
+    if (uri == null) return null;
     return (url: uri, headers: headers);
   }
 }

@@ -9,6 +9,7 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_windows/webview_windows.dart';
 
+import 'hiker_codec.dart';
 import 'hiker_http.dart';
 
 typedef HikerRead =
@@ -35,6 +36,7 @@ class HikerRuntime {
   final HikerRead _read;
   Future<String>? _bootstrap;
   static const _maxRequests = 32;
+  static const _maxCodecCalls = 96;
   static const _maxResponseChars = 6 * 1024 * 1024;
   static Future<String> _loadAsset() =>
       rootBundle.loadString('assets/hiker_runtime.js');
@@ -55,6 +57,8 @@ class HikerRuntime {
     final responses = <String, String>{};
     final networkFailures = <String, String>{};
     var successfulRequests = 0;
+    var networkRequests = 0;
+    var codecCalls = 0;
     final spec = {
       'code': code,
       'rule': rule,
@@ -81,7 +85,11 @@ class HikerRuntime {
         throw const FormatException('规则结果过大');
       }
       final data = jsonDecode(output) as Map<String, dynamic>;
-      if (data['error'] case final String error) throw FormatException(error);
+      if (data['error'] case final String error) {
+        if (networkFailures.isEmpty) throw FormatException(error);
+        final failure = networkFailures.entries.first;
+        throw FormatException('站点 ${failure.key} ${failure.value}（规则执行中断）');
+      }
       if (data['pending'] case final List pending) {
         final requests = <String, Map>{};
         for (final request in pending.whereType<Map>().take(24)) {
@@ -90,15 +98,17 @@ class HikerRuntime {
             requests[key] = request;
           }
         }
-        if (requests.isEmpty ||
-            requests.length + responses.length > _maxRequests) {
-          throw const FormatException('规则网络请求次数过多');
+        final codecs = requests.values.where((request) => request['kind'] == 'codec').length;
+        codecCalls += codecs;
+        networkRequests += requests.length - codecs;
+        if (requests.isEmpty || networkRequests > _maxRequests || codecCalls > _maxCodecCalls) {
+          throw const FormatException('规则请求次数过多');
         }
         final remaining = limit - clock.elapsed;
         if (remaining <= Duration.zero) break;
         final contents = await Future.wait([
           for (final request in requests.values)
-            _request(
+            request['kind'] == 'codec' ? Future.value(HikerCodec.run(request)) : _request(
               request,
               base,
               remaining,
@@ -109,14 +119,14 @@ class HikerRuntime {
             ),
         ]);
         var index = 0;
-        for (final key in requests.keys) {
+        for (final entry in requests.entries) {
           final value = contents[index++];
-          if (value != 'error') successfulRequests++;
+          if (entry.value['kind'] != 'codec' && value != 'error') successfulRequests++;
           responseChars += value.length;
           if (responseChars > _maxResponseChars) {
             throw const FormatException('规则网络响应过大');
           }
-          responses[key] = value;
+          responses[entry.key] = value;
         }
         continue;
       }
@@ -128,19 +138,12 @@ class HikerRuntime {
             final target = item['url']?.toString() ?? '';
             return kind.startsWith('movie') && target.isNotEmpty;
           });
-      if (networkFailures.isNotEmpty &&
-          (action == 'home' || action == 'search') &&
-          !useful) {
+      if (networkFailures.isNotEmpty && (action == 'home' || action == 'search') && !useful) {
         final failure = networkFailures.entries.first;
         final message = '站点 ${failure.key} ${failure.value}';
-        final hasControls =
-            items is List &&
-            items.whereType<Map>().any(
-              (item) => const {
-                'scroll_button',
-                'flex_button',
-              }.contains(item['col_type']),
-            );
+        final hasControls = items is List && items.whereType<Map>().any(
+          (item) => const {'scroll_button', 'flex_button'}.contains(item['col_type']),
+        );
         if (successfulRequests == 0 && !hasControls) {
           throw FormatException(message);
         }
@@ -287,26 +290,19 @@ class HikerRuntime {
         },
       );
       // Attach error handling before WebView can reply to the script.
-      unawaited(
-        evaluated.future.then<void>(
-          (_) {},
-          onError: (Object _, StackTrace _) {},
-        ),
-      );
+      unawaited(evaluated.future.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
       try {
         final runner = await _loadWebRunner();
         await Future.wait([
           controller.loadStringContent(runner),
           loaded.future,
         ], eagerError: true).timeout(const Duration(seconds: 4));
-        await controller
-            .executeScript('''
+        await controller.executeScript('''
           globalThis.dtvEvaluate(${jsonEncode(source)}).then(
             value => chrome.webview.postMessage({value}),
             error => chrome.webview.postMessage({error: String(error).slice(0, 500)})
           );
-        ''')
-            .timeout(const Duration(seconds: 4));
+        ''').timeout(const Duration(seconds: 4));
         return await evaluated.future.timeout(const Duration(seconds: 4));
       } finally {
         await messages.cancel();
@@ -315,18 +311,11 @@ class HikerRuntime {
     } on MissingPluginException {
       throw const HikerWindowsTransportError('安装包缺少 Windows 海阔备用运行组件');
     } on PlatformException {
-      throw const HikerWindowsTransportError(
-        'Windows 海阔规则进程异常，请确认 Microsoft Edge WebView2 Runtime 可用',
-      );
+      throw const HikerWindowsTransportError('Windows 海阔规则进程异常，请确认 Microsoft Edge WebView2 Runtime 可用');
     } on TimeoutException {
       throw const HikerWindowsTransportError('Windows 海阔备用运行组件响应超时');
     } finally {
-      unawaited(
-        controller.dispose().then<void>(
-          (_) {},
-          onError: (Object _, StackTrace _) {},
-        ),
-      );
+      unawaited(controller.dispose().then<void>((_) {}, onError: (Object _, StackTrace _) {}));
     }
   }
 
@@ -345,32 +334,19 @@ class HikerRuntime {
         const [],
         workingDirectory: directory.path,
       );
-      process = await started.timeout(
-        timeout,
-        onTimeout: () {
-          unawaited(
-            started.then<void>(
-              (lateProcess) => lateProcess.kill(),
-              onError: (Object _, StackTrace _) {},
-            ),
-          );
-          throw const HikerWindowsTransportError.timeout();
-        },
-      );
+      process = await started.timeout(timeout, onTimeout: () {
+        unawaited(started.then<void>((lateProcess) => lateProcess.kill(), onError: (Object _, StackTrace _) {}));
+        throw const HikerWindowsTransportError.timeout();
+      });
     } on ProcessException catch (error) {
-      throw HikerWindowsTransportError(
-        '无法启动海阔运行组件（Windows 错误 ${error.errorCode}）',
-      );
+      throw HikerWindowsTransportError('无法启动海阔运行组件（Windows 错误 ${error.errorCode}）');
     }
     int? status;
     var output = '';
     try {
       await Future.wait<void>([
         process.exitCode.then((value) => status = value),
-        process.stdout
-            .transform(utf8.decoder)
-            .join()
-            .then((value) => output = value),
+        process.stdout.transform(utf8.decoder).join().then((value) => output = value),
         process.stderr.drain<void>(),
         () async {
           process.stdin.add(utf8.encode(source));
@@ -434,8 +410,7 @@ class HikerRuntime {
 class HikerWindowsTransportError extends FormatException {
   const HikerWindowsTransportError(super.message) : retryWorker = false;
   const HikerWindowsTransportError.timeout()
-    : retryWorker = true,
-      super('Windows 海阔运行组件响应超时');
+    : retryWorker = true, super('Windows 海阔运行组件响应超时');
 
   final bool retryWorker;
 }

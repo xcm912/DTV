@@ -35,56 +35,37 @@ bool _hasNode() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test(
-    'HTTP bridge sends fixed-length POST bodies and preserves binary replies',
-    () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final client = _LoopbackClient(
-        _FixtureHttpOverrides().createHttpClient(null),
-      );
-      addTearDown(() => server.close(force: true));
-      final requests = <({int length, List<int> bytes, String? type})>[];
-      const raw = [0xc3, 0xa9, 0, 0xff];
-      server.listen((request) async {
-        final bytes = await request.expand((chunk) => chunk).toList();
-        requests.add((
-          length: request.contentLength,
-          bytes: bytes,
-          type: request.headers.value('content-type'),
-        ));
-        request.response.headers.contentType = ContentType.binary;
-        request.response.add(requests.length == 1 ? raw : const [0xc3, 0xa9]);
-        await request.response.close();
-      });
-      final address = Uri.http('127.0.0.1:${server.port}', '/bootstrap');
-      final binary = await HttpOverrides.runZoned(
-        () => HikerHttp.read(address, method: 'POST', body: ''),
-        createHttpClient: (_) => client,
-      );
-      expect(binary.codeUnits, raw);
-      const body = '{"text":"短剧"}';
-      final secondClient = _LoopbackClient(
-        _FixtureHttpOverrides().createHttpClient(null),
-      );
-      final second = await HttpOverrides.runZoned(
-        () => HikerHttp.read(
-          address,
-          method: 'POST',
-          body: body,
-          headers: {'content-type': 'application/json'},
-        ),
-        createHttpClient: (_) => secondClient,
-      );
-      expect(second.codeUnits, [0xc3, 0xa9]);
-      expect(requests.map((request) => request.length), [
-        0,
-        utf8.encode(body).length,
-      ]);
-      expect(requests.first.bytes, isEmpty);
-      expect(utf8.decode(requests.last.bytes), body);
-      expect(requests.last.type, 'application/json');
-    },
-  );
+  test('HTTP bridge sends fixed-length POST bodies and preserves binary replies', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final client = _LoopbackClient(_FixtureHttpOverrides().createHttpClient(null));
+    addTearDown(() => server.close(force: true));
+    final requests = <({int length, List<int> bytes, String? type})>[];
+    const raw = [0xc3, 0xa9, 0, 0xff];
+    server.listen((request) async {
+      final bytes = await request.expand((chunk) => chunk).toList();
+      requests.add((length: request.contentLength, bytes: bytes, type: request.headers.value('content-type')));
+      request.response.headers.contentType = ContentType.binary;
+      request.response.add(requests.length == 1 ? raw : const [0xc3, 0xa9]);
+      await request.response.close();
+    });
+    final address = Uri.http('127.0.0.1:${server.port}', '/bootstrap');
+    final binary = await HttpOverrides.runZoned(
+      () => HikerHttp.read(address, method: 'POST', body: ''),
+      createHttpClient: (_) => client,
+    );
+    expect(binary.codeUnits, raw);
+    const body = '{"text":"短剧"}';
+    final secondClient = _LoopbackClient(_FixtureHttpOverrides().createHttpClient(null));
+    final second = await HttpOverrides.runZoned(
+      () => HikerHttp.read(address, method: 'POST', body: body, headers: {'content-type': 'application/json'}),
+      createHttpClient: (_) => secondClient,
+    );
+    expect(second.codeUnits, [0xc3, 0xa9]);
+    expect(requests.map((request) => request.length), [0, utf8.encode(body).length]);
+    expect(requests.first.bytes, isEmpty);
+    expect(utf8.decode(requests.last.bytes), body);
+    expect(requests.last.type, 'application/json');
+  });
 
   test('retries a cold Windows rule worker without leaving the page', () async {
     var workerCalls = 0;
@@ -96,271 +77,285 @@ void main() {
     expect(workerCalls, 2);
   });
 
-  test(
-    'falls back after repeated worker timeouts and recovers from browser startup errors',
-    () async {
-      var workerCalls = 0;
-      var webViewCalls = 0;
-      final evaluate = HikerWindowsEvaluator(
-        (_) async {
-          if (++workerCalls <= 2) {
-            throw const HikerWindowsTransportError.timeout();
-          }
-          return 'worker';
-        },
-        (_) async {
-          if (++webViewCalls == 2) {
-            throw const HikerWindowsTransportError('WebView unavailable');
-          }
-          return 'webview';
-        },
-      );
-      expect(await evaluate('page'), 'webview');
-      expect(await evaluate('page'), 'worker');
-      expect(await evaluate('page'), 'worker');
-      expect(workerCalls, 4);
-      expect(webViewCalls, 2);
-    },
-  );
+  test('falls back after repeated worker timeouts and recovers from browser startup errors', () async {
+    var workerCalls = 0;
+    var webViewCalls = 0;
+    final evaluate = HikerWindowsEvaluator((_) async {
+      if (++workerCalls <= 2) {
+        throw const HikerWindowsTransportError.timeout();
+      }
+      return 'worker';
+    }, (_) async {
+      if (++webViewCalls == 2) {
+        throw const HikerWindowsTransportError('WebView unavailable');
+      }
+      return 'webview';
+    });
+    expect(await evaluate('page'), 'webview');
+    expect(await evaluate('page'), 'worker');
+    expect(await evaluate('page'), 'worker');
+    expect(workerCalls, 4);
+    expect(webViewCalls, 2);
+  });
 
-  test(
-    'pre-rule declarations coexist with page declarations and state',
-    () async {
-      const source = HikerSource('legacy', {
-        'title': '分阶段短剧',
-        'col_type': 'movie_3',
-        'url': 'https://fixture.test/home?class=fyclass&page=fypage',
-        'search_url': 'https://fixture.test/search',
-        'class_url': '1&2',
-        'preRule': r'''js:
+  test('pre-rule declarations coexist with page declarations and state', () async {
+    const source = HikerSource('legacy', {
+      'title': '分阶段短剧',
+      'col_type': 'movie_3',
+      'url': 'https://fixture.test/home?class=fyclass&page=fypage',
+      'search_url': 'https://fixture.test/search',
+      'class_url': '1&2',
+      'preRule': r'''js:
         let html = post('https://fixture.test/session', { body: '' });
         putVar('headers', { authorization: JSON.parse(html).session });
         function displayName(value) { return value.title; }
       ''',
-        'find_rule': r'''js:
+      'find_rule': r'''js:
         let html = request(MY_URL, { headers: JSON.parse(getVar('headers')) });
         setResult(JSON.parse(html).map(value => ({ title: displayName(value), url: value.url })));
       ''',
-        'searchFind': r'''js:
+      'searchFind': r'''js:
         let html = post(MY_URL, { headers: JSON.parse(getVar('headers')), body: { text: KEY } });
         setResult(JSON.parse(html));
       ''',
-        'detail_find_rule': r'''js:
+      'detail_find_rule': r'''js:
         let html = request(MY_URL, { headers: JSON.parse(getVar('headers')) });
         setResult(JSON.parse(html));
       ''',
-      });
-      final requests = <String>[];
-      Future<String> read(
-        Uri uri, {
-        String method = 'GET',
-        Map<String, String> headers = const {},
-        String? body,
-        Duration timeout = const Duration(seconds: 5),
-        int maxBytes = 1000000,
-      }) async {
-        requests.add(uri.path);
-        if (uri.path == '/session') {
-          expect(method, 'POST');
-          expect(body, '');
-          return '{"session":"fixture"}';
-        }
-        expect(headers['authorization'], 'fixture');
-        if (uri.path == '/detail') {
-          return '[{"title":1,"col_type":"text_4","url":"https://fixture.test/stream"}]';
-        }
-        if (uri.path == '/home') {
-          expect(uri.queryParameters, {'class': '1', 'page': '2'});
-        } else {
-          expect(method, 'POST');
-          expect(headers['content-type'], 'application/json');
-          expect(jsonDecode(body!), {'text': '短剧'});
-        }
-        return '[{"title":"短剧样本","url":"https://fixture.test/detail"}]';
+    });
+    final requests = <String>[];
+    Future<String> read(
+      Uri uri, {
+      String method = 'GET',
+      Map<String, String> headers = const {},
+      String? body,
+      Duration timeout = const Duration(seconds: 5),
+      int maxBytes = 1000000,
+    }) async {
+      requests.add(uri.path);
+      if (uri.path == '/session') {
+        expect(method, 'POST');
+        expect(body, '');
+        return '{"session":"fixture"}';
       }
+      expect(headers['authorization'], 'fixture');
+      if (uri.path == '/detail') {
+        return '[{"title":1,"col_type":"text_4","url":"https://fixture.test/stream"}]';
+      }
+      if (uri.path == '/home') {
+        expect(uri.queryParameters, {'class': '1', 'page': '2'});
+      } else {
+        expect(method, 'POST');
+        expect(headers['content-type'], 'application/json');
+        expect(jsonDecode(body!), {'text': '短剧'});
+      }
+      return '[{"title":"短剧样本","url":"https://fixture.test/detail"}]';
+    }
 
-      final service = HikerService(
-        runtime: HikerRuntime(
-          evaluate: _evaluate,
-          read: read,
-          loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
-        ),
-      );
-      final item = (await service.browse(source, page: 2)).videos.single;
-      expect(item.title, '短剧样本');
-      expect((await service.search(source, '短剧')).single.id, item.id);
-      final line = (await service.detail(source, item)).lines.single;
-      expect(line.titles, ['1']);
-      expect(line.urls, ['https://fixture.test/stream']);
-      expect(requests, [
-        '/session',
-        '/home',
-        '/session',
-        '/search',
-        '/session',
-        '/detail',
-      ]);
-    },
-    skip: !_hasNode(),
-  );
+    final service = HikerService(runtime: HikerRuntime(
+      evaluate: _evaluate, read: read,
+      loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+    ));
+    final item = (await service.browse(source, page: 2)).videos.single;
+    expect(item.title, '短剧样本');
+    expect((await service.search(source, '短剧')).single.id, item.id);
+    final line = (await service.detail(source, item)).lines.single;
+    expect(line.titles, ['1']);
+    expect(line.urls, ['https://fixture.test/stream']);
+    expect(requests, ['/session', '/home', '/session', '/search', '/session', '/detail']);
+  }, skip: !_hasNode());
 
-  test(
-    'keeps navigation and reports an upstream error for an empty catalogue',
-    () async {
-      const source = HikerSource('navigation', {
-        'title': '分类测试',
-        'url': 'hiker://empty',
-        'find_rule': r'''js:
+  test('keeps navigation and reports an upstream error for an empty catalogue', () async {
+    const source = HikerSource('navigation', {
+      'title': '分类测试',
+      'url': 'hiker://empty',
+      'find_rule': r'''js:
         try { fetch('https://fixture.test/catalog'); } catch (_) {}
         setResult([
           {title:'分类', col_type:'scroll_button', url:$('hiker://empty').lazyRule(() => '')},
           {title:'暂无数据', col_type:'text_center_1', url:'hiker://empty'}
         ]);
       ''',
-      });
-      final service = HikerService(
-        runtime: HikerRuntime(
-          evaluate: _evaluate,
-          loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
-          read:
-              (
-                uri, {
-                method = 'GET',
-                headers = const {},
-                body,
-                timeout = const Duration(seconds: 1),
-                maxBytes = 2000000,
-              }) async {
-                throw const HttpException('HTTP 503');
-              },
-        ),
-      );
-      final page = await service.browse(source);
-      expect(page.controls.single.title, '分类');
-      expect(page.videos, isEmpty);
-      expect(page.message, '站点 fixture.test 返回 HTTP 503');
-    },
-    skip: !_hasNode(),
-  );
+    });
+    final service = HikerService(runtime: HikerRuntime(
+      evaluate: _evaluate,
+      loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+      read: (uri, {method = 'GET', headers = const {}, body, timeout = const Duration(seconds: 1), maxBytes = 2000000}) async {
+        throw const HttpException('HTTP 503');
+      },
+    ));
+    final page = await service.browse(source);
+    expect(page.controls.single.title, '分类');
+    expect(page.videos, isEmpty);
+    expect(page.message, '站点 fixture.test 返回 HTTP 503');
+  }, skip: !_hasNode());
 
-  test(
-    'supports isolated module exports and links between reading pages',
-    () async {
-      const source = HikerSource('reader', {
-        'title': '阅读测试',
-        'url': 'hiker://empty',
-        'find_rule': r'js:$.require("catalog").home()',
-        'pages': [
-          {
-            'path': 'catalog',
-            'rule': r'''
+  test('supports isolated module exports and links between reading pages', () async {
+    const source = HikerSource('reader', {
+      'title': '阅读测试',
+      'url': 'hiker://empty',
+      'find_rule': r'js:$.require("catalog").home()',
+      'pages': [
+        {'path': 'catalog', 'rule': r'''
           $.exports = { home() { $.require('ui').show(); } };
-        ''',
-          },
-          {
-            'path': 'ui',
-            'rule': r'''
+        '''},
+        {'path': 'ui', 'rule': r'''
           $.exports = { show() { setResult([
             { title: '阅读第一章', col_type: 'text_2', url: 'hiker://page/read?chapter=1' }
           ]); } };
-        ''',
-          },
-          {
-            'path': 'read',
-            'rule': r'''
+        '''},
+        {'path': 'read', 'rule': r'''
           setResult([
             { title: '正文 ' + getParam('chapter'), col_type: 'rich_text' },
             { pic_url: 'https://fixture.test/chapter.png', col_type: 'pic_1_full' },
             { title: '下一章', url: 'hiker://page/read?chapter=2', col_type: 'text_2' }
           ]);
-        ''',
-          },
+        '''},
+      ],
+    });
+    final service = HikerService(runtime: HikerRuntime(
+      evaluate: _evaluate,
+      loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+    ));
+    final item = (await service.browse(source)).videos.single;
+    final detail = await service.detail(source, item);
+    expect(detail.lines, isEmpty);
+    expect(detail.content.first.text, '正文 1');
+    expect(detail.content[1].image, 'https://fixture.test/chapter.png');
+    expect(detail.content.last.target, 'hiker://page/read?chapter=2');
+  }, skip: !_hasNode());
+
+  test('legacy rules can use signed bytes, MD5, AES and zlib without Java', () async {
+    final compressed = base64Encode(zlib.encode([1, 2, 128, 255]));
+    final runtime = HikerRuntime(
+      evaluate: _evaluate,
+      loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+    );
+    final result = await runtime.run(
+      rule: {'title': '兼容测试'},
+      code: r'''
+        const bytes = java.lang.reflect.Array.newInstance(java.lang.Byte.TYPE, 3);
+        bytes.set([97, 98, 99]);
+        const b64 = java.util.Base64.getEncoder();
+        const digest = java.security.MessageDigest.getInstance('MD5').digest(bytes);
+        const native = javax.crypto;
+        const key = new native.spec.SecretKeySpec(new Int8Array(16), 'AES');
+        const iv = new native.spec.IvParameterSpec(new Int8Array(16));
+        const output = {};
+        for (const mode of ['CBC', 'ECB']) {
+          const cipher = native.Cipher.getInstance('AES/' + mode + '/PKCS5Padding');
+          cipher.init(native.Cipher.ENCRYPT_MODE, key, iv);
+          const ciphertext = cipher.doFinal(bytes);
+          cipher.init(native.Cipher.DECRYPT_MODE, key, iv);
+          output[mode] = b64.encodeToString(cipher.doFinal(ciphertext));
+        }
+        const input = Int8Array.from(decodeBytes(getMyVar('compressed')));
+        const inflater = new java.util.zip.Inflater();
+        const block = new Int8Array(2);
+        inflater.setInput(input);
+        const expanded = [];
+        while (!inflater.finished()) {
+          expanded.push(...block.slice(0, inflater.inflate(block)));
+        }
+        ({digest: b64.encodeToString(digest), ...output, expanded});
+      ''',
+      url: 'hiker://empty', action: 'lazy', state: {'compressed': compressed},
+    );
+    expect(result['result'], {
+      'digest': 'kAFQmDzST7DWlj99KOF/cg==',
+      'CBC': 'YWJj', 'ECB': 'YWJj', 'expanded': [1, 2, -128, -1],
+    });
+  }, skip: !_hasNode());
+
+  test('Hiker playback keeps inline headers and selects the next usable mirror', () async {
+    const source = HikerSource('media', {
+      'title': '播放测试',
+      'url': 'https://fixture.test/index',
+      'find_rule': r'''setResult([{
+        title:'剧集', col_type:'movie_3',
+        url: 'hiker://empty@rule=js:$.require("detail")'
+      }])''',
+      'pages': [
+        {'path':'detail', 'rule': r'''setResult([
+          {title:'播放', col_type:'text_3', url:'video://https://fixture.test/movie.m3u8?sig=a%2Bb;{Referer@https://fixture.test/}'},
+          {title:'无后缀', col_type:'text_3', url:'video://https://fixture.test/stream#.m3u8#'},
+          {title:'备用', col_type:'text_3', url:$().lazyRule(() => ({
+            urls: ['video://https://fixture.test/page.html', 'https://fixture.test/first.m3u8', '/second.mp4'],
+            headers: [{}, {'User-Agent':'Main'}, {'User-Agent':'Backup'}]
+          }))}
+        ])'''},
+      ],
+    });
+    final service = HikerService(runtime: HikerRuntime(
+      evaluate: _evaluate,
+      loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+    ));
+    final item = (await service.browse(source)).videos.single;
+    final line = (await service.detail(source, item)).lines.single;
+    expect(line.titles, ['播放', '无后缀', '备用']);
+    final media = await service.playback(source, line.urls.first);
+    expect(media.url.queryParameters['sig'], 'a+b');
+    expect(media.headers, {'referer': 'https://fixture.test/'});
+    final extensionless = await service.playback(source, line.urls[1]);
+    expect(extensionless.url.path, '/stream');
+    expect(extensionless.url.hasFragment, isFalse);
+    final main = await service.playback(source, line.urls.last);
+    expect(main.url.path, '/first.m3u8');
+    expect(main.headers, {'user-agent': 'Main'});
+    final alternative = await service.playback(source, line.urls.last, exclude: main.url);
+    expect(alternative.url.path, '/second.mp4');
+    expect(alternative.headers, {'user-agent': 'Backup'});
+  }, skip: !_hasNode());
+
+  test('uses published free episode addresses and omits locked episodes', () async {
+    final requests = <String>[];
+    Future<String> read(
+      Uri uri, {
+      String method = 'GET',
+      Map<String, String> headers = const {},
+      String? body,
+      Duration timeout = const Duration(seconds: 5),
+      int maxBytes = 1000000,
+    }) async {
+      expect(method, 'GET');
+      requests.add(uri.path);
+      return jsonEncode({
+        'id': 'fixture',
+        'episodes': [
+          {'indexNo': 1, 'locked': false, 'seoContentUrl': 'https://fixture.test/01.m3u8'},
+          {'indexNo': 2, 'locked': false, 'seoContentUrl': 'https://fixture.test/02.m3u8'},
+          {'indexNo': 3, 'locked': true},
         ],
       });
-      final service = HikerService(
-        runtime: HikerRuntime(
-          evaluate: _evaluate,
-          loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
-        ),
-      );
-      final item = (await service.browse(source)).videos.single;
-      final detail = await service.detail(source, item);
-      expect(detail.lines, isEmpty);
-      expect(detail.content.first.text, '正文 1');
-      expect(detail.content[1].image, 'https://fixture.test/chapter.png');
-      expect(detail.content.last.target, 'hiker://page/read?chapter=2');
-    },
-    skip: !_hasNode(),
-  );
-
-  test(
-    'uses published free episode addresses and omits locked episodes',
-    () async {
-      final requests = <String>[];
-      Future<String> read(
-        Uri uri, {
-        String method = 'GET',
-        Map<String, String> headers = const {},
-        String? body,
-        Duration timeout = const Duration(seconds: 5),
-        int maxBytes = 1000000,
-      }) async {
-        expect(method, 'GET');
-        requests.add(uri.path);
-        return jsonEncode({
-          'id': 'fixture',
-          'episodes': [
-            {
-              'indexNo': 1,
-              'locked': false,
-              'seoContentUrl': 'https://fixture.test/01.m3u8',
-            },
-            {
-              'indexNo': 2,
-              'locked': false,
-              'seoContentUrl': 'https://fixture.test/02.m3u8',
-            },
-            {'indexNo': 3, 'locked': true},
-          ],
-        });
-      }
-
-      const source = HikerSource('drama', {
-        'title': '短剧测试',
-        'url': 'hiker://empty',
-        'find_rule':
-            r'''js:setResult([{ title: '短剧', col_type: 'movie_3', url: 'hiker://empty?id=fixture@rule=js:$.require("detail")' }])''',
-        'pages': [
-          {
-            'path': 'detail',
-            'rule': r'''
+    }
+    const source = HikerSource('drama', {
+      'title': '短剧测试',
+      'url': 'hiker://empty',
+      'find_rule': r'''js:setResult([{ title: '短剧', col_type: 'movie_3', url: 'hiker://empty?id=fixture@rule=js:$.require("detail")' }])''',
+      'pages': [
+        {'path': 'detail', 'rule': r'''
           const data = JSON.parse(fetch('https://above.pirelto.cc/api/toc/v1/dramas/' + getParam('id')));
           setResult(data.episodes.map(episode => ({
             title: '第' + episode.indexNo + '集',
             url: $('hiker://empty').lazyRule(function () { throw Error('No direct address'); }),
             col_type: 'text_2'
           })));
-        ''',
-          },
-        ],
-      });
-      final service = HikerService(
-        runtime: HikerRuntime(
-          evaluate: _evaluate,
-          read: read,
-          loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
-        ),
-      );
-      final movie = (await service.browse(source)).videos.single;
-      final line = (await service.detail(source, movie)).lines.single;
-      expect(line.titles, ['第1集', '第2集']);
-      final first = await service.playback(source, line.urls.first);
-      final second = await service.playback(source, line.urls.last);
-      expect([first.url.path, second.url.path], ['/01.m3u8', '/02.m3u8']);
-      expect(requests, ['/api/toc/v1/dramas/fixture']);
-    },
-    skip: !_hasNode(),
-  );
+        '''},
+      ],
+    });
+    final service = HikerService(runtime: HikerRuntime(
+      evaluate: _evaluate,
+      read: read,
+      loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+    ));
+    final movie = (await service.browse(source)).videos.single;
+    final line = (await service.detail(source, movie)).lines.single;
+    expect(line.titles, ['第1集', '第2集']);
+    final first = await service.playback(source, line.urls.first);
+    final second = await service.playback(source, line.urls.last);
+    expect([first.url.path, second.url.path], ['/01.m3u8', '/02.m3u8']);
+    expect(requests, ['/api/toc/v1/dramas/fixture']);
+  }, skip: !_hasNode());
 
   test(
     'imports, browses, searches globally, opens details and resolves episodes',
@@ -491,13 +486,10 @@ class _LoopbackClient extends Fake implements HttpClient {
   set findProxy(String Function(Uri)? callback) => _client.findProxy = callback;
 
   @override
-  set connectionFactory(
-    Future<ConnectionTask<Socket>> Function(Uri, String?, int?)? callback,
-  ) {}
+  set connectionFactory(Future<ConnectionTask<Socket>> Function(Uri, String?, int?)? callback) {}
 
   @override
-  Future<HttpClientRequest> openUrl(String method, Uri url) =>
-      _client.openUrl(method, url);
+  Future<HttpClientRequest> openUrl(String method, Uri url) => _client.openUrl(method, url);
 
   @override
   void close({bool force = false}) => _client.close(force: force);

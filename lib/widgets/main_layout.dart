@@ -19,31 +19,77 @@ class MainLayout extends ConsumerStatefulWidget {
 class _MainLayoutState extends ConsumerState<MainLayout> {
   final _sidebar = FocusScopeNode(debugLabel: 'TV navigation');
   final _content = FocusScopeNode(debugLabel: 'TV content');
+  final _navItems = <String, FocusNode>{};
   bool _tvFocusInitialized = false;
+
+  FocusNode _navItem(String path) =>
+      _navItems.putIfAbsent(path, () => FocusNode(debugLabel: 'TV navigation $path'));
 
   @override
   void dispose() {
+    for (final item in _navItems.values) {
+      item.dispose();
+    }
     _sidebar.dispose();
     _content.dispose();
     super.dispose();
   }
 
   KeyEventResult _focusSidebar(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowLeft) {
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) ||
+        event.logicalKey != LogicalKeyboardKey.arrowLeft) {
       return KeyEventResult.ignored;
     }
     final focused = FocusManager.instance.primaryFocus;
-    if (focused?.focusInDirection(TraversalDirection.left) == true) {
-      return KeyEventResult.handled;
+    if (focused != null && focused.context?.findRenderObject()?.attached == true) {
+      final bounds = focused.rect;
+      // A nested route may report directional traversal as handled at its
+      // edge. Check for an actual item to the left before staying in content.
+      final scope = focused.nearestScope ?? _content;
+      final hasItemOnLeft = scope.traversalDescendants.any((item) {
+        if (item == focused || item is FocusScopeNode ||
+            item.context?.findRenderObject()?.attached != true) {
+          return false;
+        }
+        final target = item.rect;
+        return target.center.dx < bounds.center.dx - 1 &&
+            target.top < bounds.bottom && target.bottom > bounds.top;
+      });
+      if (hasItemOnLeft && focused.focusInDirection(TraversalDirection.left)) {
+        return KeyEventResult.handled;
+      }
     }
-    return _enterScope(_sidebar) ? KeyEventResult.handled : KeyEventResult.ignored;
+    return _enterSidebar() ? KeyEventResult.handled : KeyEventResult.ignored;
   }
 
-  KeyEventResult _focusContent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowRight) {
+  KeyEventResult _navigateSidebar(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    return _enterScope(_content) ? KeyEventResult.handled : KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowRight) {
+      return _enterScope(_content) ? KeyEventResult.handled : KeyEventResult.ignored;
+    }
+    if (key != LogicalKeyboardKey.arrowDown && key != LogicalKeyboardKey.arrowUp) {
+      return KeyEventResult.ignored;
+    }
+    final items = _navItems.values.where((item) =>
+        item.context != null && item.canRequestFocus).toList();
+    final index = items.indexWhere((item) => item.hasFocus);
+    final target = index + (key == LogicalKeyboardKey.arrowDown ? 1 : -1);
+    if (index < 0) {
+      _enterSidebar();
+    } else if (target >= 0 && target < items.length) {
+      FocusTraversalPolicy.defaultTraversalRequestFocusCallback(items[target]);
+    }
+    return KeyEventResult.handled;
+  }
+
+  bool _enterSidebar() {
+    final target = _sidebar.focusedChild ?? _navItems[widget.currentPath] ?? _navItems['/'];
+    if (target == null || target.context == null || !target.canRequestFocus) return false;
+    FocusTraversalPolicy.defaultTraversalRequestFocusCallback(target);
+    return true;
   }
 
   bool _enterScope(FocusScopeNode scope) {
@@ -57,9 +103,12 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       previous.requestFocus();
       return true;
     }
-    final target = FocusTraversalGroup.of(scope.context!).findFirstFocus(scope, ignoreCurrentFocus: true);
-    if (target == null || target == scope || target is FocusScopeNode) return false;
-    target.requestFocus();
+    final first = FocusTraversalGroup.of(scope.context!).findFirstFocus(scope, ignoreCurrentFocus: true);
+    final target = first != null && first is! FocusScopeNode
+        ? first
+        : scope.traversalDescendants.where((item) => item is! FocusScopeNode).firstOrNull;
+    if (target == null) return false;
+    FocusTraversalPolicy.defaultTraversalRequestFocusCallback(target);
     return true;
   }
 
@@ -71,7 +120,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       if (primary is! FocusScopeNode) return;
       final routeContext = primary.context;
       if (routeContext != null && Navigator.maybeOf(routeContext)?.canPop() == true) return;
-      _enterScope(_sidebar);
+      _enterSidebar();
     });
   }
 
@@ -85,7 +134,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
         if (!mounted) return;
         final focus = FocusManager.instance.primaryFocus;
         if (focus is FocusScopeNode || (!_sidebar.hasFocus && !_content.hasFocus)) {
-          _enterScope(_sidebar);
+          _enterSidebar();
         }
       });
     }
@@ -115,6 +164,12 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           {'path': '/variety', 'label': '综艺', 'icon': LucideIcons.sparkles},
           {'path': '/live', 'label': '直播', 'icon': LucideIcons.tv},
         ];
+        if (isTv) {
+          for (final item in pcNavItems) {
+            _navItem(item['path'] as String);
+          }
+          _navItem('/settings');
+        }
 
         return Scaffold(
           backgroundColor: theme.scaffoldBackgroundColor,
@@ -124,7 +179,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                 FocusScope(
                   key: const ValueKey('pc_sidebar'),
                   node: _sidebar,
-                  onKeyEvent: isTv ? _focusContent : null,
+                  onKeyEvent: isTv ? _navigateSidebar : null,
                   child: Container(
                   width: isTv && constraints.maxWidth < 800 ? 165 : 220,
                   decoration: BoxDecoration(
@@ -166,12 +221,11 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                         Expanded(
                           child: ScrollConfiguration(
                             behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false), // 隐藏滚动条
-                            child: ListView.builder(
-                              itemCount: pcNavItems.length,
+                            child: SingleChildScrollView(
                               padding: const EdgeInsets.symmetric(horizontal: 16),
                               physics: const BouncingScrollPhysics(), // 恢复滚动并增加弹性
-                              itemBuilder: (context, index) {
-                                final item = pcNavItems[index];
+                              child: Column(
+                                children: pcNavItems.map((item) {
                                 final isActive = currentPath == item['path'];
                                 return Padding(
                                   padding: const EdgeInsets.only(bottom: 4),
@@ -179,11 +233,13 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                                     icon: item['icon'] as IconData,
                                     label: item['label'] as String,
                                     isActive: isActive,
+                                    focusNode: isTv ? _navItem(item['path'] as String) : null,
                                     autofocus: isActive && (isTv || theme.platform == TargetPlatform.android),
                                     onTap: () => context.go(item['path'] as String),
                                   ),
                                 );
-                              },
+                                }).toList(),
+                              ),
                             ),
                           ),
                         ),
@@ -195,6 +251,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                             icon: LucideIcons.settings,
                             label: '系统设置',
                             isActive: currentPath == '/settings',
+                            focusNode: isTv ? _navItem('/settings') : null,
                             autofocus: isTv && currentPath == '/settings',
                             onTap: () => context.go('/settings'),
                           ),
@@ -277,6 +334,7 @@ class _SidebarItem extends StatefulWidget {
   final String label;
   final bool isActive;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
   final bool autofocus;
 
   const _SidebarItem({
@@ -285,6 +343,7 @@ class _SidebarItem extends StatefulWidget {
     required this.isActive,
     required this.onTap,
     this.autofocus = false,
+    this.focusNode,
   });
 
   @override
@@ -302,6 +361,7 @@ class _SidebarItemState extends State<_SidebarItem> {
     return RemoteAction(
       onActivate: widget.onTap,
       autofocus: widget.autofocus,
+      focusNode: widget.focusNode,
       child: MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),

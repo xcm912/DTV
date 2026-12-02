@@ -524,15 +524,12 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
     setState(() => _opening = true);
     try {
       final service = ref.read(hikerServiceProvider);
-      Future<HikerPlayback> resolve(int episode) {
+      Future<HikerPlayback> resolve(int episode, {Uri? exclude}) {
         final target = line.urls[episode];
         return service.playback(
-          widget.source,
-          target,
-          headers: headers[target] ?? const {},
+          widget.source, target, headers: headers[target] ?? const {}, exclude: exclude,
         );
       }
-
       final playback = await resolve(index);
       if (mounted) {
         await _openHiker(
@@ -541,10 +538,12 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
             videoUrl: playback.url.toString(),
             title: widget.video.title,
             isLive: false,
+            probeTvBoxMedia: true,
             httpHeaders: playback.headers,
             episodeTitles: line.titles,
             initialEpisode: index,
             resolveEpisode: resolve,
+            resolveEpisodeFallback: (episode, failed) => resolve(episode, exclude: failed),
           ),
         );
       }
@@ -654,21 +653,18 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
                 ListTile(
                   title: Text(entry.text),
                   trailing: const Icon(LucideIcons.chevronRight),
-                  onTap: () => _openHiker(
-                    context,
-                    HikerVideoPage(
-                      source: widget.source,
-                      video: VideoDetail(
-                        id: target,
-                        title: entry.text,
-                        poster: '',
-                        playGroups: const [],
-                        source: widget.source.id,
-                        sourceName: widget.source.name,
-                        isHiker: true,
-                      ),
+                  onTap: () => _openHiker(context, HikerVideoPage(
+                    source: widget.source,
+                    video: VideoDetail(
+                      id: target,
+                      title: entry.text,
+                      poster: '',
+                      playGroups: const [],
+                      source: widget.source.id,
+                      sourceName: widget.source.name,
+                      isHiker: true,
                     ),
-                  ),
+                  )),
                 )
               else if (entry.image.isNotEmpty)
                 HikerCover(address: entry.image, reader: true)

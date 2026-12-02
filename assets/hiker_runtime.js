@@ -49,9 +49,10 @@ function hikerRun(spec) {
   const js = code => String(code).replace(/^\s*(?:js:|@js:)/, '');
 
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  function base64Decode(value) {
+  function decodeBytes(value) {
     const source = String(value).replace(/[\s=]/g, '').replace(/-/g, '+').replace(/_/g, '/');
-    let bits = 0, accumulator = 0, result = '';
+    let bits = 0, accumulator = 0;
+    const result = [];
     for (const ch of source) {
       const n = alphabet.indexOf(ch);
       if (n < 0) throw Error('无效的 Base64');
@@ -59,23 +60,26 @@ function hikerRun(spec) {
       bits += 6;
       if (bits >= 8) {
         bits -= 8;
-        result += '%' + ((accumulator >> bits) & 255).toString(16).padStart(2, '0');
+        result.push((accumulator >> bits) & 255);
       }
     }
-    return decodeURIComponent(result);
+    return result;
   }
-  function base64Encode(value) {
-    const bytes = encodeURIComponent(value).replace(/%([0-9A-F]{2})/g,
-      (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  function encodeBytes(bytes) {
     let result = '';
     for (let i = 0; i < bytes.length; i += 3) {
-      const a = bytes.charCodeAt(i), b = bytes.charCodeAt(i + 1), c = bytes.charCodeAt(i + 2);
+      const a = bytes[i] & 255, b = bytes[i + 1] & 255, c = bytes[i + 2] & 255;
       result += alphabet[a >> 2] + alphabet[((a & 3) << 4) | (b >> 4)];
       result += i + 1 < bytes.length ? alphabet[((b & 15) << 2) | (c >> 6)] : '=';
       result += i + 2 < bytes.length ? alphabet[c & 63] : '=';
     }
     return result;
   }
+  const base64Decode = value => decodeURIComponent(
+    decodeBytes(value).map(byte => '%' + byte.toString(16).padStart(2, '0')).join(''));
+  const base64Encode = value => encodeBytes(Array.from(encodeURIComponent(value)
+    .replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))),
+    byte => byte.charCodeAt(0)));
   const atob = base64Decode, btoa = base64Encode;
   const hexToBytes = value => {
     const hex = String(value).replace(/\s+/g, '');
@@ -87,6 +91,63 @@ function hikerRun(spec) {
 
   const pending = [];
   const pause = {};
+  function codec(operation, bytes, ...options) {
+    if (!bytes || bytes.length > 22000) throw Error('规则数据过大');
+    const args = [operation, encodeBytes(bytes), ...options];
+    const key = JSON.stringify(['codec', ...args]);
+    if (own(spec.responses, key)) {
+      const response = spec.responses[key];
+      if (response === 'error') throw Error('规则数据处理失败');
+      return Int8Array.from(decodeBytes(response));
+    }
+    if (!pending.length) pending.push({ key, kind: 'codec', args });
+    throw pause;
+  }
+  const byteType = Symbol('byte');
+  class Inflater {
+    setInput(bytes) { this.input = bytes; this.output = null; this.offset = 0; }
+    finished() { return this.output !== null && this.offset >= this.output.length; }
+    inflate(buffer) {
+      this.output ??= codec('inflate', this.input);
+      const part = this.output.subarray(this.offset, this.offset + buffer.length);
+      for (let i = 0; i < part.length; i++) buffer[i] = part[i];
+      this.offset += part.length;
+      return part.length;
+    }
+    end() { this.input = null; this.output = null; }
+  }
+  const java = {
+    lang: { Byte: { TYPE: byteType }, reflect: { Array: { newInstance(type, length) {
+      if (type !== byteType || !Number.isInteger(length) || length < 0 || length > 262144) {
+        throw Error('规则字节数组大小无效');
+      }
+      return new Int8Array(length);
+    } } } },
+    security: { MessageDigest: { getInstance(name) {
+      if (name !== 'MD5') throw Error('不支持的摘要算法');
+      return { digest: bytes => codec('md5', bytes) };
+    } } },
+    util: { Base64: { getEncoder: () => ({ encodeToString: encodeBytes }) }, zip: { Inflater } },
+  };
+  const javax = { crypto: {
+    spec: {
+      SecretKeySpec: class { constructor(bytes, name) { this.bytes = name === 'AES' ? bytes : []; } },
+      IvParameterSpec: class { constructor(bytes) { this.bytes = bytes; } },
+    },
+    Cipher: {
+      ENCRYPT_MODE: 1, DECRYPT_MODE: 2, getInstance(name) {
+        let mode, key, iv;
+        return {
+          init(operation, secret, params) {
+            mode = operation;
+            key = encodeBytes(secret.bytes);
+            iv = encodeBytes(params?.bytes || []);
+          },
+          doFinal: bytes => codec('aes', bytes, name, key, iv, mode === 1),
+        };
+      },
+    },
+  } };
   function fetchOne(address, options, batch) {
     const method = String(options?.method || 'GET').toUpperCase();
     const url = String(address || '');
@@ -186,7 +247,8 @@ function hikerRun(spec) {
         typeof MY_RULE.col_type === 'string' && MY_RULE.col_type.startsWith('movie')) {
       out.col_type = MY_RULE.col_type;
     }
-    if (item.extra && typeof item.extra.headers === 'object') out.headers = item.extra.headers;
+    const headers = item.extra?.headers ?? item.headers;
+    if (headers && typeof headers === 'object') out.headers = headers;
     return [out];
   }) : [];
   return JSON.stringify({ items, result: typeof result === 'string' || !Array.isArray(result) ? result : null, state });
