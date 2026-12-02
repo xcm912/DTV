@@ -71,19 +71,21 @@ final class HikerWebEvaluator: NSObject, WKNavigationDelegate {
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard starting && webView === self.webView else { return }
     starting = false
-    webView.callAsyncJavaScript(
-      "return await globalThis.dtvEvaluate(source);",
-      arguments: ["source": source], in: nil, contentWorld: .page
-    ) { [weak self, weak webView] result in
-      guard let self = self, let webView = webView, webView === self.webView else { return }
-      switch result {
-      case .success(let value):
+    Task { @MainActor [weak self, weak webView, source = self.source] in
+      guard let webView = webView else { return }
+      do {
+        let value = try await webView.callAsyncJavaScript(
+          "return await globalThis.dtvEvaluate(source);",
+          arguments: ["source": source], in: nil, contentWorld: .page
+        )
+        guard let self = self, webView === self.webView else { return }
         if let text = value as? String, text.utf8.count <= 8 * 1024 * 1024 {
           self.finish(text)
         } else {
           self.fail("规则结果格式无效或过大")
         }
-      case .failure(let error):
+      } catch {
+        guard let self = self, webView === self.webView else { return }
         let details = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
         self.fail(details.map { String($0.prefix(500)) } ?? "规则运行失败")
       }
