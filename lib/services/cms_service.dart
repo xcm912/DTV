@@ -156,11 +156,13 @@ class CmsService {
     List<SiteConfig> sites,
     String query, {
     List<Future<List<VideoDetail>> Function()> extraSources = const [],
+    bool publishTogether = false,
   }) async* {
     final searches = [
+      if (publishTogether) ...extraSources,
       for (final site in sites)
         if (!site.disabled) () => search(site, query),
-      ...extraSources,
+      if (!publishTogether) ...extraSources,
     ];
     if (searches.isEmpty) {
       yield [];
@@ -171,31 +173,45 @@ class CmsService {
     final seen = <VideoDetail>{};
     final controller = StreamController<List<VideoDetail>>();
     var next = 0;
-    var cancelled = false;
-    controller.onCancel = () => cancelled = true;
+    var stopped = false;
+    Timer? deadline;
+
+    void finish() {
+      if (stopped) return;
+      stopped = true;
+      deadline?.cancel();
+      if (publishTogether) controller.add(List.of(allResults));
+      unawaited(controller.close());
+    }
+
+    controller.onCancel = () {
+      stopped = true;
+      deadline?.cancel();
+    };
+    if (publishTogether) deadline = Timer(const Duration(seconds: 10), finish);
 
     Future<void> worker() async {
-      while (!cancelled && next < searches.length) {
+      while (!stopped && next < searches.length) {
         final source = searches[next++];
         try {
           final results = await source();
-          if (cancelled) return;
+          if (stopped) return;
           final before = allResults.length;
           allResults.addAll(results
               .where((video) => video.needsSourceDetail || video.playGroups.isNotEmpty)
               .take(160)
               .where(seen.add));
-          if (before != allResults.length) controller.add(List.of(allResults));
+          if (!publishTogether && before != allResults.length) {
+            controller.add(List.of(allResults));
+          }
         } catch (_) {
           // A failed source must not stop results from the other sources.
         }
       }
     }
 
-    final count = searches.length < 6 ? searches.length : 6;
-    unawaited(Future.wait(List.generate(count, (_) => worker())).then((_) {
-      if (!cancelled) unawaited(controller.close());
-    }));
+    final count = searches.length.clamp(1, publishTogether ? 12 : 6);
+    unawaited(Future.wait(List.generate(count, (_) => worker())).then((_) => finish()));
     yield* controller.stream;
   }
 

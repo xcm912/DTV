@@ -1,6 +1,7 @@
 """JSON requests on DTV's in-process Python bridge."""
 
 import ast
+from collections import deque
 import importlib.util
 import inspect
 import json
@@ -22,6 +23,47 @@ METHODS = {
     'category': 'categoryContent', 'search': 'searchContent',
     'detail': 'detailContent', 'player': 'playerContent',
 }
+
+
+class SpiderQueue:
+    """Run different stations concurrently and keep each station's state ordered."""
+
+    def __init__(self, handle):
+        self.handle = handle
+        self.ready = Queue()
+        self.pending = {}
+        self.count = 0
+        self.lock = threading.Lock()
+
+    def put(self, request):
+        identity = request.get('source')
+        if not isinstance(identity, str):
+            identity = ''
+        with self.lock:
+            if self.count >= 24:
+                raise Full
+            waiting = self.pending.setdefault(identity, deque())
+            waiting.append(request)
+            self.count += 1
+            if len(waiting) == 1:
+                self.ready.put(identity)
+
+    def run(self):
+        while True:
+            identity = self.ready.get()
+            with self.lock:
+                waiting = self.pending[identity]
+                request = waiting[0]
+            try:
+                self.handle(request)
+            finally:
+                with self.lock:
+                    waiting.popleft()
+                    self.count -= 1
+                    if waiting:
+                        self.ready.put(identity)
+                    else:
+                        del self.pending[identity]
 
 
 class SpiderHost:
@@ -184,7 +226,7 @@ def start():
     port = int(os.environ['DTV_TVBOX_PORT'])
     try:
         host = SpiderHost(os.environ['DTV_TVBOX_SOURCES'])
-        requests = Queue(maxsize=24)
+        requests = SpiderQueue(lambda request: dart_bridge.send_bytes(port, host.reply(request)))
 
         def enqueue(payload):
             try:
@@ -194,7 +236,7 @@ def start():
             except (UnicodeError, ValueError, AttributeError):
                 return
             try:
-                requests.put_nowait(request)
+                requests.put(request)
             except Full:
                 reply = {'id': request['id'], 'error': '站源任务较多，请稍后重试'}
                 dart_bridge.send_bytes(port, json.dumps(reply).encode('utf-8'))
@@ -202,9 +244,10 @@ def start():
         # Serious Python supplies the app directory on sys.path. Its embedded
         # entry point is evaluated in __main__ without defining __file__.
         dart_bridge.set_enqueue_handler_func(port, enqueue)
+        for _ in range(5):
+            threading.Thread(target=requests.run, daemon=True).start()
         dart_bridge.send_bytes(port, b'{"ready":true}')
-        while True:
-            dart_bridge.send_bytes(port, host.reply(requests.get()))
+        requests.run()
     except Exception as error:
         message = str(error) or type(error).__name__
         dart_bridge.send_bytes(port, json.dumps({'runtimeError': message[:500]}).encode('utf-8'))

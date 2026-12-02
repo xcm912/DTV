@@ -150,7 +150,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           setState(() => _iosFlv = (url: uri, headers: headers));
           return;
         }
-      } else if (widget.probeTvBoxMedia &&
+      } else if (!isIOS && widget.probeTvBoxMedia &&
           !RegExp(r'\.(m3u8?|mp4|m4v|mov|mpd|mkv|webm|flv|ts|avi)$', caseSensitive: false).hasMatch(uri.path)) {
         final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
         if (!isCurrent()) return;

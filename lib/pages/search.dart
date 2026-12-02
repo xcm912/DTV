@@ -95,6 +95,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _handleSearch([String? query, bool saveHistory = true]) async {
     final searchText = query ?? _controller.text.trim();
     if (searchText.isEmpty) return;
+    final publishTogether = Theme.of(context).platform == TargetPlatform.iOS;
     
     if (query != null) _controller.text = query;
     _activeQuery = searchText;
@@ -115,13 +116,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final configService = ref.read(configServiceProvider);
     final tvBoxService = ref.read(tvBoxServiceProvider);
     final hikerService = ref.read(hikerServiceProvider);
-    final sites = await configService.getSites();
-    final tvBoxSources = (await tvBoxService.sources()).where((source) => source.enabled).toList();
-    final hikerSources = HikerService.supported
-        ? (await hikerService.sources()).where((source) => source.enabled).toList()
-        : <HikerSource>[];
+    final (sites, stations, miniPrograms) = await (
+      configService.getSites(),
+      tvBoxService.sources(),
+      HikerService.supported ? hikerService.sources() : Future.value(<HikerSource>[]),
+    ).wait;
     if (!mounted || request != _searchRequest) return;
     final activeSites = sites.where((s) => !s.disabled).toList();
+    final tvBoxSources = stations.where((source) => source.enabled).toList();
+    final hikerSources = miniPrograms.where((source) => source.enabled).toList();
 
     if (activeSites.isEmpty && tvBoxSources.isEmpty && hikerSources.isEmpty) {
       if (mounted) {
@@ -135,6 +138,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     await for (final allResults in cmsService.searchAllStream(
       activeSites, searchText,
+      publishTogether: publishTogether,
       extraSources: [
         for (final source in tvBoxSources) () => tvBoxService.search(source, searchText),
         for (final source in hikerSources) () => hikerService.search(source, searchText),

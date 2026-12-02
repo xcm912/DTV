@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../services/live_stall_monitor.dart';
+
 class IosFlvPlayer extends StatefulWidget {
   const IosFlvPlayer({
     super.key,
@@ -31,12 +33,11 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
   final _status = ValueNotifier(_StreamStatus.playing);
   Timer? _retry;
   Timer? _watchdog;
-  Duration _lastPosition = Duration.zero;
+  final _health = LiveStallMonitor();
   int _attempts = 0;
-  int _idleChecks = 0;
-  int _advancingChecks = 0;
   bool _opening = false;
   bool _waitingForPlayback = false;
+  bool _streamWarning = false;
   bool _retryRequested = false;
   bool _background = false;
 
@@ -54,21 +55,32 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
   Future<void> _open({required bool refresh}) async {
     if (!mounted || _background || _opening) return;
     _opening = true;
-    _idleChecks = 0;
-    _advancingChecks = 0;
     _waitingForPlayback = true;
+    _streamWarning = false;
     if (refresh) _status.value = _StreamStatus.reconnecting;
     try {
       if (_player == null) {
         MediaKit.ensureInitialized();
         final player = Player();
         _player = player;
-        _errors = player.stream.error.listen((_) => _scheduleRetry());
+        _errors = player.stream.error.listen((_) {
+          // libmpv can report a recoverable network warning while it still
+          // has buffered frames. Let the clock and end event decide when to reopen.
+          if (_waitingForPlayback ||
+              player.state.playing ||
+              player.state.buffering) {
+            _streamWarning = true;
+          }
+        });
         _completion = player.stream.completed.listen((completed) {
           if (completed && !_opening) _scheduleRetry();
         });
         setState(() => _video = VideoController(player));
+        if (player.platform case final NativePlayer native) {
+          await native.setProperty('network-timeout', '15');
+        }
       }
+      if (!mounted) return;
       final player = _player!;
       final url = refresh ? await widget.refreshUrl() : widget.url;
       if (!mounted) return;
@@ -77,7 +89,15 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
         return;
       }
       await player
-          .open(Media(url.toString(), httpHeaders: widget.headers))
+          .open(
+            Media(
+              url.toString(),
+              httpHeaders: {
+                ...widget.headers,
+                if (refresh) 'cache-control': 'no-cache',
+              },
+            ),
+          )
           .timeout(const Duration(seconds: 10));
       if (mounted && _background) {
         _retryRequested = true;
@@ -88,7 +108,7 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
     } finally {
       _opening = false;
       if (mounted) {
-        _lastPosition = _player?.state.position ?? Duration.zero;
+        _health.reset(_player?.state.position ?? Duration.zero);
         if (_retryRequested) _scheduleRetry();
       }
     }
@@ -105,17 +125,24 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
       return;
     }
     final state = player.state;
-    if (state.position != _lastPosition) {
-      _lastPosition = state.position;
-      _waitingForPlayback = false;
-      _idleChecks = 0;
-      if (++_advancingChecks >= 2) _attempts = 0;
-      _status.value = _StreamStatus.playing;
-    } else if (state.playing || state.buffering || _waitingForPlayback) {
-      _advancingChecks = 0;
-      if (++_idleChecks >= 4) _scheduleRetry();
-    } else {
-      _idleChecks = 0;
+    final health = _health.sample(
+      state.position,
+      expectsProgress:
+          state.playing ||
+          state.buffering ||
+          _waitingForPlayback ||
+          _streamWarning,
+    );
+    if (health == LivePlaybackHealth.stable) _attempts = 0;
+    switch (health) {
+      case LivePlaybackHealth.stable || LivePlaybackHealth.progressing:
+        _waitingForPlayback = false;
+        _streamWarning = false;
+        _status.value = _StreamStatus.playing;
+      case LivePlaybackHealth.stalled:
+        _scheduleRetry();
+      case LivePlaybackHealth.waiting:
+        break;
     }
   }
 
@@ -130,7 +157,10 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
       return;
     }
     _status.value = _StreamStatus.reconnecting;
-    _retry = Timer(Duration(seconds: 1 << _attempts), () {
+    final delay = _attempts == 0
+        ? Duration.zero
+        : Duration(seconds: 1 << _attempts);
+    _retry = Timer(delay, () {
       _retry = null;
       _retryRequested = false;
       _attempts++;
@@ -153,7 +183,7 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
       _retry = null;
     } else if (state == AppLifecycleState.resumed) {
       _background = false;
-      _idleChecks = 0;
+      _health.reset(_player?.state.position ?? Duration.zero);
       if (_retryRequested) _scheduleRetry();
     }
   }

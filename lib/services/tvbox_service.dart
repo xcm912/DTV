@@ -53,7 +53,8 @@ class TvBoxSource {
 typedef TvBoxPlayback = ({Uri url, Map<String, String> headers});
 
 class TvBoxWebPlayback extends FormatException {
-  const TvBoxWebPlayback(this.url) : super('站源只返回了网页播放地址');
+  const TvBoxWebPlayback(this.url)
+    : super('站源只返回了网页播放地址');
 
   final Uri url;
 }
@@ -255,7 +256,7 @@ class TvBoxService {
     String flag,
     String id,
   ) async {
-    final data = await browse(source, 'player', [flag, id, <String>[]]);
+    final data = await _playerResult(source, flag, id);
     final format = (data['format'] ?? data['type'])?.toString() ?? '';
     final raw = data['header'] ?? data['headers'];
     Object? decoded = raw;
@@ -284,11 +285,7 @@ class TvBoxService {
         }
       }
     }
-    final returned = data['url'];
-    final candidates = (returned is List ? returned : [returned])
-        .map(_mediaAddress)
-        .whereType<Uri>()
-        .toSet();
+    final candidates = _mediaCandidates(data['url']).toSet();
     final directId = _mediaAddress(id);
     if (candidates.isEmpty && directId != null && _isMedia(directId, '')) {
       candidates.add(directId);
@@ -296,8 +293,7 @@ class TvBoxService {
     Uri? page;
     for (final url in candidates) {
       if (_isMedia(url, format) ||
-          (!_needsParsing(data['parse']) &&
-              !_needsParsing(data['jx']) &&
+          (!_needsParsing(data['parse']) && !_needsParsing(data['jx']) &&
               !_webPage.hasMatch(url.path))) {
         return (url: url, headers: headers);
       }
@@ -305,42 +301,61 @@ class TvBoxService {
       final playback = await _ref
           .read(livePlaybackServiceProvider)
           .resolve(url, headers);
-      if (playback.format != LiveMediaFormat.unknown ||
-          _isMedia(playback.uri, '')) {
+      if (playback.format != LiveMediaFormat.unknown || _isMedia(playback.uri, '')) {
         return (url: playback.uri, headers: headers);
       }
     }
     if (page != null) throw TvBoxWebPlayback(page);
     final message = (data['msg'] ?? data['message'])?.toString().trim();
-    throw FormatException(
-      message == null || message.isEmpty
-          ? '站源未返回媒体地址，请重试或切换线路'
-          : message.substring(0, message.length.clamp(0, 200)),
-    );
+    throw FormatException(message == null || message.isEmpty
+        ? '站源未返回媒体地址，请重试或切换线路'
+        : message.substring(0, message.length.clamp(0, 200)));
   }
 
-  static bool _needsParsing(Object? value) =>
-      value == 1 || value == '1' || value == true || value == 'true';
+  Future<Map<String, dynamic>> _playerResult(TvBoxSource source, String flag, String id) async {
+    Future<Map<String, dynamic>> request(String episode) =>
+        browse(source, 'player', [flag, episode, <String>[]]);
+
+    final original = await request(id);
+    if (_mediaCandidates(original['url']).isNotEmpty ||
+        _needsParsing(original['parse']) || _needsParsing(original['jx']) ||
+        original['msg'] != null || original['message'] != null) {
+      return original;
+    }
+    // Some spiders choose only the highest of the resolutions attached to an
+    // episode ID. Retry the other advertised values with the same episode data.
+    final match = _resolutionId.firstMatch(id);
+    if (match == null) return original;
+    final resolutions = match.group(2)!.split('@').toSet().toList()
+      ..sort((a, b) => int.parse(b).compareTo(int.parse(a)));
+    for (final resolution in resolutions.skip(1).take(2)) {
+      final result = await request('${match.group(1)}||$resolution');
+      if (_mediaCandidates(result['url']).isNotEmpty) return result;
+      if (result['msg'] != null || result['message'] != null) return result;
+    }
+    return original;
+  }
+
+  static final _resolutionId = RegExp(r'^([^|\s]+=\S*?)\|\|(\d{1,5}(?:@\d{1,5})+)$');
+
+  static Iterable<Uri> _mediaCandidates(Object? value) =>
+      (value is List ? value : [value]).map(_mediaAddress).whereType<Uri>();
+
+  static bool _needsParsing(Object? value) => value == 1 || value == '1' || value == true || value == 'true';
 
   static final _webPage = RegExp(r'\.s?html?$', caseSensitive: false);
 
   static bool _isMedia(Uri uri, String format) =>
       LivePlaybackService.format(uri, format) != LiveMediaFormat.unknown ||
-      RegExp(
-        r'\.(m3u|mkv|webm|mpd|ts|avi)$',
-        caseSensitive: false,
-      ).hasMatch(uri.path);
+      RegExp(r'\.(m3u|mkv|webm|mpd|ts|avi)$', caseSensitive: false).hasMatch(uri.path);
 
   static Uri? _mediaAddress(Object? raw) {
     if (raw is! String) return null;
     final value = raw.trim();
     final uri = Uri.tryParse(value.startsWith('//') ? 'https:$value' : value);
-    return uri != null &&
-            const {'http', 'https'}.contains(uri.scheme) &&
-            uri.host.isNotEmpty &&
-            uri.userInfo.isEmpty
-        ? uri
-        : null;
+    return uri != null && const {'http', 'https'}.contains(uri.scheme) &&
+            uri.host.isNotEmpty && uri.userInfo.isEmpty
+        ? uri : null;
   }
 
   Future<void> _start() async {

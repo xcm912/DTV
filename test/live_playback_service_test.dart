@@ -1,9 +1,36 @@
 import 'dart:io';
 
 import 'package:echotv/services/live_playback_service.dart';
+import 'package:echotv/services/live_stall_monitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'does not reopen during brief stalls or reset retries after brief playback',
+    () {
+      final monitor = LiveStallMonitor();
+      LivePlaybackHealth observe(int seconds, {bool playing = true}) =>
+          monitor.sample(Duration(seconds: seconds), expectsProgress: playing);
+      expect(observe(3), LivePlaybackHealth.progressing);
+      for (var i = 0; i < 7; i++) {
+        expect(observe(3), LivePlaybackHealth.waiting);
+      }
+      expect(observe(6), LivePlaybackHealth.progressing);
+      for (var i = 0; i < 7; i++) {
+        expect(observe(6), LivePlaybackHealth.waiting);
+      }
+      expect(observe(6), LivePlaybackHealth.stalled);
+      monitor.reset(Duration.zero);
+      for (var i = 0; i < 12; i++) {
+        expect(observe(0, playing: false), LivePlaybackHealth.waiting);
+      }
+      for (var i = 1; i < 10; i++) {
+        expect(observe(i * 3), LivePlaybackHealth.progressing);
+      }
+      expect(observe(30), LivePlaybackHealth.stable);
+    },
+  );
+
   test(
     'a reconnect obtains a new FLV redirect from the original channel',
     () async {

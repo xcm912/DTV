@@ -1,0 +1,45 @@
+"""Run with any supported Python interpreter from the project root."""
+
+from pathlib import Path
+import sys
+import threading
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'python' / 'tvbox'))
+from main import SpiderQueue
+
+
+class SpiderQueueTest(unittest.TestCase):
+    def test_station_order_does_not_block_other_stations(self):
+        first_started = threading.Event()
+        release_first = threading.Event()
+        second_station_finished = threading.Event()
+        same_station_finished = threading.Event()
+
+        def handle(request):
+            request_id = request['id']
+            if request_id == 1:
+                first_started.set()
+                release_first.wait(5)
+            elif request_id == 2:
+                same_station_finished.set()
+            else:
+                second_station_finished.set()
+
+        queue = SpiderQueue(handle)
+        for _ in range(2):
+            threading.Thread(target=queue.run, daemon=True).start()
+        queue.put({'id': 1, 'source': 'a'})
+        try:
+            self.assertTrue(first_started.wait(3))
+            queue.put({'id': 2, 'source': 'a'})
+            queue.put({'id': 3, 'source': 'b'})
+            self.assertTrue(second_station_finished.wait(3))
+            self.assertFalse(same_station_finished.is_set())
+        finally:
+            release_first.set()
+        self.assertTrue(same_station_finished.wait(3))
+
+
+if __name__ == '__main__':
+    unittest.main()

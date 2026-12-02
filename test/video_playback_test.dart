@@ -38,6 +38,7 @@ void main() {
     bool windows = false,
     bool androidTv = false,
     bool extensionlessTvBoxHls = false,
+    Map<String, String>? sourceHeaders,
   }) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMessageHandler(
@@ -60,9 +61,11 @@ void main() {
             body: EchoVideoPlayer(
               title: '播放回归测试',
               url: url,
-              httpHeaders: extensionlessTvBoxHls
-                  ? const {}
-                  : const {'Referer': 'https://example.test/player'},
+              httpHeaders:
+                  sourceHeaders ??
+                  (extensionlessTvBoxHls
+                      ? const {}
+                      : const {'Referer': 'https://example.test/player'}),
               probeTvBoxMedia: extensionlessTvBoxHls,
             ),
           ),
@@ -71,6 +74,35 @@ void main() {
     );
     await tester.pump();
   }
+
+  testWidgets(
+    'iOS opens signed TVBox streams directly with the spider headers',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const url = 'https://fixture.test/watch?token=one-use';
+      await showPlayer(
+        tester,
+        url,
+        extensionlessTvBoxHls: true,
+        sourceHeaders: {
+          'User-Agent': 'Lavf/57.83.100',
+          'Referer': 'https://fixture.test/',
+        },
+      );
+      final source = video.sources.single;
+      expect(source.uri, url);
+      expect(source.formatHint, isNull);
+      expect(source.httpHeaders, {
+        'user-agent': 'Lavf/57.83.100',
+        'referer': 'https://fixture.test/',
+      });
+      video.ready(0);
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
 
   testWidgets(
     'extensionless TVBox HLS uses the discovered format and source headers',
