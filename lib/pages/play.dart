@@ -13,6 +13,7 @@ class PlayPage extends ConsumerStatefulWidget {
   final List<String> episodeTitles;
   final int initialEpisode;
   final Future<TvBoxPlayback> Function(int)? resolveEpisode;
+  final Future<TvBoxPlayback?> Function(int, Uri)? resolveEpisodeFallback;
 
   const PlayPage({
     super.key,
@@ -24,6 +25,7 @@ class PlayPage extends ConsumerStatefulWidget {
     this.episodeTitles = const [],
     this.initialEpisode = 0,
     this.resolveEpisode,
+    this.resolveEpisodeFallback,
   });
 
   @override
@@ -111,6 +113,9 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                         httpHeaders: _playback?.headers ?? widget.httpHeaders,
                         probeTvBoxMedia: widget.probeTvBoxMedia,
                         onRetry: widget.resolveEpisode == null ? null : _retry,
+                        resolvePlaybackFallback: widget.resolveEpisodeFallback == null
+                            ? null
+                            : (url) => widget.resolveEpisodeFallback!(current, url),
                         hasNextEpisode: _hasNext,
                         onNextEpisode: _hasNext ? () => _next(current, attempt) : null,
                         onEnded: _autoPlay && _hasNext ? () {

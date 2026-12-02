@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -34,6 +36,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   bool _noSitesConfigured = false;
   int _searchRequest = 0;
   String? _activeQuery;
+  StreamSubscription<List<VideoDetail>>? _searchSubscription;
 
   @override
   void initState() {
@@ -43,8 +46,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       if (_controller.text.isEmpty && _isSearching) {
         _searchRequest++;
         _activeQuery = null;
+        unawaited(_searchSubscription?.cancel());
+        _searchSubscription = null;
         setState(() {
           _isSearching = false;
+          _isLoading = false;
           _results = [];
           _aggregatedResults = {};
           _noSitesConfigured = false;
@@ -55,6 +61,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   void dispose() {
+    unawaited(_searchSubscription?.cancel());
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -95,11 +102,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _handleSearch([String? query, bool saveHistory = true]) async {
     final searchText = query ?? _controller.text.trim();
     if (searchText.isEmpty) return;
-    final publishTogether = Theme.of(context).platform == TargetPlatform.iOS;
-    
     if (query != null) _controller.text = query;
     _activeQuery = searchText;
     final request = ++_searchRequest;
+    unawaited(_searchSubscription?.cancel());
+    _searchSubscription = null;
     _focusNode.unfocus();
     
     setState(() {
@@ -136,15 +143,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       return;
     }
 
-    await for (final allResults in cmsService.searchAllStream(
+    _searchSubscription = cmsService.searchAllStream(
       activeSites, searchText,
-      publishTogether: publishTogether,
+      publishTogether: true,
       extraSources: [
         for (final source in tvBoxSources) () => tvBoxService.search(source, searchText),
         for (final source in hikerSources) () => hikerService.search(source, searchText),
       ],
-    )) {
-      if (!mounted || request != _searchRequest) break;
+    ).listen((allResults) {
+      if (!mounted || request != _searchRequest) return;
       final filteredResults = _filterAndSortResults(allResults, searchText).take(1200).toList();
       
       // 聚合逻辑：按标题、年份和类型（集数）分组
@@ -155,8 +162,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         _aggregatedResults = aggregated;
         _isLoading = false;
       });
-    }
-    if (mounted && request == _searchRequest) setState(() => _isLoading = false);
+    }, onDone: () {
+      if (!mounted || request != _searchRequest) return;
+      _searchSubscription = null;
+      if (_isLoading) setState(() => _isLoading = false);
+    });
   }
 
   Map<String, List<VideoDetail>> _groupResults(List<VideoDetail> results) {

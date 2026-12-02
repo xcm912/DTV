@@ -9,6 +9,7 @@ import 'package:echotv/services/ad_block_service.dart';
 import 'package:echotv/services/config_service.dart';
 import 'package:echotv/services/live_service.dart';
 import 'package:echotv/services/live_playback_service.dart';
+import 'package:echotv/services/tvbox_service.dart' show TvBoxPlayback;
 import 'package:echotv/widgets/video_player.dart';
 import 'package:echotv/widgets/windows_fullscreen.dart';
 import 'package:flutter/foundation.dart';
@@ -39,6 +40,9 @@ void main() {
     bool androidTv = false,
     bool extensionlessTvBoxHls = false,
     Map<String, String>? sourceHeaders,
+    LivePlaybackService? mediaProbe,
+    Future<TvBoxPlayback?> Function(Uri)? playbackFallback,
+    double? initialPosition,
   }) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMessageHandler(
@@ -51,7 +55,7 @@ void main() {
           adBlockServiceProvider.overrideWith(_TestAdBlockService.new),
           androidTvProvider.overrideWith((ref) => androidTv),
           if (extensionlessTvBoxHls)
-            livePlaybackServiceProvider.overrideWithValue(_TvBoxHlsProbe()),
+            livePlaybackServiceProvider.overrideWithValue(mediaProbe ?? _TvBoxHlsProbe()),
         ],
         child: MaterialApp(
           builder: windows
@@ -61,12 +65,10 @@ void main() {
             body: EchoVideoPlayer(
               title: '播放回归测试',
               url: url,
-              httpHeaders:
-                  sourceHeaders ??
-                  (extensionlessTvBoxHls
-                      ? const {}
-                      : const {'Referer': 'https://example.test/player'}),
+              httpHeaders: sourceHeaders ?? (extensionlessTvBoxHls ? const {} : const {'Referer': 'https://example.test/player'}),
               probeTvBoxMedia: extensionlessTvBoxHls,
+              resolvePlaybackFallback: playbackFallback,
+              initialPosition: initialPosition,
             ),
           ),
         ),
@@ -75,60 +77,94 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets(
-    'iOS opens signed TVBox streams directly with the spider headers',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      const url = 'https://fixture.test/watch?token=one-use';
-      await showPlayer(
-        tester,
-        url,
-        extensionlessTvBoxHls: true,
-        sourceHeaders: {
-          'User-Agent': 'Lavf/57.83.100',
-          'Referer': 'https://fixture.test/',
-        },
-      );
-      final source = video.sources.single;
-      expect(source.uri, url);
-      expect(source.formatHint, isNull);
-      expect(source.httpHeaders, {
-        'user-agent': 'Lavf/57.83.100',
-        'referer': 'https://fixture.test/',
-      });
-      video.ready(0);
-      await tester.pump();
-      await tester.pumpWidget(const SizedBox.shrink());
-      debugDefaultTargetPlatformOverride = null;
-    },
-  );
+  testWidgets('iOS retries the detected redirect after native TVBox startup fails', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const address = 'https://fixture.test/watch?token=sample';
+    final probe = _TvBoxHlsProbe(Uri.parse('https://fixture.test/media/index.m3u8'));
+    await showPlayer(tester, address, extensionlessTvBoxHls: true, mediaProbe: probe);
+    expect(video.sources.single.uri, address);
+    expect(probe.requests, isEmpty);
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Media format unknown'));
+    await tester.pump();
+    expect(probe.requests.single.toString(), address);
+    expect(video.sources.last.uri, 'https://fixture.test/media/index.m3u8');
+    video.ready(1);
+    await tester.pump();
+    expect(find.byType(Chewie), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
 
-  testWidgets(
-    'extensionless TVBox HLS uses the discovered format and source headers',
-    (tester) async {
-      const url = 'http://127.0.0.1:7000/proxy/token?type=m3u8';
-      await showPlayer(tester, url, extensionlessTvBoxHls: true);
-      final source = video.sources.single;
-      expect(source.uri, url);
-      expect(source.formatHint, VideoFormat.hls);
-      expect(source.httpHeaders, isEmpty);
-      video.ready(0);
-      await tester.pump();
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+  testWidgets('Windows can play an alternate TVBox URL after the first fails', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const original = 'https://fixture.test/uhd.mp4';
+    const replacement = 'https://fixture.test/hd.mp4';
+    final requests = <Uri>[];
+    await showPlayer(tester, original, extensionlessTvBoxHls: true, playbackFallback: (url) async {
+      requests.add(url);
+      return (url: Uri.parse(replacement), headers: {'Referer': 'https://fixture.test/'});
+    });
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'HTTP 403'));
+    await tester.pump();
+    expect(requests.single.toString(), original);
+    expect(video.sources.last.uri, replacement);
+    expect(video.sources.last.httpHeaders['referer'], 'https://fixture.test/');
+    video.ready(1);
+    await tester.pump();
+    expect(find.byType(Chewie), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
 
-  testWidgets('Android TV OK opens the inline player fullscreen', (
-    tester,
-  ) async {
+  testWidgets('iOS VOD starts when the stored resume position cannot be applied', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    video.failSeek = true;
+    await showPlayer(tester, 'https://fixture.test/cms.mp4', initialPosition: 25);
+    video.ready(0);
+    await tester.pump();
+    expect(find.byType(Chewie), findsOneWidget);
+    expect(video.sources, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('iOS opens signed TVBox streams directly with the spider headers', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const url = 'https://fixture.test/watch?token=one-use';
+    await showPlayer(tester, url, extensionlessTvBoxHls: true, sourceHeaders: {
+      'User-Agent': 'Lavf/57.83.100',
+      'Referer': 'https://fixture.test/',
+    });
+    final source = video.sources.single;
+    expect(source.uri, url);
+    expect(source.formatHint, isNull);
+    expect(source.httpHeaders, {'user-agent': 'Lavf/57.83.100', 'referer': 'https://fixture.test/'});
+    video.ready(0);
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('extensionless TVBox HLS uses the discovered format and source headers', (tester) async {
+    const url = 'http://127.0.0.1:7000/proxy/token?type=m3u8';
+    await showPlayer(tester, url, extensionlessTvBoxHls: true);
+    final source = video.sources.single;
+    expect(source.uri, url);
+    expect(source.formatHint, VideoFormat.hls);
+    expect(source.httpHeaders, isEmpty);
+    video.ready(0);
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Android TV OK opens the inline player fullscreen', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    await showPlayer(
-      tester,
-      'https://fixture.test/episode.mp4',
-      androidTv: true,
-    );
+    await showPlayer(tester, 'https://fixture.test/episode.mp4', androidTv: true);
     video.ready(0);
     await tester.pumpAndSettle();
     final controller = tester.widget<Chewie>(find.byType(Chewie)).controller;
@@ -168,9 +204,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('iOS live fullscreen keeps its controller through rotation', (
-    tester,
-  ) async {
+  testWidgets('iOS live fullscreen keeps its controller through rotation', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 1;
@@ -181,27 +215,20 @@ void main() {
       'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
       (_) async => const StandardMessageCodec().encodeMessage([null]),
     );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          configServiceProvider.overrideWithValue(_LiveConfig()),
-          liveServiceProvider.overrideWith(_FixtureLiveService.new),
-        ],
-        child: const MaterialApp(home: LivePage()),
-      ),
-    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        configServiceProvider.overrideWithValue(_LiveConfig()),
+        liveServiceProvider.overrideWith(_FixtureLiveService.new),
+      ],
+      child: const MaterialApp(home: LivePage()),
+    ));
     await tester.pump();
     video.ready(0);
     await tester.pump();
     final controller = tester.widget<Chewie>(find.byType(Chewie)).controller;
     controller.enterFullScreen();
     await tester.pumpAndSettle();
-    expect(
-      Navigator.of(
-        tester.element(find.byType(Chewie, skipOffstage: false)),
-      ).canPop(),
-      isTrue,
-    );
+    expect(Navigator.of(tester.element(find.byType(Chewie, skipOffstage: false))).canPop(), isTrue);
 
     tester.view.physicalSize = const Size(1050, 650);
     await tester.pumpAndSettle();
@@ -211,101 +238,68 @@ void main() {
 
     controller.exitFullScreen();
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<Chewie>(find.byType(Chewie)).controller,
-      same(controller),
-    );
+    expect(tester.widget<Chewie>(find.byType(Chewie)).controller, same(controller));
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
 
-  for (final platform in [
-    TargetPlatform.android,
-    TargetPlatform.iOS,
-    TargetPlatform.windows,
-  ]) {
-    testWidgets(
-      'source episodes advance once and respect the switch on $platform',
-      (tester) async {
-        debugDefaultTargetPlatformOverride = platform;
-        addTearDown(() => debugDefaultTargetPlatformOverride = null);
-        tester.binding.defaultBinaryMessenger.setMockMessageHandler(
-          'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
-          (_) async => const StandardMessageCodec().encodeMessage([null]),
-        );
-        const url = 'https://fixture.test/video.mp4';
-        final resolved = <int>[];
-        await tester.pumpWidget(
-          ProviderScope(
-            child: MaterialApp(
-              theme: ThemeData(splashFactory: NoSplash.splashFactory),
-              home: PlayPage(
-                videoUrl: url,
-                title: '测试影片',
-                isLive: false,
-                episodeTitles: const ['第 1 集', '第 2 集', '第 3 集'],
-                resolveEpisode: (episode) async {
-                  resolved.add(episode);
-                  return (
-                    url: Uri.parse(url),
-                    headers: {
-                      'Referer': 'https://fixture.test/episode/$episode',
-                    },
-                  );
-                },
-              ),
-            ),
-          ),
-        );
-        await tester.pump();
-        video.ready(0);
-        await tester.pump();
-        video.complete(0);
-        video.complete(0);
-        await tester.pump();
-        await tester.pump();
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.windows]) {
+    testWidgets('source episodes advance once and respect the switch on $platform', (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+        'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+        (_) async => const StandardMessageCodec().encodeMessage([null]),
+      );
+      const url = 'https://fixture.test/video.mp4';
+      final resolved = <int>[];
+      await tester.pumpWidget(ProviderScope(child: MaterialApp(
+        theme: ThemeData(splashFactory: NoSplash.splashFactory),
+        home: PlayPage(
+        videoUrl: url,
+        title: '测试影片',
+        isLive: false,
+        episodeTitles: const ['第 1 集', '第 2 集', '第 3 集'],
+        resolveEpisode: (episode) async {
+          resolved.add(episode);
+          return (url: Uri.parse(url), headers: {'Referer': 'https://fixture.test/episode/$episode'});
+        },
+      ))));
+      await tester.pump();
+      video.ready(0);
+      await tester.pump();
+      video.complete(0);
+      video.complete(0);
+      await tester.pump();
+      await tester.pump();
 
-        expect(resolved, [1]);
-        expect(video.sources, hasLength(2));
-        expect(
-          video.sources.last.httpHeaders['referer'],
-          'https://fixture.test/episode/1',
-        );
-        video.ready(1);
-        await tester.pump();
-        await tester.tap(find.text('自动连播'));
-        await tester.pump();
-        video.complete(1);
-        await tester.pump();
-        expect(resolved, [1]);
+      expect(resolved, [1]);
+      expect(video.sources, hasLength(2));
+      expect(video.sources.last.httpHeaders['referer'], 'https://fixture.test/episode/1');
+      video.ready(1);
+      await tester.pump();
+      await tester.tap(find.text('自动连播'));
+      await tester.pump();
+      video.complete(1);
+      await tester.pump();
+      expect(resolved, [1]);
 
-        tester
-            .widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer))
-            .onNextEpisode!();
-        await tester.pump();
-        await tester.pump();
-        expect(resolved, [1, 2]);
-        expect(
-          video.sources.last.httpHeaders['referer'],
-          'https://fixture.test/episode/2',
-        );
-        video.ready(2);
-        await tester.pump();
-        await tester.tap(find.text('自动连播'));
-        await tester.pump();
-        video.complete(2);
-        await tester.pump();
-        expect(resolved, [1, 2]);
-        expect(
-          tester
-              .widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer))
-              .hasNextEpisode,
-          isFalse,
-        );
-        await tester.pumpWidget(const SizedBox.shrink());
-        debugDefaultTargetPlatformOverride = null;
-      },
-    );
+      tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).onNextEpisode!();
+      await tester.pump();
+      await tester.pump();
+      expect(resolved, [1, 2]);
+      expect(video.sources.last.httpHeaders['referer'], 'https://fixture.test/episode/2');
+      video.ready(2);
+      await tester.pump();
+      await tester.tap(find.text('自动连播'));
+      await tester.pump();
+      video.complete(2);
+      await tester.pump();
+      expect(resolved, [1, 2]);
+      expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).hasNextEpisode, isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    });
   }
 
   testWidgets(
@@ -315,10 +309,7 @@ void main() {
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       const origin = 'https://example.test/master.m3u8';
       await showPlayer(tester, origin);
-      expect(
-        video.sources.single.uri,
-        'http://127.0.0.1:1234/proxy/index.m3u8',
-      );
+      expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
       await tester.pump(const Duration(seconds: 3));
       expect(video.sources.map((item) => item.uri), [
         'http://127.0.0.1:1234/proxy/index.m3u8',
@@ -440,22 +431,22 @@ class _TestAdBlockService extends AdBlockService {
 }
 
 class _TvBoxHlsProbe extends LivePlaybackService {
+  _TvBoxHlsProbe([this.redirect]);
+
+  final Uri? redirect;
+  final requests = <Uri>[];
+
   @override
-  Future<({Uri uri, LiveMediaFormat format})> resolve(
-    Uri uri,
-    Map<String, String> headers, {
-    bool refresh = false,
-  }) async => (uri: uri, format: LiveMediaFormat.hls);
+  Future<({Uri uri, LiveMediaFormat format})> resolve(Uri uri, Map<String, String> headers, {bool refresh = false}) async {
+    requests.add(uri);
+    return (uri: redirect ?? uri, format: LiveMediaFormat.hls);
+  }
 }
 
 class _LiveConfig extends ConfigService {
   @override
   Future<List<LiveSource>> getLiveSources() async => [
-    LiveSource(
-      key: 'fixture',
-      name: '直播测试',
-      url: 'https://fixture.test/index.m3u',
-    ),
+    LiveSource(key: 'fixture', name: '直播测试', url: 'https://fixture.test/index.m3u'),
   ];
 }
 
@@ -471,6 +462,7 @@ class _FixtureLiveService extends LiveService {
 class _VideoPlatform extends VideoPlayerPlatform {
   final sources = <DataSource>[];
   final events = <int, StreamController<VideoEvent>>{};
+  bool failSeek = false;
 
   void ready(int id) => events[id]!.add(
     VideoEvent(
@@ -480,8 +472,9 @@ class _VideoPlatform extends VideoPlayerPlatform {
     ),
   );
 
-  void complete(int id) =>
-      events[id]!.add(VideoEvent(eventType: VideoEventType.completed));
+  void complete(int id) => events[id]!.add(
+    VideoEvent(eventType: VideoEventType.completed),
+  );
 
   @override
   Future<void> init() async {}
@@ -518,7 +511,9 @@ class _VideoPlatform extends VideoPlayerPlatform {
   @override
   Future<void> pause(int playerId) async {}
   @override
-  Future<void> seekTo(int playerId, Duration position) async {}
+  Future<void> seekTo(int playerId, Duration position) async {
+    if (failSeek) throw PlatformException(code: 'SeekUnavailable');
+  }
 
   @override
   Future<void> setPlaybackSpeed(int playerId, double speed) async {}

@@ -256,7 +256,29 @@ class TvBoxService {
     String flag,
     String id,
   ) async {
-    final data = await _playerResult(source, flag, id);
+    return _decodePlayback(await _playerResult(source, flag, id), id);
+  }
+
+  Future<TvBoxPlayback?> resolveAlternative(
+    TvBoxSource source,
+    String flag,
+    String id,
+    Uri failedUrl,
+  ) async {
+    for (final alternative in _alternativeIds(id)) {
+      final result = await browse(source, 'player', [flag, alternative, <String>[]]);
+      if (_mediaCandidates(result['url']).isEmpty) continue;
+      try {
+        final playback = await _decodePlayback(result, alternative);
+        if (playback.url != failedUrl) return playback;
+      } on TvBoxWebPlayback {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  Future<TvBoxPlayback> _decodePlayback(Map<String, dynamic> data, String id) async {
     final format = (data['format'] ?? data['type'])?.toString() ?? '';
     final raw = data['header'] ?? data['headers'];
     Object? decoded = raw;
@@ -324,12 +346,8 @@ class TvBoxService {
     }
     // Some spiders choose only the highest of the resolutions attached to an
     // episode ID. Retry the other advertised values with the same episode data.
-    final match = _resolutionId.firstMatch(id);
-    if (match == null) return original;
-    final resolutions = match.group(2)!.split('@').toSet().toList()
-      ..sort((a, b) => int.parse(b).compareTo(int.parse(a)));
-    for (final resolution in resolutions.skip(1).take(2)) {
-      final result = await request('${match.group(1)}||$resolution');
+    for (final alternative in _alternativeIds(id)) {
+      final result = await request(alternative);
       if (_mediaCandidates(result['url']).isNotEmpty) return result;
       if (result['msg'] != null || result['message'] != null) return result;
     }
@@ -337,6 +355,14 @@ class TvBoxService {
   }
 
   static final _resolutionId = RegExp(r'^([^|\s]+=\S*?)\|\|(\d{1,5}(?:@\d{1,5})+)$');
+
+  static Iterable<String> _alternativeIds(String id) {
+    final match = _resolutionId.firstMatch(id);
+    if (match == null) return const [];
+    final resolutions = match.group(2)!.split('@').toSet().toList()
+      ..sort((a, b) => int.parse(b).compareTo(int.parse(a)));
+    return resolutions.skip(1).take(2).map((resolution) => '${match.group(1)}||$resolution');
+  }
 
   static Iterable<Uri> _mediaCandidates(Object? value) =>
       (value is List ? value : [value]).map(_mediaAddress).whereType<Uri>();

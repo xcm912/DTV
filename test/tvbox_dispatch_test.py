@@ -15,9 +15,11 @@ class SpiderQueueTest(unittest.TestCase):
         release_first = threading.Event()
         second_station_finished = threading.Event()
         same_station_finished = threading.Event()
+        threads = {}
 
         def handle(request):
             request_id = request['id']
+            threads[request_id] = threading.current_thread().name
             if request_id == 1:
                 first_started.set()
                 release_first.wait(5)
@@ -27,18 +29,20 @@ class SpiderQueueTest(unittest.TestCase):
                 second_station_finished.set()
 
         queue = SpiderQueue(handle)
-        for _ in range(2):
-            threading.Thread(target=queue.run, daemon=True).start()
-        queue.put({'id': 1, 'source': 'a'})
+        queue.start_search_workers(2)
+        threading.Thread(target=queue.run, name='fixture-main', daemon=True).start()
+        queue.put({'id': 1, 'source': 'a', 'operation': 'search'})
         try:
             self.assertTrue(first_started.wait(3))
-            queue.put({'id': 2, 'source': 'a'})
-            queue.put({'id': 3, 'source': 'b'})
+            queue.put({'id': 2, 'source': 'a', 'operation': 'player'})
+            queue.put({'id': 3, 'source': 'b', 'operation': 'search'})
             self.assertTrue(second_station_finished.wait(3))
             self.assertFalse(same_station_finished.is_set())
         finally:
             release_first.set()
         self.assertTrue(same_station_finished.wait(3))
+        self.assertEqual(threads[2], 'fixture-main')
+        self.assertNotEqual(threads[1], 'fixture-main')
 
 
 if __name__ == '__main__':

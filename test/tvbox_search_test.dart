@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:echotv/models/site.dart';
 import 'package:echotv/services/cms_service.dart';
 import 'package:echotv/services/live_playback_service.dart';
 import 'package:echotv/services/tvbox_service.dart';
@@ -10,6 +11,34 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('grouped search shows fast results while a slow source and an extra page are pending', (tester) async {
+    final cmsPageTwo = Completer<List<VideoDetail>>();
+    final container = ProviderContainer(overrides: [
+      cmsServiceProvider.overrideWith((ref) => _PagedCms(ref, cmsPageTwo.future)),
+    ]);
+    addTearDown(container.dispose);
+    final slow = Completer<List<VideoDetail>>();
+    final batches = <List<String>>[];
+    final done = container.read(cmsServiceProvider).searchAllStream(
+      [SiteConfig(key: 'cms', name: 'CMS', api: 'https://fixture.test')],
+      'test',
+      publishTogether: true,
+      extraSources: [() async => [_searchResult('fast')], () => slow.future],
+    ).forEach((items) => batches.add(items.map((item) => item.id).toList()));
+    await tester.pump();
+    expect(batches, isEmpty);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(batches.single, unorderedEquals(['page1', 'fast']));
+    slow.complete([_searchResult('slow')]);
+    await tester.pump();
+    expect(batches, hasLength(1));
+    cmsPageTwo.complete([_searchResult('page2', cms: true)]);
+    await tester.pump();
+    await done;
+    expect(batches, hasLength(2));
+    expect(batches.last, unorderedEquals(['page1', 'fast', 'slow', 'page2']));
+  });
+
   test('parallel search can publish one combined result', () async {
     SharedPreferences.setMockInitialValues({});
     final container = ProviderContainer();
@@ -19,31 +48,19 @@ void main() {
     final first = Completer<void>();
     final second = Completer<void>();
     final batches = <List<String>>[];
-    final search = container
-        .read(cmsServiceProvider)
-        .searchAllStream(
-          [],
-          'sample',
-          publishTogether: true,
-          extraSources: [
-            for (final (name, gate) in [('one', first), ('two', second)])
-              () async {
-                started.add(name);
-                await gate.future;
-                return service.videos(
-                  TvBoxSource(name, name, 'sample.py', true),
-                  {
-                    'list': [
-                      {'vod_id': name, 'vod_name': name},
-                    ],
-                  },
-                );
-              },
-          ],
-        )
-        .forEach(
-          (batch) => batches.add(batch.map((video) => video.id).toList()),
-        );
+    final search = container.read(cmsServiceProvider).searchAllStream(
+      [], 'sample', publishTogether: true,
+      extraSources: [
+        for (final (name, gate) in [('one', first), ('two', second)])
+          () async {
+            started.add(name);
+            await gate.future;
+            return service.videos(TvBoxSource(name, name, 'sample.py', true), {
+              'list': [{'vod_id': name, 'vod_name': name}],
+            });
+          },
+      ],
+    ).forEach((batch) => batches.add(batch.map((video) => video.id).toList()));
     await Future<void>.delayed(Duration.zero);
     expect(started, ['one', 'two']);
     second.complete();
@@ -54,89 +71,44 @@ void main() {
     expect(batches.single, unorderedEquals(['one', 'two']));
   });
 
-  test(
-    'retries the next advertised resolution when the highest returns no URL',
-    () async {
-      final container = ProviderContainer(
-        overrides: [
-          tvBoxServiceProvider.overrideWith(_PlaybackResultSource.new),
-        ],
-      );
-      addTearDown(container.dispose);
-      final service =
-          container.read(tvBoxServiceProvider) as _PlaybackResultSource;
-      const episode = 'episode=part%2F1&lang=cn';
-      service.result = {'parse': 0, 'url': ''};
-      service.variants['$episode||1080'] = {
-        'parse': 0,
-        'url': 'https://fixture.test/media?signature=episode',
-        'header':
-            '{"User-Agent":"Lavf/57.83.100","Referer":"https://fixture.test/"}',
-      };
-      final result = await service.resolve(
-        const TvBoxSource('fixture', 'sample', 'sample.py', true),
-        'main',
-        '$episode||720@2160@1080',
-      );
-      expect(service.attempts, ['$episode||720@2160@1080', '$episode||1080']);
-      expect(result.url.queryParameters['signature'], 'episode');
-      expect(result.headers, {
-        'user-agent': 'Lavf/57.83.100',
-        'referer': 'https://fixture.test/',
-      });
-    },
-  );
+  test('retries the next advertised resolution when the highest returns no URL', () async {
+    final container = ProviderContainer(overrides: [
+      tvBoxServiceProvider.overrideWith(_PlaybackResultSource.new),
+    ]);
+    addTearDown(container.dispose);
+    final service = container.read(tvBoxServiceProvider) as _PlaybackResultSource;
+    const episode = 'episode=part%2F1&lang=cn';
+    service.result = {'parse': 0, 'url': ''};
+    service.variants['$episode||1080'] = {
+      'parse': 0,
+      'url': 'https://fixture.test/media?signature=episode',
+      'header': '{"User-Agent":"Lavf/57.83.100","Referer":"https://fixture.test/"}',
+    };
+    final result = await service.resolve(
+      const TvBoxSource('fixture', 'sample', 'sample.py', true),
+      'main', '$episode||720@2160@1080',
+    );
+    expect(service.attempts, ['$episode||720@2160@1080', '$episode||1080']);
+    expect(result.url.queryParameters['signature'], 'episode');
+    expect(result.headers, {'user-agent': 'Lavf/57.83.100', 'referer': 'https://fixture.test/'});
+  });
 
-  test(
-    'TVBox distinguishes direct streams, redirects, and playback pages',
-    () async {
-      final container = ProviderContainer(
-        overrides: [
-          tvBoxServiceProvider.overrideWith(_PlaybackResultSource.new),
-          livePlaybackServiceProvider.overrideWithValue(_PlaybackProbe()),
-        ],
-      );
-      addTearDown(container.dispose);
-      final service =
-          container.read(tvBoxServiceProvider) as _PlaybackResultSource;
-      const source = TvBoxSource('fixture', '测试站源', 'fixture.py', true);
-      service.result = {
-        'parse': 1,
-        'url': 'https://fixture.test/official.html',
-      };
-      await expectLater(
-        service.resolve(source, '正片', 'id'),
-        throwsA(isA<TvBoxWebPlayback>()),
-      );
-      service.result = {
-        'parse': 1,
-        'url': ['1080p', 'https://fixture.test/redirect'],
-      };
-      expect(
-        (await service.resolve(source, '正片', 'id')).url.path,
-        '/live.m3u8',
-      );
-      service.result = {'parse': 0, 'url': '', 'msg': '上游解析失败'};
-      expect(
-        (await service.resolve(
-          source,
-          '正片',
-          'https://fixture.test/stream.mp4',
-        )).url.path,
-        '/stream.mp4',
-      );
-      await expectLater(
-        service.resolve(source, '正片', 'id'),
-        throwsA(
-          isA<FormatException>().having(
-            (error) => error.message,
-            'upstream detail',
-            '上游解析失败',
-          ),
-        ),
-      );
-    },
-  );
+  test('TVBox distinguishes direct streams, redirects, and playback pages', () async {
+    final container = ProviderContainer(overrides: [
+      tvBoxServiceProvider.overrideWith(_PlaybackResultSource.new),
+      livePlaybackServiceProvider.overrideWithValue(_PlaybackProbe()),
+    ]);
+    addTearDown(container.dispose);
+    final service = container.read(tvBoxServiceProvider) as _PlaybackResultSource;
+    const source = TvBoxSource('fixture', '测试站源', 'fixture.py', true);
+    service.result = {'parse': 1, 'url': 'https://fixture.test/official.html'};
+    await expectLater(service.resolve(source, '正片', 'id'), throwsA(isA<TvBoxWebPlayback>()));
+    service.result = {'parse': 1, 'url': ['1080p', 'https://fixture.test/redirect']};
+    expect((await service.resolve(source, '正片', 'id')).url.path, '/live.m3u8');
+    service.result = {'parse': 0, 'url': '', 'msg': '上游解析失败'};
+    expect((await service.resolve(source, '正片', 'https://fixture.test/stream.mp4')).url.path, '/stream.mp4');
+    await expectLater(service.resolve(source, '正片', 'id'), throwsA(isA<FormatException>().having((error) => error.message, 'upstream detail', '上游解析失败')));
+  });
 
   test(
     'TVBox search results can be opened when search only returns IDs',
@@ -215,6 +187,38 @@ void main() {
   );
 }
 
+VideoDetail _searchResult(String id, {bool cms = false}) => VideoDetail(
+  id: id,
+  title: id,
+  poster: '',
+  source: cms ? 'cms' : id,
+  sourceName: cms ? 'CMS' : id,
+  isTvBox: !cms,
+  playGroups: [
+    if (cms) PlayGroup(
+      name: '线路', urls: ['https://fixture.test/video.mp4'], titles: ['正片'],
+    ),
+  ],
+);
+
+class _PagedCms extends CmsService {
+  _PagedCms(super.ref, this.pageTwo);
+
+  final Future<List<VideoDetail>> pageTwo;
+
+  @override
+  Future<List<VideoDetail>> search(
+    SiteConfig site,
+    String query, {
+    int page = 1,
+    void Function(int)? queueMorePages,
+  }) async {
+    if (page == 2) return pageTwo;
+    queueMorePages!(2);
+    return [_searchResult('page1', cms: true)];
+  }
+}
+
 class _PlaybackResultSource extends TvBoxService {
   _PlaybackResultSource(super.ref);
 
@@ -223,11 +227,7 @@ class _PlaybackResultSource extends TvBoxService {
   final attempts = <String>[];
 
   @override
-  Future<Map<String, dynamic>> browse(
-    TvBoxSource source,
-    String operation, [
-    List<dynamic> args = const [],
-  ]) async {
+  Future<Map<String, dynamic>> browse(TvBoxSource source, String operation, [List<dynamic> args = const []]) async {
     final episode = args[1] as String;
     attempts.add(episode);
     return variants[episode] ?? result;
@@ -236,13 +236,8 @@ class _PlaybackResultSource extends TvBoxService {
 
 class _PlaybackProbe extends LivePlaybackService {
   @override
-  Future<({Uri uri, LiveMediaFormat format})> resolve(
-    Uri uri,
-    Map<String, String> headers, {
-    bool refresh = false,
-  }) async => uri.path == '/redirect'
-      ? (uri: uri.resolve('/live.m3u8'), format: LiveMediaFormat.hls)
-      : (uri: uri, format: LiveMediaFormat.unknown);
+  Future<({Uri uri, LiveMediaFormat format})> resolve(Uri uri, Map<String, String> headers, {bool refresh = false}) async =>
+      uri.path == '/redirect' ? (uri: uri.resolve('/live.m3u8'), format: LiveMediaFormat.hls) : (uri: uri, format: LiveMediaFormat.unknown);
 }
 
 class _CompoundResolutionSource extends TvBoxService {

@@ -536,6 +536,9 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
           episodeTitles: group.titles,
           initialEpisode: index,
           resolveEpisode: resolve,
+          resolveEpisodeFallback: (episode, url) => service.resolveAlternative(
+            widget.source, group.name, group.urls[episode], url,
+          ),
         ),
       );
     } catch (error) {

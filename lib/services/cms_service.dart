@@ -20,7 +20,12 @@ class CmsService {
 
   CmsService(this._ref);
 
-  Future<List<VideoDetail>> search(SiteConfig site, String query, {int page = 1}) async {
+  Future<List<VideoDetail>> search(
+    SiteConfig site,
+    String query, {
+    int page = 1,
+    void Function(int)? queueMorePages,
+  }) async {
     try {
       final url = '${site.api}?ac=videolist&wd=${Uri.encodeComponent(query)}&pg=$page';
       final response = await _dio.get(url);
@@ -105,7 +110,11 @@ class CmsService {
             }
 
             if (pageCount > 1) {
-              int limit = pageCount > 3 ? 3 : pageCount;
+              final limit = pageCount.clamp(1, 3);
+              if (queueMorePages != null) {
+                queueMorePages(limit);
+                return results;
+              }
               final futures = <Future<List<VideoDetail>>>[];
               for (int i = 2; i <= limit; i++) {
                 futures.add(search(site, query, page: i));
@@ -150,20 +159,39 @@ class CmsService {
     return allResults;
   }
 
-  /// 流式搜索：并发搜索所有站点，每个站点有结果就立即返回
-  /// 返回的 Stream 会持续发送累积的结果列表
+  /// 并发搜索各站点，返回累积结果。首页搜索会合并短时间内返回的结果。
   Stream<List<VideoDetail>> searchAllStream(
     List<SiteConfig> sites,
     String query, {
     List<Future<List<VideoDetail>> Function()> extraSources = const [],
     bool publishTogether = false,
   }) async* {
-    final searches = [
-      if (publishTogether) ...extraSources,
+    final searches = <Future<List<VideoDetail>> Function()>[];
+    final catalogs = <Future<List<VideoDetail>> Function()>[
       for (final site in sites)
-        if (!site.disabled) () => search(site, query),
-      if (!publishTogether) ...extraSources,
+        if (!site.disabled)
+          () => search(
+            site,
+            query,
+            queueMorePages: publishTogether
+                ? (lastPage) {
+                    for (var page = 2; page <= lastPage; page++) {
+                      final nextPage = page;
+                      searches.add(() => search(site, query, page: nextPage));
+                    }
+                  }
+                : null,
+          ),
     ];
+    if (publishTogether) {
+      for (var i = 0; i < catalogs.length || i < extraSources.length; i++) {
+        if (i < catalogs.length) searches.add(catalogs[i]);
+        if (i < extraSources.length) searches.add(extraSources[i]);
+      }
+    } else {
+      searches.addAll(catalogs);
+      searches.addAll(extraSources);
+    }
     if (searches.isEmpty) {
       yield [];
       return;
@@ -175,18 +203,29 @@ class CmsService {
     var next = 0;
     var stopped = false;
     Timer? deadline;
+    Timer? firstBatch;
+    var publishedCount = 0;
+
+    void publish() {
+      publishedCount = allResults.length;
+      controller.add(List.of(allResults));
+    }
 
     void finish() {
       if (stopped) return;
       stopped = true;
       deadline?.cancel();
-      if (publishTogether) controller.add(List.of(allResults));
+      firstBatch?.cancel();
+      if (publishTogether && (publishedCount == 0 || publishedCount != allResults.length)) {
+        publish();
+      }
       unawaited(controller.close());
     }
 
     controller.onCancel = () {
       stopped = true;
       deadline?.cancel();
+      firstBatch?.cancel();
     };
     if (publishTogether) deadline = Timer(const Duration(seconds: 10), finish);
 
@@ -201,8 +240,12 @@ class CmsService {
               .where((video) => video.needsSourceDetail || video.playGroups.isNotEmpty)
               .take(160)
               .where(seen.add));
-          if (!publishTogether && before != allResults.length) {
-            controller.add(List.of(allResults));
+          if (before != allResults.length) {
+            if (publishTogether) {
+              firstBatch ??= Timer(const Duration(milliseconds: 400), publish);
+            } else {
+              publish();
+            }
           }
         } catch (_) {
           // A failed source must not stop results from the other sources.

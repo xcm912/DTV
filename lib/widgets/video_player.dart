@@ -8,6 +8,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
 import '../services/live_playback_service.dart';
+import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../providers/settings_provider.dart';
 import 'video_controls.dart';
 import 'windows_fullscreen.dart';
@@ -29,6 +30,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   onProgress;
   final VoidCallback? onEnded;
   final VoidCallback? onRetry;
+  final Future<TvBoxPlayback?> Function(Uri)? resolvePlaybackFallback;
 
   const EchoVideoPlayer({
     super.key,
@@ -46,6 +48,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.onProgress,
     this.onEnded,
     this.onRetry,
+    this.resolvePlaybackFallback,
   });
 
   @override
@@ -66,6 +69,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Timer? _startupWatchdog;
   Duration _playbackStart = Duration.zero;
   String? _errorMessage;
+  TvBoxPlayback? _fallbackPlayback;
   ({Uri url, Map<String, String> headers})? _iosFlv;
 
   @override
@@ -87,6 +91,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         oldWidget.probeTvBoxMedia != widget.probeTvBoxMedia ||
         oldWidget.referer != widget.referer ||
         !mapEquals(oldWidget.httpHeaders, widget.httpHeaders)) {
+      _fallbackPlayback = null;
       _initializePlayer();
     }
   }
@@ -126,11 +131,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _iosFlv = null;
     });
 
+    final source = _fallbackPlayback;
+    final sourceUrl = source?.url;
     try {
-      var uri = Uri.parse(widget.url);
+      var uri = sourceUrl ?? Uri.parse(widget.url);
       final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
+      final isWindows = defaultTargetPlatform == TargetPlatform.windows;
       final isAdBlockEnabled = ref.read(adBlockEnabledProvider);
-      final suppliedHeaders = widget.httpHeaders.map(
+      final suppliedHeaders = (source?.headers ?? widget.httpHeaders).map(
         (name, value) => MapEntry(name.toLowerCase(), value),
       );
       final referer = suppliedHeaders['referer'] ?? widget.referer;
@@ -151,6 +159,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           return;
         }
       } else if (!isIOS && widget.probeTvBoxMedia &&
+          !isWindows &&
           !RegExp(r'\.(m3u8?|mp4|m4v|mov|mpd|mkv|webm|flv|ts|avi)$', caseSensitive: false).hasMatch(uri.path)) {
         final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
         if (!isCurrent()) return;
@@ -172,7 +181,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           ? Uri.parse(
               ref
                   .read(adBlockServiceProvider)
-                  .getProxyUrl(widget.url, referer: referer),
+                  .getProxyUrl(uri.toString(), referer: referer),
             )
           : uri;
       final useHlsHint =
@@ -192,21 +201,33 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           volume,
           requestedStart,
           requestId,
-          timeout: Duration(seconds: isIOS ? (usingProxy ? 3 : 12) : 20),
+          timeout: Duration(seconds: isIOS && usingProxy ? 3 : 20),
         );
       } catch (_) {
         if (!isCurrent()) return;
-        if (!isIOS || !usingProxy) rethrow;
-        usingProxy = false;
-        controller = await _openVideo(
-          uri,
-          headers,
-          useHlsHint,
-          volume,
-          requestedStart,
-          requestId,
-          timeout: const Duration(seconds: 12),
-        );
+        if (isIOS && usingProxy) {
+          usingProxy = false;
+          controller = await _openVideo(
+            uri, headers, useHlsHint, volume, requestedStart, requestId,
+            timeout: const Duration(seconds: 20),
+          );
+        } else if (widget.probeTvBoxMedia && (isIOS || isWindows) &&
+            LivePlaybackService.format(uri) == LiveMediaFormat.unknown) {
+          // Native playback gets the original signed address first. A format
+          // probe is only useful now if it discovers a different media URL.
+          final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
+          if (!isCurrent()) return;
+          if (route.uri == uri || route.format == LiveMediaFormat.unknown) {
+            rethrow;
+          }
+          controller = await _openVideo(
+            route.uri, headers, route.format == LiveMediaFormat.hls,
+            volume, requestedStart, requestId,
+            timeout: const Duration(seconds: 20),
+          );
+        } else {
+          rethrow;
+        }
       }
       if (!isCurrent()) {
         unawaited(_releaseVideo(controller));
@@ -263,9 +284,26 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       );
     } catch (e) {
       debugPrint('EchoVideoPlayer error: $e');
+      final fallback = widget.resolvePlaybackFallback;
+      final failedUrl = sourceUrl ?? Uri.tryParse(widget.url);
+      if (isCurrent() && source == null && fallback != null && failedUrl != null) {
+        TvBoxPlayback? alternate;
+        try {
+          alternate = await fallback(failedUrl).timeout(const Duration(seconds: 12));
+        } catch (_) {
+          // Report the original startup failure if no replacement is available.
+        }
+        if (isCurrent() && alternate != null && alternate.url != failedUrl) {
+          _fallbackPlayback = alternate;
+          await _initializePlayer(direct: true, resumeAt: resumeAt);
+          return;
+        }
+      }
       if (isCurrent()) {
         setState(() {
-          _errorMessage = e.toString().contains('404')
+          _errorMessage = e is TimeoutException
+              ? '视频连接超时，请重试或切换线路'
+              : e.toString().contains('404')
               ? '资源不存在 (404)'
               : '无法加载视频，请检查网络或更换线路';
         });
@@ -295,12 +333,23 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     try {
       await (() async {
         await controller.initialize();
-        final duration = controller.value.duration;
-        if (startAt > Duration.zero &&
-            (duration == Duration.zero || startAt < duration)) {
-          await controller.seekTo(startAt);
+        if (_isDisposed || requestId != _requestId ||
+            !identical(_openingController, controller)) {
+          throw StateError('Playback request superseded');
         }
-        await controller.setVolume(volume);
+        final duration = controller.value.duration;
+        if (startAt > Duration.zero && startAt < duration) {
+          try {
+            await controller.seekTo(startAt).timeout(const Duration(seconds: 2));
+          } catch (_) {
+            // An unavailable resume position should not prevent startup.
+          }
+        }
+        try {
+          await controller.setVolume(volume).timeout(const Duration(seconds: 2));
+        } catch (_) {
+          // The player can still start at its current volume.
+        }
         if (_isDisposed ||
             requestId != _requestId ||
             !identical(_openingController, controller)) {

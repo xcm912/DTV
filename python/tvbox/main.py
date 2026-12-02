@@ -31,6 +31,8 @@ class SpiderQueue:
     def __init__(self, handle):
         self.handle = handle
         self.ready = Queue()
+        self.search_ready = Queue()
+        self.search_workers = 0
         self.pending = {}
         self.count = 0
         self.lock = threading.Lock()
@@ -46,11 +48,25 @@ class SpiderQueue:
             waiting.append(request)
             self.count += 1
             if len(waiting) == 1:
-                self.ready.put(identity)
+                self.schedule(identity, request)
 
-    def run(self):
+    def schedule(self, identity, request):
+        queue = self.search_ready if self.search_workers and request.get('operation') == 'search' else self.ready
+        queue.put(identity)
+
+    def start_search_workers(self, count=5):
+        for _ in range(count):
+            try:
+                threading.Thread(target=self.run, args=(self.search_ready,), daemon=True).start()
+            except RuntimeError:
+                break
+            self.search_workers += 1
+
+    def run(self, ready=None):
+        if ready is None:
+            ready = self.ready
         while True:
-            identity = self.ready.get()
+            identity = ready.get()
             with self.lock:
                 waiting = self.pending[identity]
                 request = waiting[0]
@@ -61,7 +77,7 @@ class SpiderQueue:
                     waiting.popleft()
                     self.count -= 1
                     if waiting:
-                        self.ready.put(identity)
+                        self.schedule(identity, waiting[0])
                     else:
                         del self.pending[identity]
 
@@ -243,9 +259,8 @@ def start():
 
         # Serious Python supplies the app directory on sys.path. Its embedded
         # entry point is evaluated in __main__ without defining __file__.
+        requests.start_search_workers()
         dart_bridge.set_enqueue_handler_func(port, enqueue)
-        for _ in range(5):
-            threading.Thread(target=requests.run, daemon=True).start()
         dart_bridge.send_bytes(port, b'{"ready":true}')
         requests.run()
     except Exception as error:

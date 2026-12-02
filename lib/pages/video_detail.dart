@@ -687,6 +687,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         httpHeaders: headers,
         probeTvBoxMedia: source.isTvBox,
         onRetry: source.isTvBox ? () => _handlePlayAction(episode) : null,
+        resolvePlaybackFallback: source.isTvBox ? (url) async {
+          final station = _tvBoxSources[source.source];
+          if (station == null) return null;
+          return ref.read(tvBoxServiceProvider).resolveAlternative(
+            station, group.name, group.urls[episode], url,
+          );
+        } : null,
         title: '${widget.subject.title} - ${group.titles[episode]}',
         initialPosition: _initialResumePosition,
         skipConfig: _skipConfig,

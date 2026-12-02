@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:echotv/services/tvbox_service.dart';
@@ -7,7 +8,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:path/path.dart' as p;
-import 'package:serious_python/bridge.dart';
 // ignore: depend_on_referenced_packages
 import 'package:serious_python_platform_interface/serious_python_platform_interface.dart';
 // ignore: depend_on_referenced_packages
@@ -32,6 +32,16 @@ void main() {
           );
       final platform = SeriousPythonPlatform.instance;
       addTearDown(() => SeriousPythonPlatform.instance = platform);
+      // The Flutter test process runs outside the release bundle. Load the
+      // bundled runtime so the Windows loader can resolve the bridge's imports.
+      for (final name in ['vcruntime140.dll', 'vcruntime140_1.dll']) {
+        DynamicLibrary.open(p.join(root, name));
+      }
+      final python = Directory(root).listSync().whereType<File>().singleWhere(
+        (file) => RegExp(r'^python3\d+\.dll$').hasMatch(p.basename(file.path)),
+      );
+      DynamicLibrary.open(python.path);
+      DynamicLibrary.open(p.join(root, 'python3.dll'));
       DartBridge.open(p.join(root, 'dart_bridge.dll'));
       SeriousPythonPlatform.instance = _PackagedPython(root);
 
