@@ -19,6 +19,7 @@ class MainLayout extends ConsumerStatefulWidget {
 class _MainLayoutState extends ConsumerState<MainLayout> {
   final _sidebar = FocusScopeNode(debugLabel: 'TV navigation');
   final _content = FocusScopeNode(debugLabel: 'TV content');
+  bool _tvFocusInitialized = false;
 
   @override
   void dispose() {
@@ -35,30 +36,59 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     if (focused?.focusInDirection(TraversalDirection.left) == true) {
       return KeyEventResult.handled;
     }
-    if (_sidebar.focusedChild != null) {
-      _sidebar.requestFocus();
-    } else {
-      _sidebar.nextFocus();
-    }
-    return KeyEventResult.handled;
+    return _enterScope(_sidebar) ? KeyEventResult.handled : KeyEventResult.ignored;
   }
 
   KeyEventResult _focusContent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowRight) {
       return KeyEventResult.ignored;
     }
-    if (_content.focusedChild != null) {
-      _content.requestFocus();
-    } else {
-      _content.nextFocus();
+    return _enterScope(_content) ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  bool _enterScope(FocusScopeNode scope) {
+    if (scope.context == null || !scope.canRequestFocus) return false;
+    var previous = scope.focusedChild;
+    while (previous is FocusScopeNode) {
+      scope = previous;
+      previous = scope.focusedChild;
     }
-    return KeyEventResult.handled;
+    if (previous != null && previous.canRequestFocus) {
+      previous.requestFocus();
+      return true;
+    }
+    final target = FocusTraversalGroup.of(scope.context!).findFirstFocus(scope, ignoreCurrentFocus: true);
+    if (target == null || target == scope || target is FocusScopeNode) return false;
+    target.requestFocus();
+    return true;
+  }
+
+  void _restoreSidebarFocus(bool focused) {
+    if (!focused) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_content.hasFocus) return;
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary is! FocusScopeNode) return;
+      final routeContext = primary.context;
+      if (routeContext != null && Navigator.maybeOf(routeContext)?.canPop() == true) return;
+      _enterScope(_sidebar);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isTv = ref.watch(androidTvProvider).value ?? false;
+    if (isTv && !_tvFocusInitialized) {
+      _tvFocusInitialized = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final focus = FocusManager.instance.primaryFocus;
+        if (focus is FocusScopeNode || (!_sidebar.hasFocus && !_content.hasFocus)) {
+          _enterScope(_sidebar);
+        }
+      });
+    }
     _sidebar.directionalTraversalEdgeBehavior = isTv ? TraversalEdgeBehavior.stop : TraversalEdgeBehavior.parentScope;
     _content.directionalTraversalEdgeBehavior = _sidebar.directionalTraversalEdgeBehavior;
     final currentPath = widget.currentPath;
@@ -180,6 +210,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                 child: FocusScope(
                   node: _content,
                   onKeyEvent: isTv ? _focusSidebar : null,
+                  onFocusChange: isTv ? _restoreSidebarFocus : null,
                   child: widget.child,
                 ),
               ),

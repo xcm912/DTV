@@ -8,23 +8,33 @@ class EditDialog extends StatelessWidget {
   final Widget content;
   final List<Widget> actions;
   final double? width;
+  final bool scrollContent;
 
-  const EditDialog({super.key, required this.title, required this.content, required this.actions, this.width});
+  const EditDialog({
+    super.key,
+    required this.title,
+    required this.content,
+    required this.actions,
+    this.width,
+    this.scrollContent = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
-    final isDesktop = screenWidth > 800;
-    
+
     final minHorizontalMargin = screenWidth <= 360
         ? 12.0
         : screenWidth <= 480
-            ? 16.0
-            : 32.0;
-    final maxDialogWidth = math.max(0.0, screenWidth - (minHorizontalMargin * 2));
+        ? 16.0
+        : 32.0;
+    final maxDialogWidth = math.max(
+      0.0,
+      screenWidth - (minHorizontalMargin * 2),
+    );
     final dialogWidth = width ?? math.min(500, maxDialogWidth);
-    
+
     return Center(
       child: Container(
         width: dialogWidth,
@@ -66,10 +76,15 @@ class EditDialog extends StatelessWidget {
                 ),
               ),
               // 内容区
-              Padding(
-                padding: const EdgeInsets.all(28),
-                child: content,
-              ),
+              if (scrollContent)
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(28),
+                    child: content,
+                  ),
+                )
+              else
+                Padding(padding: const EdgeInsets.all(28), child: content),
               // 操作按钮区
               Container(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),

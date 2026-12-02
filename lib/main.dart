@@ -262,6 +262,7 @@ class _TermsGateState extends ConsumerState<TermsGate> {
         child: EditDialog(
           title: const Text('用户条款'),
           width: 460,
+          scrollContent: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -323,18 +324,15 @@ class _TermsGateState extends ConsumerState<TermsGate> {
 
   @override
   Widget build(BuildContext context) {
+    if (_hasAgreed) return widget.child;
     if (_isChecking) {
       return Container(color: Theme.of(context).scaffoldBackgroundColor);
     }
-    
-    return Stack(
-      children: [
-        ExcludeFocus(
-          excluding: !_hasAgreed,
-          child: IgnorePointer(ignoring: !_hasAgreed, child: widget.child),
-        ),
-        if (!_hasAgreed) _buildTermsOverlay(context),
-      ],
+    // Mount the router only once the dialog releases focus, so its autofocus
+    // requests run with the main layout connected to the focus tree.
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: _buildTermsOverlay(context),
     );
   }
 }

@@ -98,7 +98,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(title, style: Theme.of(context).textTheme.titleLarge),
-              GestureDetector(
+              InkWell(
                 onTap: () => context.go(route),
                 child: MouseRegion(
                   cursor: SystemMouseCursors.click,
@@ -406,7 +406,7 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
         margin: const EdgeInsets.only(right: 16),
         child: Stack(
           children: [
-            GestureDetector(
+            InkWell(
               onTap: () {
                 final subject = DoubanSubject(
                   id: record.doubanId ?? '',
