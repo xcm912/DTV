@@ -61,12 +61,15 @@ jobs:
         with:
           distribution: zulu
           java-version: '17'
+      - name: Set up Android SDK and CMake
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools cmake;3.22.1'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get --enforce-lockfile
-      - run: sdkmanager "cmake;3.22.1"
       - name: Bundle Python for Android
         env:
           SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
