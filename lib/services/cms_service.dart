@@ -25,10 +25,11 @@ class CmsService {
     String query, {
     int page = 1,
     void Function(int)? queueMorePages,
+    CancelToken? cancelToken,
   }) async {
     try {
       final url = '${site.api}?ac=videolist&wd=${Uri.encodeComponent(query)}&pg=$page';
-      final response = await _dio.get(url);
+      final response = await _dio.get(url, cancelToken: cancelToken);
 
       if (response.data == null) {
         return [];
@@ -164,35 +165,31 @@ class CmsService {
     List<SiteConfig> sites,
     String query, {
     List<Future<List<VideoDetail>> Function()> extraSources = const [],
+    List<Future<List<VideoDetail>> Function()> miniProgramSources = const [],
     bool publishTogether = false,
   }) async* {
-    final searches = <Future<List<VideoDetail>> Function()>[];
-    final catalogs = <Future<List<VideoDetail>> Function()>[
+    final cancelToken = CancelToken();
+    final catalogs = <Future<List<VideoDetail>> Function()>[];
+    catalogs.addAll([
       for (final site in sites)
         if (!site.disabled)
           () => search(
             site,
             query,
+            cancelToken: publishTogether ? cancelToken : null,
             queueMorePages: publishTogether
                 ? (lastPage) {
                     for (var page = 2; page <= lastPage; page++) {
                       final nextPage = page;
-                      searches.add(() => search(site, query, page: nextPage));
+                      catalogs.add(() => search(
+                        site, query, page: nextPage, cancelToken: cancelToken,
+                      ));
                     }
                   }
                 : null,
           ),
-    ];
-    if (publishTogether) {
-      for (var i = 0; i < catalogs.length || i < extraSources.length; i++) {
-        if (i < catalogs.length) searches.add(catalogs[i]);
-        if (i < extraSources.length) searches.add(extraSources[i]);
-      }
-    } else {
-      searches.addAll(catalogs);
-      searches.addAll(extraSources);
-    }
-    if (searches.isEmpty) {
+    ]);
+    if (catalogs.isEmpty && extraSources.isEmpty && miniProgramSources.isEmpty) {
       yield [];
       return;
     }
@@ -200,13 +197,12 @@ class CmsService {
     final allResults = <VideoDetail>[];
     final seen = <VideoDetail>{};
     final controller = StreamController<List<VideoDetail>>();
-    var next = 0;
     var stopped = false;
-    Timer? deadline;
-    Timer? firstBatch;
+    Timer? batch;
     var publishedCount = 0;
 
     void publish() {
+      batch = null;
       publishedCount = allResults.length;
       controller.add(List.of(allResults));
     }
@@ -214,8 +210,7 @@ class CmsService {
     void finish() {
       if (stopped) return;
       stopped = true;
-      deadline?.cancel();
-      firstBatch?.cancel();
+      batch?.cancel();
       if (publishTogether && (publishedCount == 0 || publishedCount != allResults.length)) {
         publish();
       }
@@ -224,37 +219,52 @@ class CmsService {
 
     controller.onCancel = () {
       stopped = true;
-      deadline?.cancel();
-      firstBatch?.cancel();
+      batch?.cancel();
+      cancelToken.cancel();
     };
-    if (publishTogether) deadline = Timer(const Duration(seconds: 10), finish);
 
-    Future<void> worker() async {
-      while (!stopped && next < searches.length) {
-        final source = searches[next++];
-        try {
-          final results = await source();
-          if (stopped) return;
-          final before = allResults.length;
-          allResults.addAll(results
-              .where((video) => video.needsSourceDetail || video.playGroups.isNotEmpty)
-              .take(160)
-              .where(seen.add));
-          if (before != allResults.length) {
-            if (publishTogether) {
-              firstBatch ??= Timer(const Duration(milliseconds: 400), publish);
-            } else {
-              publish();
+    Future<void> runPool(
+      List<Future<List<VideoDetail>> Function()> searches,
+      int limit,
+    ) async {
+      var next = 0;
+      Future<void> worker() async {
+        while (!stopped && next < searches.length) {
+          final source = searches[next++];
+          try {
+            final results = await source();
+            if (stopped) return;
+            final before = allResults.length;
+            allResults.addAll(results
+                .where((video) => video.needsSourceDetail || video.playGroups.isNotEmpty)
+                .take(160)
+                .where(seen.add));
+            if (before != allResults.length) {
+              if (publishTogether) {
+                batch ??= Timer(
+                  Duration(milliseconds: publishedCount == 0 ? 150 : 850),
+                  publish,
+                );
+              } else {
+                publish();
+              }
             }
+          } catch (_) {
+            // A failed source must not stop results from the other sources.
           }
-        } catch (_) {
-          // A failed source must not stop results from the other sources.
         }
       }
+      await Future.wait(List.generate(searches.length.clamp(0, limit), (_) => worker()));
     }
 
-    final count = searches.length.clamp(1, publishTogether ? 12 : 6);
-    unawaited(Future.wait(List.generate(count, (_) => worker())).then((_) => finish()));
+    unawaited(Future.wait([
+      if (publishTogether) ...[
+        runPool(catalogs, 12),
+        runPool(extraSources, 5),
+        runPool(miniProgramSources, 4),
+      ] else
+        runPool([...catalogs, ...extraSources, ...miniProgramSources], 6),
+    ]).then((_) => finish()));
     yield* controller.stream;
   }
 

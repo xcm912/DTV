@@ -42,6 +42,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void initState() {
     super.initState();
     _loadHistory();
+    unawaited(ref.read(tvBoxServiceProvider).warmUp());
     _controller.addListener(() {
       if (_controller.text.isEmpty && _isSearching) {
         _searchRequest++;
@@ -148,6 +149,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       publishTogether: true,
       extraSources: [
         for (final source in tvBoxSources) () => tvBoxService.search(source, searchText),
+      ],
+      miniProgramSources: [
         for (final source in hikerSources) () => hikerService.search(source, searchText),
       ],
     ).listen((allResults) {
@@ -198,16 +201,22 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   List<VideoDetail> _filterAndSortResults(List<VideoDetail> results, String query) {
     final q = query.replaceAll(' ', '').toLowerCase();
-    return results.where((res) => res.needsSourceDetail || res.title.replaceAll(' ', '').toLowerCase().contains(q)).toList()
-      ..sort((a, b) {
-        final aExact = a.title.replaceAll(' ', '').toLowerCase() == q;
-        final bExact = b.title.replaceAll(' ', '').toLowerCase() == q;
-        if (aExact && !bExact) return -1;
-        if (!aExact && bExact) return 1;
-        final aY = int.tryParse(a.year ?? '0') ?? 0;
-        final bY = int.tryParse(b.year ?? '0') ?? 0;
-        return bY.compareTo(aY);
-      });
+    final ranked = <({VideoDetail video, int exact, int year})>[];
+    for (final video in results) {
+      final title = video.title.replaceAll(' ', '').toLowerCase();
+      if (video.needsSourceDetail || title.contains(q)) {
+        ranked.add((
+          video: video,
+          exact: title == q ? 1 : 0,
+          year: int.tryParse(video.year ?? '') ?? 0,
+        ));
+      }
+    }
+    ranked.sort((a, b) {
+      final exact = b.exact.compareTo(a.exact);
+      return exact == 0 ? b.year.compareTo(a.year) : exact;
+    });
+    return ranked.map((result) => result.video).toList();
   }
 
   @override

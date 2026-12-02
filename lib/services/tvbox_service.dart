@@ -167,8 +167,18 @@ class TvBoxService {
   }
 
   Future<List<VideoDetail>> search(TvBoxSource source, String query) async {
-    final response = await browse(source, 'search', [query, false, '1']);
+    final response = await browse(source, 'search', [query, false]);
     return videos(source, response);
+  }
+
+  Future<void> warmUp() async {
+    try {
+      if ((await sources()).any((source) => source.enabled)) {
+        await _ensureStarted();
+      }
+    } catch (_) {
+      // A direct search or browse can still retry after a warm-up failure.
+    }
   }
 
   Future<VideoDetail> detail(TvBoxSource source, VideoDetail video) async {
@@ -265,13 +275,14 @@ class TvBoxService {
     String id,
     Uri failedUrl,
   ) async {
-    for (final alternative in _alternativeIds(id)) {
-      final result = await browse(source, 'player', [flag, alternative, <String>[]]);
-      if (_mediaCandidates(result['url']).isEmpty) continue;
+    // A station may issue a new signed address even for the same quality.
+    for (final alternative in [..._alternativeIds(id), id]) {
       try {
+        final result = await browse(source, 'player', [flag, alternative, <String>[]]);
+        if (_mediaCandidates(result['url']).isEmpty) continue;
         final playback = await _decodePlayback(result, alternative);
         if (playback.url != failedUrl) return playback;
-      } on TvBoxWebPlayback {
+      } on FormatException {
         continue;
       }
     }
@@ -339,17 +350,18 @@ class TvBoxService {
         browse(source, 'player', [flag, episode, <String>[]]);
 
     final original = await request(id);
-    if (_mediaCandidates(original['url']).isNotEmpty ||
-        _needsParsing(original['parse']) || _needsParsing(original['jx']) ||
-        original['msg'] != null || original['message'] != null) {
+    if (_mediaCandidates(original['url']).isNotEmpty) {
       return original;
     }
     // Some spiders choose only the highest of the resolutions attached to an
     // episode ID. Retry the other advertised values with the same episode data.
     for (final alternative in _alternativeIds(id)) {
-      final result = await request(alternative);
-      if (_mediaCandidates(result['url']).isNotEmpty) return result;
-      if (result['msg'] != null || result['message'] != null) return result;
+      try {
+        final result = await request(alternative);
+        if (_mediaCandidates(result['url']).isNotEmpty) return result;
+      } on FormatException {
+        continue;
+      }
     }
     return original;
   }
@@ -428,6 +440,11 @@ class TvBoxService {
     String source, [
     List<dynamic> args = const [],
   ]) async {
+    await _ensureStarted();
+    return _send(operation, source, args);
+  }
+
+  Future<void> _ensureStarted() async {
     if (_closed || !supported) throw StateError('当前平台无法运行 TVBox 站源');
     final startup = _startup ??= _start();
     try {
@@ -436,7 +453,6 @@ class TvBoxService {
       if (identical(_startup, startup)) _startup = null;
       rethrow;
     }
-    return _send(operation, source, args);
   }
 
   Future<Map<String, dynamic>> _send(

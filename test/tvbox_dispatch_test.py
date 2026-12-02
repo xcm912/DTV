@@ -6,10 +6,29 @@ import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'python' / 'tvbox'))
-from main import SpiderQueue
+from main import SpiderHost, SpiderQueue
 
 
 class SpiderQueueTest(unittest.TestCase):
+    def test_search_respects_default_and_required_page_parameters(self):
+        class DefaultPage:
+            def searchContent(self, key, quick, page=1):
+                return {'page': page}
+
+        class RequiredStringPage:
+            def searchContent(self, key, quick, page: str):
+                return {'page': page}
+
+        host = SpiderHost('.')
+        station = 'a' * 64
+        request = {'source': station, 'operation': 'search', 'args': ['test', False]}
+        host.instances[station] = DefaultPage()
+        self.assertEqual(host.invoke(request), {'page': 1})
+        host.instances[station] = RequiredStringPage()
+        self.assertEqual(host.invoke(request), {'page': '1'})
+        request['args'].append('3')
+        self.assertEqual(host.invoke(request), {'page': '3'})
+
     def test_station_order_does_not_block_other_stations(self):
         first_started = threading.Event()
         release_first = threading.Event()

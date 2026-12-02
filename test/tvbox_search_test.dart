@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:echotv/models/site.dart';
 import 'package:echotv/services/cms_service.dart';
 import 'package:echotv/services/live_playback_service.dart';
@@ -27,7 +28,7 @@ void main() {
     ).forEach((items) => batches.add(items.map((item) => item.id).toList()));
     await tester.pump();
     expect(batches, isEmpty);
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 150));
     expect(batches.single, unorderedEquals(['page1', 'fast']));
     slow.complete([_searchResult('slow')]);
     await tester.pump();
@@ -69,6 +70,59 @@ void main() {
     first.complete();
     await search;
     expect(batches.single, unorderedEquals(['one', 'two']));
+  });
+
+  testWidgets('a full TVBox pool cannot hold up other sources or discard late replies', (tester) async {
+    final catalogPage = Completer<List<VideoDetail>>();
+    final container = ProviderContainer(overrides: [
+      cmsServiceProvider.overrideWith((ref) => _PagedCms(ref, catalogPage.future)),
+    ]);
+    addTearDown(container.dispose);
+    final slow = Completer<List<VideoDetail>>();
+    final batches = <List<String>>[];
+    var started = 0;
+    final done = container.read(cmsServiceProvider).searchAllStream(
+      [SiteConfig(key: 'cms', name: 'CMS', api: 'https://fixture.test')],
+      'test',
+      publishTogether: true,
+      extraSources: List.generate(9, (_) => () {
+        started++;
+        return slow.future;
+      }),
+      miniProgramSources: [() async => [_searchResult('mini')]],
+    ).forEach((items) => batches.add(items.map((item) => item.id).toList()));
+
+    await tester.pump();
+    expect(started, 5);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(batches.single, unorderedEquals(['page1', 'mini']));
+
+    await tester.pump(const Duration(seconds: 11));
+    slow.complete([_searchResult('late')]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 850));
+    expect(started, 9);
+    expect(batches.last, unorderedEquals(['page1', 'mini', 'late']));
+
+    catalogPage.complete([]);
+    await tester.pump();
+    await done;
+    expect(batches, hasLength(2));
+  });
+
+  test('a failed TVBox URL can be refreshed for a single-quality episode', () async {
+    final container = ProviderContainer(overrides: [
+      tvBoxServiceProvider.overrideWith(_PlaybackResultSource.new),
+    ]);
+    addTearDown(container.dispose);
+    final service = container.read(tvBoxServiceProvider) as _PlaybackResultSource;
+    service.result = {'url': 'https://fixture.test/movie.m3u8?sig=new'};
+    final resolved = await service.resolveAlternative(
+      const TvBoxSource('fixture', 'sample', 'sample.py', true),
+      'main', 'episode', Uri.parse('https://fixture.test/movie.m3u8?sig=old'),
+    );
+    expect(service.attempts, ['episode']);
+    expect(resolved?.url.queryParameters['sig'], 'new');
   });
 
   test('retries the next advertised resolution when the highest returns no URL', () async {
@@ -212,6 +266,7 @@ class _PagedCms extends CmsService {
     String query, {
     int page = 1,
     void Function(int)? queueMorePages,
+    CancelToken? cancelToken,
   }) async {
     if (page == 2) return pageTwo;
     queueMorePages!(2);

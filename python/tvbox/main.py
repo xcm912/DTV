@@ -209,10 +209,16 @@ class SpiderHost:
             return {'list': []}
         args = request.get('args', [])
         if operation in ('search', 'player'):
+            signature = inspect.signature(method)
             try:
-                inspect.signature(method).bind(*args)
+                signature.bind(*args)
             except TypeError:
-                args = args[:2]
+                if operation == 'search' and len(args) == 2:
+                    parameters = list(signature.parameters.values())
+                    page = parameters[2] if len(parameters) >= 3 else None
+                    args = [*args, '1' if page and page.annotation in (str, 'str') else 1]
+                else:
+                    args = args[:2]
         result = method(*args)
         if isinstance(result, str):
             result = json.loads(result)

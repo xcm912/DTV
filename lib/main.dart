@@ -17,6 +17,7 @@ import 'pages/search.dart';
 import 'providers/settings_provider.dart';
 import 'services/ad_block_service.dart';
 import 'services/config_service.dart';
+import 'services/ios_video_backend.dart';
 import 'services/subscription_service.dart';
 import 'services/windows_video_backend.dart';
 import 'widgets/main_layout.dart';
@@ -26,6 +27,7 @@ import 'widgets/zen_ui.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isIOS) IosVideoBackend.initialize();
   if (Platform.isWindows) {
     WindowsVideoBackend.initialize();
     final executable =

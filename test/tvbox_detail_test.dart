@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:echotv/models/movie.dart';
 import 'package:echotv/models/site.dart';
 import 'package:echotv/pages/search.dart';
@@ -235,7 +236,7 @@ class _FixtureCms extends CmsService {
   _FixtureCms(super.ref);
 
   @override
-  Future<List<VideoDetail>> search(SiteConfig site, String query, {int page = 1, void Function(int)? queueMorePages}) async => [
+  Future<List<VideoDetail>> search(SiteConfig site, String query, {int page = 1, void Function(int)? queueMorePages, CancelToken? cancelToken}) async => [
     VideoDetail(
       id: 'cms-video', title: '测试影片', year: '2025', poster: '',
       source: site.key, sourceName: site.name,

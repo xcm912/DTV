@@ -7,6 +7,7 @@ import 'package:chewie/chewie.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
+import '../services/ios_video_backend.dart';
 import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../providers/settings_provider.dart';
@@ -65,6 +66,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _isDisposed = false;
   int _requestId = 0;
   bool _retryDirectOnError = false;
+  bool _retryIosCompatibilityOnError = false;
   bool _endNotified = false;
   Timer? _startupWatchdog;
   Duration _playbackStart = Duration.zero;
@@ -98,6 +100,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   Future<void> _initializePlayer({
     bool direct = false,
+    bool compatibility = false,
     Duration? resumeAt,
   }) async {
     if (_isDisposed) return;
@@ -114,6 +117,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     _startupWatchdog?.cancel();
     _retryDirectOnError = false;
+    _retryIosCompatibilityOnError = false;
     _endNotified = false;
     _lastProgressSaveTime = null;
     final oldController = _videoController;
@@ -192,26 +196,52 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       final requestedStart =
           resumeAt ?? Duration(seconds: (widget.initialPosition ?? 0).toInt());
       var usingProxy = proxyUri != uri;
+      final canUseCompatibility =
+          isIOS && !widget.isLive && IosVideoBackend.isInstalled;
+      var usingCompatibility = compatibility && canUseCompatibility;
+      Future<VideoPlayerController> openOrigin() async {
+        if (!usingCompatibility) {
+          try {
+            return await _openVideo(
+              uri, headers, useHlsHint, volume, requestedStart, requestId,
+              timeout: Duration(seconds: canUseCompatibility ? 9 : 20),
+            );
+          } catch (_) {
+            if (!isCurrent() || !canUseCompatibility) rethrow;
+            usingCompatibility = true;
+          }
+        }
+        return _openVideo(
+          IosVideoBackend.compatibilityUrl(uri),
+          headers, useHlsHint, volume, requestedStart, requestId,
+          timeout: const Duration(seconds: 15),
+        );
+      }
+
       VideoPlayerController controller;
       try {
-        controller = await _openVideo(
-          proxyUri,
-          headers,
-          useHlsHint,
-          volume,
-          requestedStart,
-          requestId,
-          timeout: Duration(seconds: isIOS && usingProxy ? 3 : 20),
-        );
-      } catch (_) {
-        if (!isCurrent()) return;
         if (isIOS && usingProxy) {
-          usingProxy = false;
+          try {
+            controller = await _openVideo(
+              proxyUri, headers, useHlsHint, volume, requestedStart, requestId,
+              timeout: const Duration(seconds: 3),
+            );
+          } catch (_) {
+            if (!isCurrent()) return;
+            usingProxy = false;
+            controller = await openOrigin();
+          }
+        } else if (usingProxy) {
           controller = await _openVideo(
-            uri, headers, useHlsHint, volume, requestedStart, requestId,
+            proxyUri, headers, useHlsHint, volume, requestedStart, requestId,
             timeout: const Duration(seconds: 20),
           );
-        } else if (widget.probeTvBoxMedia && (isIOS || isWindows) &&
+        } else {
+          controller = await openOrigin();
+        }
+      } catch (_) {
+        if (!isCurrent()) return;
+        if (!usingProxy && widget.probeTvBoxMedia && (isIOS || isWindows) &&
             LivePlaybackService.format(uri) == LiveMediaFormat.unknown) {
           // Native playback gets the original signed address first. A format
           // probe is only useful now if it discovers a different media URL.
@@ -236,14 +266,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
       _videoController = controller;
       _retryDirectOnError = isIOS && usingProxy;
+      _retryIosCompatibilityOnError =
+          canUseCompatibility && !usingProxy && !usingCompatibility;
       _playbackStart = controller.value.position;
-      if (_retryDirectOnError) {
-        _startupWatchdog = Timer(const Duration(seconds: 4), () {
+      if (_retryDirectOnError || _retryIosCompatibilityOnError) {
+        _startupWatchdog = Timer(Duration(seconds: _retryDirectOnError ? 4 : 7), () {
           final value = controller.value;
-          if (isCurrent() && _retryDirectOnError &&
+          if (isCurrent() &&
               (value.isPlaying || value.isBuffering) &&
               value.position <= _playbackStart) {
-            _retryDirect();
+            _retryStartup();
           }
         });
       }
@@ -301,9 +333,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       }
       if (isCurrent()) {
         setState(() {
+          final error = e.toString();
           _errorMessage = e is TimeoutException
               ? '视频连接超时，请重试或切换线路'
-              : e.toString().contains('404')
+              : RegExp(r'\b(?:401|403)\b').hasMatch(error)
+              ? '源站拒绝访问（401/403），请重试或切换线路'
+              : error.contains('404')
               ? '资源不存在 (404)'
               : '无法加载视频，请检查网络或更换线路';
         });
@@ -409,14 +444,18 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         : player;
   }
 
-  void _retryDirect() {
-    if (!_retryDirectOnError) return;
+  void _retryStartup() {
+    final compatibility = _retryIosCompatibilityOnError;
+    if (!_retryDirectOnError && !compatibility) return;
     _retryDirectOnError = false;
+    _retryIosCompatibilityOnError = false;
     _startupWatchdog?.cancel();
     final requestId = _requestId;
     scheduleMicrotask(() {
       if (!_isDisposed && requestId == _requestId) {
-        _initializePlayer(direct: true, resumeAt: _playbackStart);
+        _initializePlayer(
+          direct: true, compatibility: compatibility, resumeAt: _playbackStart,
+        );
       }
     });
   }
@@ -426,14 +465,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     final value = _videoController!.value;
 
-    if (_retryDirectOnError && value.position > _playbackStart) {
+    if ((_retryDirectOnError || _retryIosCompatibilityOnError) &&
+        value.position > _playbackStart) {
       _retryDirectOnError = false;
+      _retryIosCompatibilityOnError = false;
       _startupWatchdog?.cancel();
     }
     if (value.hasError) {
-      if (_retryDirectOnError) {
-        _retryDirect();
-      }
+      _retryStartup();
       return;
     }
 

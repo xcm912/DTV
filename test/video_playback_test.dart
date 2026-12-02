@@ -7,6 +7,7 @@ import 'package:echotv/pages/play.dart';
 import 'package:echotv/providers/android_tv_provider.dart';
 import 'package:echotv/services/ad_block_service.dart';
 import 'package:echotv/services/config_service.dart';
+import 'package:echotv/services/ios_video_backend.dart';
 import 'package:echotv/services/live_service.dart';
 import 'package:echotv/services/live_playback_service.dart';
 import 'package:echotv/services/tvbox_service.dart' show TvBoxPlayback;
@@ -92,6 +93,30 @@ void main() {
     video.ready(1);
     await tester.pump();
     expect(find.byType(Chewie), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('iOS VOD falls back to the compatible backend with the original URL and headers', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final compatibility = _VideoPlatform();
+    VideoPlayerPlatform.instance = IosVideoBackend(video, () => compatibility);
+    const address = 'https://fixture.test/video.mp4?sig=a%2Bb&part=1';
+    const headers = {'User-Agent': 'FixturePlayer/1.0', 'Referer': 'https://fixture.test/'};
+    await showPlayer(tester, address, sourceHeaders: headers);
+    expect(compatibility.sources, isEmpty);
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Unsupported codec'));
+    await tester.pump();
+    expect(compatibility.sources.single.uri, address);
+    expect(compatibility.sources.single.httpHeaders, {
+      'user-agent': 'FixturePlayer/1.0', 'referer': 'https://fixture.test/',
+    });
+    compatibility.ready(0);
+    await tester.pump();
+    expect(find.byType(Chewie), findsOneWidget);
+    expect(tester.widget<Chewie>(find.byType(Chewie))
+        .controller.videoPlayerController.value.isPlaying, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
