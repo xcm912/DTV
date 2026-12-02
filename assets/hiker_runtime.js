@@ -74,6 +74,13 @@ function hikerRun(spec) {
     return result;
   }
   const atob = base64Decode, btoa = base64Encode;
+  const hexToBytes = value => {
+    const hex = String(value).replace(/\s+/g, '');
+    if (hex.length % 2 || !/^[\da-f]*$/i.test(hex)) return [];
+    const bytes = [];
+    for (let i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.slice(i, i + 2), 16));
+    return bytes;
+  };
 
   const pending = [];
   const pause = {};
@@ -82,11 +89,12 @@ function hikerRun(spec) {
     const url = String(address || ''), headers = options?.headers;
     const value = options?.body;
     const body = value == null ? null : typeof value === 'string' ? value : JSON.stringify(value);
-    const key = JSON.stringify([method, url, headers || null, body]);
+    const toHex = options?.toHex === true;
+    const key = JSON.stringify([method, url, headers || null, body, toHex]);
     if (own(spec.responses, key)) return spec.responses[key];
     if (key.length <= 32768 && pending.length < 24 && (batch || !pending.length)) {
       if (!pending.some(request => request.key === key)) {
-        pending.push({ key, url, method, headers, body, timeout: Number(options?.timeout) });
+        pending.push({ key, url, method, headers, body, toHex, timeout: Number(options?.timeout) });
       }
     }
     throw pause;

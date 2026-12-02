@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; connect-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; base-uri 'none'; form-action 'none'">
+<script>
+  // A rule runs in a disposable worker. HTTP still goes through the Dart bridge.
+  globalThis.dtvEvaluate = (source) => new Promise((resolve, reject) => {
+    const workerScript = `
+      self.onmessage = ({ data }) => {
+        const send = self.postMessage.bind(self);
+        for (const name of ['Worker', 'SharedWorker', 'WebSocket', 'fetch', 'XMLHttpRequest', 'importScripts']) {
+          Object.defineProperty(self, name, { value: undefined });
+        }
+        try {
+          const value = (0, eval)(data);
+          if (typeof value !== 'string' || value.length > 4 * 1024 * 1024) {
+            throw new Error('Invalid or oversized rule result');
+          }
+          send({ value });
+        } catch (error) {
+          send({ error: String(error).slice(0, 500) });
+        }
+      };
+    `;
+    const url = URL.createObjectURL(new Blob([workerScript], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    const finish = () => {
+      clearTimeout(timer);
+      worker.terminate();
+      URL.revokeObjectURL(url);
+    };
+    const timer = setTimeout(() => {
+      finish();
+      reject(new Error('规则脚本执行超时'));
+    }, 1500);
+    worker.onmessage = ({ data }) => {
+      finish();
+      if (typeof data?.value === 'string' && data.value.length <= 4 * 1024 * 1024) {
+        resolve(data.value);
+      } else {
+        reject(new Error(typeof data?.error === 'string' ? data.error.slice(0, 500) : '规则返回格式无效'));
+      }
+    };
+    worker.onerror = () => {
+      finish();
+      reject(new Error('规则运行进程异常'));
+    };
+    worker.postMessage(source);
+  });
+</script>
