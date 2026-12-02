@@ -66,13 +66,14 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get --enforce-lockfile
+      - run: sdkmanager "cmake;3.22.1"
       - name: Bundle Python for Android
         env:
           SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
           SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
           SERIOUS_PYTHON_ANDROID_EXTRACT_PACKAGES: certifi
         run: dart run serious_python:main package python/tvbox --platform Android -r -r -r python/tvbox/requirements.txt
-      - run: flutter build apk --release --no-pub
+      - run: flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64
         env:
           SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
           SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
@@ -87,7 +88,13 @@ jobs:
           grep -Fx "application-label:'DTV'" android-badging.txt
           unzip -Z1 "$apk" > apk-files.txt
           grep -Fx 'assets/app.zip' apk-files.txt
-          grep -Fx 'lib/arm64-v8a/libpython3.13.so' apk-files.txt
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            for lib in libapp.so libflutter.so libpython3.13.so libdtv_hiker_js.so; do
+              grep -Fx "lib/$abi/$lib" apk-files.txt
+            done
+          done
+          grep -F 'android.intent.category.LEANBACK_LAUNCHER' android-badging.txt || \
+            "$(dirname "$signer")/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F 'android.intent.category.LEANBACK_LAUNCHER'
       - run: cp build/app/outputs/flutter-apk/app-release.apk DTV-Android-test.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -185,6 +192,11 @@ jobs:
           }
           if (!(Test-Path (Join-Path $release 'app/main.py') -PathType Leaf)) {
             throw 'TVBox Python entrypoint is missing'
+          }
+          foreach ($engine in @('dtv_hiker_worker.exe', 'dtv_hiker_js.dll')) {
+            if (!(Test-Path (Join-Path $release $engine) -PathType Leaf)) {
+              throw "Hiker runtime component missing: $engine"
+            }
           }
           $app = Start-Process -FilePath $exe -WorkingDirectory $release -WindowStyle Hidden -PassThru
           try {
