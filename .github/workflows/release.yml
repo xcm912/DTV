@@ -61,6 +61,7 @@ jobs:
         with:
           distribution: zulu
           java-version: '17'
+          cache: gradle
       - name: Set up Android SDK and CMake
         uses: android-actions/setup-android@v3
         with:
@@ -76,7 +77,27 @@ jobs:
           SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
           SERIOUS_PYTHON_ANDROID_EXTRACT_PACKAGES: certifi
         run: dart run serious_python:main package python/tvbox --platform Android -r -r -r python/tvbox/requirements.txt
-      - run: flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64
+      - name: Build Android release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_log=$(mktemp "$RUNNER_TEMP/dtv-android-gradle.XXXXXX")
+          trap 'rm -f -- "$build_log"' EXIT
+
+          for delay in 30 60 120 0; do
+            if flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64 2>&1 | tee "$build_log"; then
+              exit 0
+            else
+              status=$?
+            fi
+
+            if (( delay == 0 )) || ! grep -Eiq 'status code 429|429[[:space:]]+Too Many Requests' "$build_log"; then
+              exit "$status"
+            fi
+
+            echo "::warning::Dependency download was rate-limited. Retrying the Android build in ${delay}s."
+            sleep "$delay"
+          done
         env:
           SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
           SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
