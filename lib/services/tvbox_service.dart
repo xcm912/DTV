@@ -52,6 +52,12 @@ class TvBoxSource {
 
 typedef TvBoxPlayback = ({Uri url, Map<String, String> headers});
 
+class TvBoxWebPlayback extends FormatException {
+  const TvBoxWebPlayback(this.url) : super('站源只返回了网页播放地址');
+
+  final Uri url;
+}
+
 class TvBoxService {
   TvBoxService(this._ref);
 
@@ -250,29 +256,7 @@ class TvBoxService {
     String id,
   ) async {
     final data = await browse(source, 'player', [flag, id, <String>[]]);
-    final returned = data['url'];
-    final address =
-        (returned is List
-                ? returned.whereType<String>().firstWhere(
-                    (value) =>
-                        value.startsWith('http://') ||
-                        value.startsWith('https://') ||
-                        value.startsWith('//'),
-                    orElse: () => '',
-                  )
-                : returned?.toString() ?? '')
-            .trim();
-    var url = Uri.tryParse(
-      address.startsWith('//') ? 'https:$address' : address,
-    );
-    if (url == null ||
-        !['https', 'http'].contains(url.scheme) ||
-        url.host.isEmpty ||
-        url.userInfo.isNotEmpty) {
-      throw const FormatException('站源没有返回可播放的 HTTP 地址');
-    }
-    final format = data['format']?.toString().toLowerCase() ?? '';
-    final parse = data['parse']?.toString();
+    final format = (data['format'] ?? data['type'])?.toString() ?? '';
     final raw = data['header'] ?? data['headers'];
     Object? decoded = raw;
     if (raw is String && raw.isNotEmpty) {
@@ -300,21 +284,63 @@ class TvBoxService {
         }
       }
     }
-    if ((parse == '1' || parse == 'true') &&
-        LivePlaybackService.format(url, format) == LiveMediaFormat.unknown &&
-        !RegExp(
-          r'\.(m3u|mkv|webm|mpd|ts)$',
-          caseSensitive: false,
-        ).hasMatch(url.path)) {
+    final returned = data['url'];
+    final candidates = (returned is List ? returned : [returned])
+        .map(_mediaAddress)
+        .whereType<Uri>()
+        .toSet();
+    final directId = _mediaAddress(id);
+    if (candidates.isEmpty && directId != null && _isMedia(directId, '')) {
+      candidates.add(directId);
+    }
+    Uri? page;
+    for (final url in candidates) {
+      if (_isMedia(url, format) ||
+          (!_needsParsing(data['parse']) &&
+              !_needsParsing(data['jx']) &&
+              !_webPage.hasMatch(url.path))) {
+        return (url: url, headers: headers);
+      }
+      page ??= url;
       final playback = await _ref
           .read(livePlaybackServiceProvider)
           .resolve(url, headers);
-      if (playback.format == LiveMediaFormat.unknown) {
-        throw const FormatException('此线路需要网页解析，请选择其他播放线路');
+      if (playback.format != LiveMediaFormat.unknown ||
+          _isMedia(playback.uri, '')) {
+        return (url: playback.uri, headers: headers);
       }
-      url = playback.uri;
     }
-    return (url: url, headers: headers);
+    if (page != null) throw TvBoxWebPlayback(page);
+    final message = (data['msg'] ?? data['message'])?.toString().trim();
+    throw FormatException(
+      message == null || message.isEmpty
+          ? '站源未返回媒体地址，请重试或切换线路'
+          : message.substring(0, message.length.clamp(0, 200)),
+    );
+  }
+
+  static bool _needsParsing(Object? value) =>
+      value == 1 || value == '1' || value == true || value == 'true';
+
+  static final _webPage = RegExp(r'\.s?html?$', caseSensitive: false);
+
+  static bool _isMedia(Uri uri, String format) =>
+      LivePlaybackService.format(uri, format) != LiveMediaFormat.unknown ||
+      RegExp(
+        r'\.(m3u|mkv|webm|mpd|ts|avi)$',
+        caseSensitive: false,
+      ).hasMatch(uri.path);
+
+  static Uri? _mediaAddress(Object? raw) {
+    if (raw is! String) return null;
+    final value = raw.trim();
+    final uri = Uri.tryParse(value.startsWith('//') ? 'https:$value' : value);
+    return uri != null &&
+            const {'http', 'https'}.contains(uri.scheme) &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty
+        ? uri
+        : null;
   }
 
   Future<void> _start() async {
@@ -349,10 +375,10 @@ class TvBoxService {
       );
       if (failure != null) throw failure;
     } catch (error) {
-      _stop(error);
+      if (identical(_bridge, bridge)) _stop(error);
       rethrow;
     } finally {
-      _ready = null;
+      if (identical(_ready, ready)) _ready = null;
     }
   }
 
@@ -397,7 +423,7 @@ class TvBoxService {
     );
     try {
       if (!(_bridge?.send(bytes) ?? false)) {
-        completer.completeError(const FormatException('TVBox 运行环境已断开，请重启 DTV'));
+        _stop(const FormatException('TVBox 运行环境已断开，请重试'));
       }
       return await reply;
     } finally {
@@ -426,6 +452,7 @@ class TvBoxService {
   }
 
   void _stop(Object error) {
+    _startup = null;
     final ready = _ready;
     if (ready != null && !ready.isCompleted) ready.complete(error);
     _bridge?.close();

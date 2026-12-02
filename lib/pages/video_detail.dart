@@ -12,6 +12,7 @@ import '../providers/history_provider.dart';
 import '../services/video_quality_service.dart';
 import '../services/source_optimizer_service.dart';
 import '../services/tvbox_service.dart';
+import 'tvbox.dart' show openTvBoxPlaybackPage;
 import '../widgets/cover_image.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/video_player.dart';
@@ -184,6 +185,35 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   static String _normalizeTitle(String title) =>
       title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+
+  Future<void> _addNewStations(List<TvBoxSource> stations) async {
+    final additions = stations.where((station) =>
+        station.enabled && !_tvBoxSources.containsKey(station.id)).toList();
+    if (additions.isEmpty) return;
+    final service = ref.read(tvBoxServiceProvider);
+    final title = _normalizeTitle(widget.subject.title);
+    for (final station in additions) {
+      _tvBoxSources[station.id] = station;
+    }
+    await Future.wait(additions.map((station) async {
+      try {
+        final videos = await service.search(station, widget.subject.title);
+        if (!mounted) return;
+        final added = _addSources(videos.where((video) {
+          final candidate = _normalizeTitle(video.title);
+          final year = widget.subject.year;
+          return candidate.isNotEmpty &&
+              (candidate.contains(title) || title.contains(candidate)) &&
+              (year == null || year.isEmpty || video.year == null || video.year!.isEmpty || video.year == year);
+        }));
+        _queueProbes(added);
+      } catch (_) {
+        if (mounted && identical(_tvBoxSources[station.id], station)) {
+          _tvBoxSources.remove(station.id);
+        }
+      }
+    }));
+  }
 
   Future<void> _loadMetadata() async {
     final service = ref.read(doubanServiceProvider);
@@ -510,6 +540,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(tvBoxSourcesProvider, (previous, next) {
+      if (previous?.hasValue == true && next is AsyncData<List<TvBoxSource>>) {
+        unawaited(_addNewStations(next.value));
+      }
+    });
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final isPC = screenWidth > 960;
@@ -650,6 +685,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         key: source.isTvBox ? ValueKey(resolution) : _playerKey,
         url: url,
         httpHeaders: headers,
+        probeTvBoxMedia: source.isTvBox,
         onRetry: source.isTvBox ? () => _handlePlayAction(episode) : null,
         title: '${widget.subject.title} - ${group.titles[episode]}',
         initialPosition: _initialResumePosition,
@@ -682,6 +718,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
                 final error = snapshot.error;
                 return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Text(error is FormatException ? error.message : '无法解析播放地址', style: const TextStyle(color: Colors.white70)),
+                  if (error is TvBoxWebPlayback)
+                    TextButton(onPressed: () => openTvBoxPlaybackPage(context, error.url), child: const Text('打开播放网页')),
                   TextButton(onPressed: () => _handlePlayAction(episode), child: const Text('重试', style: TextStyle(color: Colors.white))),
                 ]));
               },
@@ -895,7 +933,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   // 自动播放开关
-                  GestureDetector(
+                  InkWell(
                     onTap: () => setState(() => _autoPlayNext = !_autoPlayNext),
                     child: MouseRegion(
                       cursor: SystemMouseCursors.click,
@@ -928,7 +966,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
                     ),
                   ),
                   // 排序切换
-                  GestureDetector(
+                  InkWell(
                     onTap: () => setState(() => _descending = !_descending),
                     child: MouseRegion(
                       cursor: SystemMouseCursors.click,
@@ -963,7 +1001,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
                     final isCurrent = _currentEpisodeIndex == index;
                     final title = group.titles[index];
                     
-                    return GestureDetector(
+                    return InkWell(
                       onTap: () => _handlePlayAction(index),
                       child: MouseRegion(
                         cursor: SystemMouseCursors.click,

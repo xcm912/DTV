@@ -4,9 +4,11 @@ import 'package:chewie/chewie.dart';
 import 'package:echotv/models/live.dart';
 import 'package:echotv/pages/live.dart';
 import 'package:echotv/pages/play.dart';
+import 'package:echotv/providers/android_tv_provider.dart';
 import 'package:echotv/services/ad_block_service.dart';
 import 'package:echotv/services/config_service.dart';
 import 'package:echotv/services/live_service.dart';
+import 'package:echotv/services/live_playback_service.dart';
 import 'package:echotv/widgets/video_player.dart';
 import 'package:echotv/widgets/windows_fullscreen.dart';
 import 'package:flutter/foundation.dart';
@@ -34,6 +36,8 @@ void main() {
     WidgetTester tester,
     String url, {
     bool windows = false,
+    bool androidTv = false,
+    bool extensionlessTvBoxHls = false,
   }) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMessageHandler(
@@ -44,6 +48,9 @@ void main() {
       ProviderScope(
         overrides: [
           adBlockServiceProvider.overrideWith(_TestAdBlockService.new),
+          androidTvProvider.overrideWith((ref) => androidTv),
+          if (extensionlessTvBoxHls)
+            livePlaybackServiceProvider.overrideWithValue(_TvBoxHlsProbe()),
         ],
         child: MaterialApp(
           builder: windows
@@ -53,7 +60,10 @@ void main() {
             body: EchoVideoPlayer(
               title: '播放回归测试',
               url: url,
-              httpHeaders: const {'Referer': 'https://example.test/player'},
+              httpHeaders: extensionlessTvBoxHls
+                  ? const {}
+                  : const {'Referer': 'https://example.test/player'},
+              probeTvBoxMedia: extensionlessTvBoxHls,
             ),
           ),
         ),
@@ -61,6 +71,44 @@ void main() {
     );
     await tester.pump();
   }
+
+  testWidgets(
+    'extensionless TVBox HLS uses the discovered format and source headers',
+    (tester) async {
+      const url = 'http://127.0.0.1:7000/proxy/token?type=m3u8';
+      await showPlayer(tester, url, extensionlessTvBoxHls: true);
+      final source = video.sources.single;
+      expect(source.uri, url);
+      expect(source.formatHint, VideoFormat.hls);
+      expect(source.httpHeaders, isEmpty);
+      video.ready(0);
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('Android TV OK opens the inline player fullscreen', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await showPlayer(
+      tester,
+      'https://fixture.test/episode.mp4',
+      androidTv: true,
+    );
+    video.ready(0);
+    await tester.pumpAndSettle();
+    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller;
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(controller.isFullScreen, isTrue);
+    expect(video.sources, hasLength(1));
+    controller.exitFullScreen();
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
 
   testWidgets('iOS goes directly to the HLS origin when the proxy fails', (
     tester,
@@ -357,6 +405,15 @@ class _TestAdBlockService extends AdBlockService {
   @override
   String getProxyUrl(String originalUrl, {String? referer}) =>
       'http://127.0.0.1:1234/proxy/index.m3u8';
+}
+
+class _TvBoxHlsProbe extends LivePlaybackService {
+  @override
+  Future<({Uri uri, LiveMediaFormat format})> resolve(
+    Uri uri,
+    Map<String, String> headers, {
+    bool refresh = false,
+  }) async => (uri: uri, format: LiveMediaFormat.hls);
 }
 
 class _LiveConfig extends ConfigService {

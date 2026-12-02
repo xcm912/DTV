@@ -9,6 +9,7 @@ class PlayPage extends ConsumerStatefulWidget {
   final String title;
   final bool isLive;
   final Map<String, String> httpHeaders;
+  final bool probeTvBoxMedia;
   final List<String> episodeTitles;
   final int initialEpisode;
   final Future<TvBoxPlayback> Function(int)? resolveEpisode;
@@ -19,6 +20,7 @@ class PlayPage extends ConsumerStatefulWidget {
     required this.title,
     this.isLive = true,
     this.httpHeaders = const {},
+    this.probeTvBoxMedia = false,
     this.episodeTitles = const [],
     this.initialEpisode = 0,
     this.resolveEpisode,
@@ -36,16 +38,11 @@ class _PlayPageState extends ConsumerState<PlayPage> {
   bool _reloading = false;
   String? _reloadError;
 
-  bool get _hasNext =>
-      widget.resolveEpisode != null &&
-      _episode + 1 < widget.episodeTitles.length;
+  bool get _hasNext => widget.resolveEpisode != null && _episode + 1 < widget.episodeTitles.length;
 
   Future<void> _loadEpisode(int index) async {
     final resolve = widget.resolveEpisode;
-    if (!mounted ||
-        _reloading ||
-        resolve == null ||
-        index < 0 ||
+    if (!mounted || _reloading || resolve == null || index < 0 ||
         index >= widget.episodeTitles.length) {
       return;
     }
@@ -84,8 +81,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
     final current = _episode;
     final attempt = _playbackAttempt;
     final title = widget.episodeTitles.isEmpty
-        ? widget.title
-        : '${widget.title} · ${widget.episodeTitles[current]}';
+        ? widget.title : '${widget.title} · ${widget.episodeTitles[current]}';
     return PopScope(
       canPop: true,
       onPopInvokedWithResult: (didPop, result) {
@@ -113,16 +109,13 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                         title: title,
                         isLive: widget.isLive,
                         httpHeaders: _playback?.headers ?? widget.httpHeaders,
+                        probeTvBoxMedia: widget.probeTvBoxMedia,
                         onRetry: widget.resolveEpisode == null ? null : _retry,
                         hasNextEpisode: _hasNext,
-                        onNextEpisode: _hasNext
-                            ? () => _next(current, attempt)
-                            : null,
-                        onEnded: _autoPlay && _hasNext
-                            ? () {
-                                if (_autoPlay) _next(current, attempt);
-                              }
-                            : null,
+                        onNextEpisode: _hasNext ? () => _next(current, attempt) : null,
+                        onEnded: _autoPlay && _hasNext ? () {
+                          if (_autoPlay) _next(current, attempt);
+                        } : null,
                         referer:
                             widget.isLive && widget.videoUrl.startsWith('http')
                             ? Uri.parse(widget.videoUrl).origin

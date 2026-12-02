@@ -13,14 +13,18 @@ class LivePlaybackService {
   static LiveMediaFormat format(Uri uri, [String mime = '']) {
     final path = uri.path.toLowerCase();
     final type = mime.toLowerCase();
-    if (path.endsWith('.m3u8') || type.contains('mpegurl')) {
+    if (path.endsWith('.m3u8') ||
+        type.contains('mpegurl') ||
+        type == 'hls' ||
+        type == 'm3u8') {
       return LiveMediaFormat.hls;
     }
     if (path.endsWith('.flv') || type.contains('flv')) {
       return LiveMediaFormat.flv;
     }
     if (const ['.mp4', '.m4v', '.mov'].any(path.endsWith) ||
-        type.contains('video/mp4')) {
+        type.contains('video/mp4') ||
+        type == 'mp4') {
       return LiveMediaFormat.progressive;
     }
     return LiveMediaFormat.unknown;

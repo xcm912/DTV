@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../models/site.dart';
+import '../providers/android_tv_provider.dart';
+import 'remote_action.dart';
 import 'zen_ui.dart';
 
-class ZenVideoControls extends StatefulWidget {
+class ZenVideoControls extends ConsumerStatefulWidget {
   final bool isAdBlockingEnabled;
   final VoidCallback onRetry;
   final VoidCallback? onAdBlockingToggle;
@@ -32,10 +35,10 @@ class ZenVideoControls extends StatefulWidget {
   });
 
   @override
-  State<ZenVideoControls> createState() => _ZenVideoControlsState();
+  ConsumerState<ZenVideoControls> createState() => _ZenVideoControlsState();
 }
 
-class _ZenVideoControlsState extends State<ZenVideoControls> {
+class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   final _keyboardFocus = FocusNode();
   VideoPlayerValue? _latestValue;
   Timer? _hideTimer;
@@ -71,6 +74,13 @@ class _ZenVideoControlsState extends State<ZenVideoControls> {
     super.initState();
     _localSkipConfig = widget.skipConfig;
     _lastVolume = widget.initialVolume;
+    if (ref.read(androidTvProvider).value == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          _keyboardFocus.requestFocus();
+        }
+      });
+    }
   }
 
   @override
@@ -124,7 +134,9 @@ class _ZenVideoControlsState extends State<ZenVideoControls> {
 
   void _startHideTimer() {
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && !_showSettings) {
+      if (mounted && !_showSettings &&
+          !(ref.read(androidTvProvider).value == true &&
+              _keyboardFocus.hasFocus && !_keyboardFocus.hasPrimaryFocus)) {
         setState(() {
           _displayToggles = false;
         });
@@ -192,6 +204,35 @@ class _ZenVideoControlsState extends State<ZenVideoControls> {
     }
   }
 
+  KeyEventResult _handleRemoteKey(FocusNode node, KeyEvent event) {
+    if (ref.read(androidTvProvider).value != true) {
+      _handleKeyEvent(event);
+      return KeyEventResult.ignored;
+    }
+    if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter) {
+      if (_isLocked) return KeyEventResult.handled;
+      if (_chewieController?.isFullScreen == false) {
+        _toggleFullScreen();
+      } else if (key == LogicalKeyboardKey.enter) {
+        _videoPlayerController?.value.isPlaying == true
+            ? _videoPlayerController?.pause()
+            : _videoPlayerController?.play();
+        _cancelAndRestartTimer();
+      } else {
+        _handleKeyEvent(event);
+      }
+      return KeyEventResult.handled;
+    }
+    if (_chewieController?.isFullScreen == true && !_displayToggles &&
+        (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowUp)) {
+      _cancelAndRestartTimer();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_latestValue?.hasError ?? false) {
@@ -211,10 +252,10 @@ class _ZenVideoControlsState extends State<ZenVideoControls> {
       );
     }
 
-    return KeyboardListener(
+    return Focus(
       focusNode: _keyboardFocus,
       autofocus: true,
-      onKeyEvent: _handleKeyEvent,
+      onKeyEvent: _handleRemoteKey,
       child: MouseRegion(
         onHover: (_) => _cancelAndRestartTimer(),
         child: GestureDetector(
@@ -331,7 +372,7 @@ class _ZenVideoControlsState extends State<ZenVideoControls> {
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   child: Row(
                     children: [
-                      GestureDetector(
+                      InkWell(
                         onTap: () {
                           if (_showSpeedSubMenu) {
                             setState(() => _showSpeedSubMenu = false);
@@ -835,7 +876,9 @@ class _HoverableIconState extends State<_HoverableIcon> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
+    return RemoteAction(
+      onActivate: widget.onTap,
+      child: MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       cursor: SystemMouseCursors.click,
@@ -854,6 +897,7 @@ class _HoverableIconState extends State<_HoverableIcon> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

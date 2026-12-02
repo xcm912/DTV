@@ -32,8 +32,8 @@ class _RemoteActionState extends State<RemoteAction> {
         });
       },
       shortcuts: const {
-        SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
-        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.select, includeRepeats: false): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.enter, includeRepeats: false): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
       },
       actions: {

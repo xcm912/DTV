@@ -212,6 +212,10 @@ class TermsGate extends ConsumerStatefulWidget {
 }
 
 class _TermsGateState extends ConsumerState<TermsGate> {
+  final _termsFocus = FocusScopeNode(
+    debugLabel: 'Terms dialog',
+    directionalTraversalEdgeBehavior: TraversalEdgeBehavior.stop,
+  );
   bool _hasAgreed = false;
   bool _isChecking = true;
 
@@ -219,6 +223,12 @@ class _TermsGateState extends ConsumerState<TermsGate> {
   void initState() {
     super.initState();
     _checkTerms();
+  }
+
+  @override
+  void dispose() {
+    _termsFocus.dispose();
+    super.dispose();
   }
 
   Future<void> _checkTerms() async {
@@ -245,7 +255,10 @@ class _TermsGateState extends ConsumerState<TermsGate> {
   Widget _buildTermsOverlay(BuildContext context) {
     return Container(
       color: Colors.black.withValues(alpha: 0.5),
-      child: Center(
+      child: FocusScope(
+        node: _termsFocus,
+        autofocus: true,
+        child: Center(
         child: EditDialog(
           title: const Text('用户条款'),
           width: 460,
@@ -281,12 +294,14 @@ class _TermsGateState extends ConsumerState<TermsGate> {
             const SizedBox(width: 8),
             ZenButton(
               onPressed: _onAgree,
+              autofocus: true,
               padding: const EdgeInsets.symmetric(horizontal: 20),
               height: 44,
               borderRadius: 16,
               child: const Text('同意并继续', style: TextStyle(fontSize: 14)),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -314,7 +329,10 @@ class _TermsGateState extends ConsumerState<TermsGate> {
     
     return Stack(
       children: [
-        widget.child,
+        ExcludeFocus(
+          excluding: !_hasAgreed,
+          child: IgnorePointer(ignoring: !_hasAgreed, child: widget.child),
+        ),
         if (!_hasAgreed) _buildTermsOverlay(context),
       ],
     );

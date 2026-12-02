@@ -19,6 +19,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final String? referer;
   final Map<String, String> httpHeaders;
   final bool isLive;
+  final bool probeTvBoxMedia;
   final double? initialPosition;
   final SkipConfig? skipConfig;
   final Function(SkipConfig)? onSkipConfigChange;
@@ -36,6 +37,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.referer,
     this.httpHeaders = const {},
     this.isLive = false,
+    this.probeTvBoxMedia = false,
     this.initialPosition,
     this.skipConfig,
     this.onSkipConfigChange,
@@ -82,6 +84,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url ||
         oldWidget.isLive != widget.isLive ||
+        oldWidget.probeTvBoxMedia != widget.probeTvBoxMedia ||
         oldWidget.referer != widget.referer ||
         !mapEquals(oldWidget.httpHeaders, widget.httpHeaders)) {
       _initializePlayer();
@@ -132,7 +135,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       );
       final referer = suppliedHeaders['referer'] ?? widget.referer;
       final headers = {
-        'user-agent':
+        if (!widget.probeTvBoxMedia) 'user-agent':
             'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36',
         if (referer?.isNotEmpty == true) 'referer': referer!,
         ...suppliedHeaders,
@@ -147,6 +150,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           setState(() => _iosFlv = (url: uri, headers: headers));
           return;
         }
+      } else if (widget.probeTvBoxMedia &&
+          !RegExp(r'\.(m3u8?|mp4|m4v|mov|mpd|mkv|webm|flv|ts|avi)$', caseSensitive: false).hasMatch(uri.path)) {
+        final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
+        if (!isCurrent()) return;
+        liveFormat = route.format;
+        if (liveFormat != LiveMediaFormat.unknown) uri = route.uri;
       }
       final path = uri.path.toLowerCase();
       final isM3u8 = path.endsWith('.m3u8') || liveFormat == LiveMediaFormat.hls;
@@ -158,6 +167,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               !widget.isLive &&
               isAdBlockEnabled &&
               isM3u8 &&
+              (!widget.probeTvBoxMedia || suppliedHeaders.isNotEmpty) &&
               !requiresHeaders
           ? Uri.parse(
               ref

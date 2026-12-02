@@ -86,6 +86,7 @@ class ZenButton extends StatefulWidget {
   final EdgeInsets padding;
   final double? height;
   final bool isSecondary;
+  final bool autofocus;
 
   const ZenButton({
     super.key,
@@ -97,6 +98,7 @@ class ZenButton extends StatefulWidget {
     this.padding = const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
     this.height,
     this.isSecondary = false,
+    this.autofocus = false,
   });
 
   @override
@@ -127,6 +129,7 @@ class _ZenButtonState extends State<ZenButton> {
 
     return RemoteAction(
       onActivate: widget.onPressed,
+      autofocus: widget.autofocus,
       child: MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),

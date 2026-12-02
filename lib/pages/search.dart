@@ -33,6 +33,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   bool _isSearching = false;
   bool _noSitesConfigured = false;
   int _searchRequest = 0;
+  String? _activeQuery;
 
   @override
   void initState() {
@@ -41,6 +42,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _controller.addListener(() {
       if (_controller.text.isEmpty && _isSearching) {
         _searchRequest++;
+        _activeQuery = null;
         setState(() {
           _isSearching = false;
           _results = [];
@@ -90,11 +92,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     setState(() => _history = []);
   }
 
-  void _handleSearch([String? query]) async {
+  void _handleSearch([String? query, bool saveHistory = true]) async {
     final searchText = query ?? _controller.text.trim();
     if (searchText.isEmpty) return;
     
     if (query != null) _controller.text = query;
+    _activeQuery = searchText;
     final request = ++_searchRequest;
     _focusNode.unfocus();
     
@@ -106,7 +109,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _noSitesConfigured = false;
     });
 
-    _saveHistory(searchText);
+    if (saveHistory) _saveHistory(searchText);
 
     final cmsService = ref.read(cmsServiceProvider);
     final configService = ref.read(configServiceProvider);
@@ -195,6 +198,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
+    void refresh<T>(AsyncValue<List<T>>? previous, AsyncValue<List<T>> next) {
+      final query = _activeQuery;
+      if (query != null && previous?.hasValue == true && next is AsyncData &&
+          !identical(previous?.value, next.value)) {
+        _handleSearch(query, false);
+      }
+    }
+    ref.listen(tvBoxSourcesProvider, refresh<TvBoxSource>);
+    ref.listen(hikerSourcesProvider, refresh<HikerSource>);
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final isPC = screenWidth > 800;

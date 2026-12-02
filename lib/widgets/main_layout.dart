@@ -1,21 +1,71 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:go_router/go_router.dart';
+import '../providers/android_tv_provider.dart';
 import 'remote_action.dart';
 
-class MainLayout extends StatelessWidget {
+class MainLayout extends ConsumerStatefulWidget {
   final Widget child;
   final String currentPath;
 
   const MainLayout({super.key, required this.child, required this.currentPath});
 
   @override
+  ConsumerState<MainLayout> createState() => _MainLayoutState();
+}
+
+class _MainLayoutState extends ConsumerState<MainLayout> {
+  final _sidebar = FocusScopeNode(debugLabel: 'TV navigation');
+  final _content = FocusScopeNode(debugLabel: 'TV content');
+
+  @override
+  void dispose() {
+    _sidebar.dispose();
+    _content.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _focusSidebar(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowLeft) {
+      return KeyEventResult.ignored;
+    }
+    final focused = FocusManager.instance.primaryFocus;
+    if (focused?.focusInDirection(TraversalDirection.left) == true) {
+      return KeyEventResult.handled;
+    }
+    if (_sidebar.focusedChild != null) {
+      _sidebar.requestFocus();
+    } else {
+      _sidebar.nextFocus();
+    }
+    return KeyEventResult.handled;
+  }
+
+  KeyEventResult _focusContent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowRight) {
+      return KeyEventResult.ignored;
+    }
+    if (_content.focusedChild != null) {
+      _content.requestFocus();
+    } else {
+      _content.nextFocus();
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isTv = ref.watch(androidTvProvider).value ?? false;
+    _sidebar.directionalTraversalEdgeBehavior = isTv ? TraversalEdgeBehavior.stop : TraversalEdgeBehavior.parentScope;
+    _content.directionalTraversalEdgeBehavior = _sidebar.directionalTraversalEdgeBehavior;
+    final currentPath = widget.currentPath;
     
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isPC = constraints.maxWidth > 800;
+        final isPC = isTv || constraints.maxWidth > 800;
 
         final coreNavItems = [
           {'path': '/', 'label': '首页', 'icon': LucideIcons.home},
@@ -41,9 +91,12 @@ class MainLayout extends StatelessWidget {
           body: Row(
             children: [
               if (isPC)
-                Container(
-                  width: 220, // 稍微缩窄，显得更利落
+                FocusScope(
                   key: const ValueKey('pc_sidebar'),
+                  node: _sidebar,
+                  onKeyEvent: isTv ? _focusContent : null,
+                  child: Container(
+                  width: isTv && constraints.maxWidth < 800 ? 165 : 220,
                   decoration: BoxDecoration(
                     color: theme.colorScheme.surface,
                     border: Border(right: BorderSide(color: theme.dividerColor, width: 0.5)),
@@ -52,7 +105,7 @@ class MainLayout extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Logo 区域 - 更加精致小巧
+                        if (!isTv || constraints.maxHeight >= 530)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(28, 40, 24, 32),
                           child: Column(
@@ -96,7 +149,7 @@ class MainLayout extends StatelessWidget {
                                     icon: item['icon'] as IconData,
                                     label: item['label'] as String,
                                     isActive: isActive,
-                                    autofocus: isActive && Theme.of(context).platform == TargetPlatform.android,
+                                    autofocus: isActive && (isTv || theme.platform == TargetPlatform.android),
                                     onTap: () => context.go(item['path'] as String),
                                   ),
                                 );
@@ -112,6 +165,7 @@ class MainLayout extends StatelessWidget {
                             icon: LucideIcons.settings,
                             label: '系统设置',
                             isActive: currentPath == '/settings',
+                            autofocus: isTv && currentPath == '/settings',
                             onTap: () => context.go('/settings'),
                           ),
                         ),
@@ -119,11 +173,15 @@ class MainLayout extends StatelessWidget {
                       ],
                     ),
                   ),
-                ),
+                )),
               
               Expanded(
                 key: const ValueKey('main_content_area'), 
-                child: child,
+                child: FocusScope(
+                  node: _content,
+                  onKeyEvent: isTv ? _focusSidebar : null,
+                  child: widget.child,
+                ),
               ),
             ],
           ),

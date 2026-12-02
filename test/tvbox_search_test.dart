@@ -1,4 +1,5 @@
 import 'package:echotv/services/cms_service.dart';
+import 'package:echotv/services/live_playback_service.dart';
 import 'package:echotv/services/tvbox_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,57 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'TVBox distinguishes direct streams, redirects, and playback pages',
+    () async {
+      final container = ProviderContainer(
+        overrides: [
+          tvBoxServiceProvider.overrideWith(_PlaybackResultSource.new),
+          livePlaybackServiceProvider.overrideWithValue(_PlaybackProbe()),
+        ],
+      );
+      addTearDown(container.dispose);
+      final service =
+          container.read(tvBoxServiceProvider) as _PlaybackResultSource;
+      const source = TvBoxSource('fixture', '测试站源', 'fixture.py', true);
+      service.result = {
+        'parse': 1,
+        'url': 'https://fixture.test/official.html',
+      };
+      await expectLater(
+        service.resolve(source, '正片', 'id'),
+        throwsA(isA<TvBoxWebPlayback>()),
+      );
+      service.result = {
+        'parse': 1,
+        'url': ['1080p', 'https://fixture.test/redirect'],
+      };
+      expect(
+        (await service.resolve(source, '正片', 'id')).url.path,
+        '/live.m3u8',
+      );
+      service.result = {'parse': 0, 'url': '', 'msg': '上游解析失败'};
+      expect(
+        (await service.resolve(
+          source,
+          '正片',
+          'https://fixture.test/stream.mp4',
+        )).url.path,
+        '/stream.mp4',
+      );
+      await expectLater(
+        service.resolve(source, '正片', 'id'),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'upstream detail',
+            '上游解析失败',
+          ),
+        ),
+      );
+    },
+  );
 
   test(
     'TVBox search results can be opened when search only returns IDs',
@@ -82,6 +134,30 @@ void main() {
       });
     },
   );
+}
+
+class _PlaybackResultSource extends TvBoxService {
+  _PlaybackResultSource(super.ref);
+
+  Map<String, dynamic> result = {};
+
+  @override
+  Future<Map<String, dynamic>> browse(
+    TvBoxSource source,
+    String operation, [
+    List<dynamic> args = const [],
+  ]) async => result;
+}
+
+class _PlaybackProbe extends LivePlaybackService {
+  @override
+  Future<({Uri uri, LiveMediaFormat format})> resolve(
+    Uri uri,
+    Map<String, String> headers, {
+    bool refresh = false,
+  }) async => uri.path == '/redirect'
+      ? (uri: uri.resolve('/live.m3u8'), format: LiveMediaFormat.hls)
+      : (uri: uri, format: LiveMediaFormat.unknown);
 }
 
 class _CompoundResolutionSource extends TvBoxService {

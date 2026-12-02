@@ -2,6 +2,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/site.dart';
 import '../models/movie.dart';
@@ -531,6 +532,7 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
           title: widget.video.title,
           isLive: false,
           httpHeaders: playback.headers,
+          probeTvBoxMedia: true,
           episodeTitles: group.titles,
           initialEpisode: index,
           resolveEpisode: resolve,
@@ -540,7 +542,13 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(_message(error))));
+        ).showSnackBar(SnackBar(
+          content: Text(_message(error)),
+          action: error is TvBoxWebPlayback ? SnackBarAction(
+            label: '打开播放网页',
+            onPressed: () => openTvBoxPlaybackPage(context, error.url),
+          ) : null,
+        ));
       }
     } finally {
       if (mounted) setState(() => _resolving = false);
@@ -613,6 +621,17 @@ List<Map> _rows(Object? value) =>
 
 String _message(Object error) =>
     error is FormatException ? error.message : error.toString();
+
+Future<void> openTvBoxPlaybackPage(BuildContext context, Uri url) async {
+  try {
+    if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+  } catch (_) {
+    // Some TV devices have no handler for web addresses.
+  }
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('设备无法打开播放网页')));
+  }
+}
 
 Future<void> _open(BuildContext context, Widget page) =>
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
