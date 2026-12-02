@@ -638,8 +638,16 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       final source = _currentSource!;
       final group = _selectedLine!;
       final episode = _currentEpisodeIndex;
+      final resolution = _tvBoxPlayback;
+      final hasNext = episode < group.urls.length - 1;
+      void next() {
+        if (_currentSource == source && _selectedLine == group &&
+            _currentEpisodeIndex == episode && _tvBoxPlayback == resolution) {
+          _playNextEpisode();
+        }
+      }
       Widget player(String url, Map<String, String> headers) => EchoVideoPlayer(
-        key: _playerKey,
+        key: source.isTvBox ? ValueKey(resolution) : _playerKey,
         url: url,
         httpHeaders: headers,
         onRetry: source.isTvBox ? () => _handlePlayAction(episode) : null,
@@ -650,18 +658,20 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           await ref.read(configServiceProvider).saveSkipConfig('${source.source}-${source.id}', newConfig);
           if (mounted && _currentSource == source) setState(() => _skipConfig = newConfig);
         },
-        hasNextEpisode: episode < group.urls.length - 1,
-        onNextEpisode: _playNextEpisode,
+        hasNextEpisode: hasNext,
+        onNextEpisode: hasNext ? next : null,
         onProgress: (pos, dur, {isFinal = false}) {
           if (_currentSource == source && _selectedLine?.name == group.name && _currentEpisodeIndex == episode) {
             _savePlayRecord(pos, dur, isFinal: isFinal);
           }
         },
-        onEnded: _autoPlayNext ? _playNextEpisode : null,
+        onEnded: _autoPlayNext && hasNext ? () {
+          if (_autoPlayNext) next();
+        } : null,
       );
       content = source.isTvBox
           ? FutureBuilder<TvBoxPlayback>(
-              future: _tvBoxPlayback,
+              future: resolution,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
                   return const Center(child: CircularProgressIndicator(color: Colors.white));

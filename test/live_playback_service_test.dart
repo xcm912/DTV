@@ -5,6 +5,42 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'a reconnect obtains a new FLV redirect from the original channel',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final cacheHeaders = <String?>[];
+      final agents = <String?>[];
+      server.listen((request) {
+        cacheHeaders.add(request.headers.value(HttpHeaders.cacheControlHeader));
+        agents.add(request.headers.value(HttpHeaders.userAgentHeader));
+        request.response
+          ..statusCode = HttpStatus.found
+          ..headers.set(
+            HttpHeaders.locationHeader,
+            '/live.flv?session=${agents.length}',
+          );
+        request.response.close();
+      });
+      final service = LivePlaybackService();
+      final channel = Uri.http('127.0.0.1:${server.port}', '/huya/channel');
+      const headers = {'user-agent': 'Fixture Player'};
+      final first = await service.resolve(channel, headers);
+      final reconnected = await service.resolve(
+        channel,
+        headers,
+        refresh: true,
+      );
+
+      expect(first.uri.queryParameters['session'], '1');
+      expect(reconnected.uri.queryParameters['session'], '2');
+      expect(reconnected.format, LiveMediaFormat.flv);
+      expect(cacheHeaders, [null, 'no-cache']);
+      expect(agents, ['Fixture Player', 'Fixture Player']);
+    },
+  );
+
+  test(
     'identifies redirected HLS and FLV and carries the channel headers',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

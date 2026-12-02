@@ -35,6 +35,125 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'supports isolated module exports and links between reading pages',
+    () async {
+      const source = HikerSource('reader', {
+        'title': '阅读测试',
+        'url': 'hiker://empty',
+        'find_rule': r'js:$.require("catalog").home()',
+        'pages': [
+          {
+            'path': 'catalog',
+            'rule': r'''
+          $.exports = { home() { $.require('ui').show(); } };
+        ''',
+          },
+          {
+            'path': 'ui',
+            'rule': r'''
+          $.exports = { show() { setResult([
+            { title: '阅读第一章', col_type: 'text_2', url: 'hiker://page/read?chapter=1' }
+          ]); } };
+        ''',
+          },
+          {
+            'path': 'read',
+            'rule': r'''
+          setResult([
+            { title: '正文 ' + getParam('chapter'), col_type: 'rich_text' },
+            { pic_url: 'https://fixture.test/chapter.png', col_type: 'pic_1_full' },
+            { title: '下一章', url: 'hiker://page/read?chapter=2', col_type: 'text_2' }
+          ]);
+        ''',
+          },
+        ],
+      });
+      final service = HikerService(
+        runtime: HikerRuntime(
+          evaluate: _evaluate,
+          loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+        ),
+      );
+      final item = (await service.browse(source)).videos.single;
+      final detail = await service.detail(source, item);
+      expect(detail.lines, isEmpty);
+      expect(detail.content.first.text, '正文 1');
+      expect(detail.content[1].image, 'https://fixture.test/chapter.png');
+      expect(detail.content.last.target, 'hiker://page/read?chapter=2');
+    },
+    skip: !_hasNode(),
+  );
+
+  test(
+    'uses published free episode addresses and omits locked episodes',
+    () async {
+      final requests = <String>[];
+      Future<String> read(
+        Uri uri, {
+        String method = 'GET',
+        Map<String, String> headers = const {},
+        String? body,
+        Duration timeout = const Duration(seconds: 5),
+        int maxBytes = 1000000,
+      }) async {
+        expect(method, 'GET');
+        requests.add(uri.path);
+        return jsonEncode({
+          'id': 'fixture',
+          'episodes': [
+            {
+              'indexNo': 1,
+              'locked': false,
+              'seoContentUrl': 'https://fixture.test/01.m3u8',
+            },
+            {
+              'indexNo': 2,
+              'locked': false,
+              'seoContentUrl': 'https://fixture.test/02.m3u8',
+            },
+            {'indexNo': 3, 'locked': true},
+          ],
+        });
+      }
+
+      const source = HikerSource('drama', {
+        'title': '短剧测试',
+        'url': 'hiker://empty',
+        'find_rule':
+            r'''js:setResult([{ title: '短剧', col_type: 'movie_3', url: 'hiker://empty?id=fixture@rule=js:$.require("detail")' }])''',
+        'pages': [
+          {
+            'path': 'detail',
+            'rule': r'''
+          const data = JSON.parse(fetch('https://above.pirelto.cc/api/toc/v1/dramas/' + getParam('id')));
+          setResult(data.episodes.map(episode => ({
+            title: '第' + episode.indexNo + '集',
+            url: $('hiker://empty').lazyRule(function () { throw Error('No direct address'); }),
+            col_type: 'text_2'
+          })));
+        ''',
+          },
+        ],
+      });
+      final service = HikerService(
+        runtime: HikerRuntime(
+          evaluate: _evaluate,
+          read: read,
+          loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
+        ),
+      );
+      final movie = (await service.browse(source)).videos.single;
+      final line = (await service.detail(source, movie)).lines.single;
+      expect(line.titles, ['第1集', '第2集']);
+      final first = await service.playback(source, line.urls.first);
+      final second = await service.playback(source, line.urls.last);
+      expect([first.url.path, second.url.path], ['/01.m3u8', '/02.m3u8']);
+      expect(requests, ['/api/toc/v1/dramas/fixture']);
+    },
+    skip: !_hasNode(),
+  );
+
+  test(
     'imports, browses, searches globally, opens details and resolves episodes',
     () async {
       SharedPreferences.setMockInitialValues({});

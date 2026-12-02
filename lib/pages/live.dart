@@ -17,6 +17,7 @@ class LivePage extends ConsumerStatefulWidget {
 }
 
 class _LivePageState extends ConsumerState<LivePage> {
+  final _playerSlot = GlobalKey();
   List<LiveSource> _sources = [];
   LiveSource? _selectedSource;
   List<LiveChannel> _channels = [];
@@ -252,12 +253,15 @@ class _LivePageState extends ConsumerState<LivePage> {
       return const Center(child: Text('请选择频道', style: TextStyle(color: Colors.white54)));
     }
 
-    return EchoVideoPlayer(
-      key: ValueKey(_currentChannel!.url), // 频道切换时强制重建播放器
-      url: _currentChannel!.url,
-      title: _currentChannel!.name,
-      isLive: true,
-      httpHeaders: {...?_selectedSource?.requestHeaders, ..._currentChannel!.requestHeaders},
+    return KeyedSubtree(
+      key: _playerSlot,
+      child: EchoVideoPlayer(
+        key: ValueKey(_currentChannel!.url),
+        url: _currentChannel!.url,
+        title: _currentChannel!.name,
+        isLive: true,
+        httpHeaders: {...?_selectedSource?.requestHeaders, ..._currentChannel!.requestHeaders},
+      ),
     );
   }
 

@@ -504,14 +504,7 @@ class HikerVideoPage extends ConsumerStatefulWidget {
 }
 
 class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
-  late Future<
-    ({
-      List<PlayGroup> lines,
-      String description,
-      Map<String, Map<String, String>> headers,
-    })
-  >
-  _detail;
+  late Future<HikerDetail> _detail;
   int _selected = 0;
   bool _opening = false;
 
@@ -524,23 +517,34 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
   }
 
   Future<void> _play(
-    String target,
-    String episode,
-    Map<String, String> headers,
+    PlayGroup line,
+    int index,
+    Map<String, Map<String, String>> headers,
   ) async {
     setState(() => _opening = true);
     try {
-      final playback = await ref
-          .read(hikerServiceProvider)
-          .playback(widget.source, target, headers: headers);
+      final service = ref.read(hikerServiceProvider);
+      Future<HikerPlayback> resolve(int episode) {
+        final target = line.urls[episode];
+        return service.playback(
+          widget.source,
+          target,
+          headers: headers[target] ?? const {},
+        );
+      }
+
+      final playback = await resolve(index);
       if (mounted) {
         await _openHiker(
           context,
           PlayPage(
             videoUrl: playback.url.toString(),
-            title: '${widget.video.title} · $episode',
+            title: widget.video.title,
             isLive: false,
             httpHeaders: playback.headers,
+            episodeTitles: line.titles,
+            initialEpisode: index,
+            resolveEpisode: resolve,
           ),
         );
       }
@@ -583,7 +587,8 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
           return const Center(child: CircularProgressIndicator());
         }
         final detail = snapshot.data!;
-        final line = detail.lines.isEmpty ? null : detail.lines[_selected];
+        final selected = _selected < detail.lines.length ? _selected : 0;
+        final line = detail.lines.isEmpty ? null : detail.lines[selected];
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
@@ -620,12 +625,12 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
               ],
             ),
             const SizedBox(height: 24),
-            if (line == null)
+            if (line == null && detail.content.isEmpty)
               const Text('此小程序暂未提供可播放的选集')
-            else ...[
+            else if (line != null) ...[
               PlaybackLinePicker(
                 lines: detail.lines,
-                selected: _selected,
+                selected: selected,
                 onSelected: (index) => setState(() => _selected = index),
               ),
               const SizedBox(height: 14),
@@ -638,16 +643,40 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
                     OutlinedButton(
                       onPressed: _opening
                           ? null
-                          : () => _play(
-                              line.urls[index],
-                              line.titles[index],
-                              detail.headers[line.urls[index]] ?? const {},
-                            ),
+                          : () => _play(line, index, detail.headers),
                       child: Text(line.titles[index]),
                     ),
                 ],
               ),
             ],
+            for (final entry in detail.content)
+              if (entry.target case final String target)
+                ListTile(
+                  title: Text(entry.text),
+                  trailing: const Icon(LucideIcons.chevronRight),
+                  onTap: () => _openHiker(
+                    context,
+                    HikerVideoPage(
+                      source: widget.source,
+                      video: VideoDetail(
+                        id: target,
+                        title: entry.text,
+                        poster: '',
+                        playGroups: const [],
+                        source: widget.source.id,
+                        sourceName: widget.source.name,
+                        isHiker: true,
+                      ),
+                    ),
+                  ),
+                )
+              else if (entry.image.isNotEmpty)
+                HikerCover(address: entry.image, reader: true)
+              else
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: SelectableText(entry.text),
+                ),
           ],
         );
       },

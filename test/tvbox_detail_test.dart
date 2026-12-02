@@ -112,6 +112,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
           'https://fixture.test/tvbox.mp4?attempt=${firstPlay + 1}');
+      final retried = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
+      retried.onEnded!();
+      retried.onEnded!();
+      await tester.pumpAndSettle();
+      final next = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
+      expect(next.title, endsWith('自建第 2 集'));
+      expect(next.url, 'https://fixture.test/tvbox.mp4?attempt=${firstPlay + 2}');
+      expect(next.httpHeaders['referer'], 'https://fixture.test/');
+      expect(next.hasNextEpisode, isFalse);
+      expect(next.onEnded, isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

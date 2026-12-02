@@ -520,18 +520,20 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
     setState(() => _resolving = true);
     try {
       final service = ref.read(tvBoxServiceProvider);
-      Future<TvBoxPlayback> resolve() =>
-          service.resolve(widget.source, group.name, group.urls[index]);
-      final playback = await resolve();
+      Future<TvBoxPlayback> resolve(int episode) =>
+          service.resolve(widget.source, group.name, group.urls[episode]);
+      final playback = await resolve(index);
       if (!mounted) return;
       await _open(
         context,
         PlayPage(
           videoUrl: playback.url.toString(),
-          title: '${widget.video.title} · ${group.titles[index]}',
+          title: widget.video.title,
           isLive: false,
           httpHeaders: playback.headers,
-          reloadPlayback: resolve,
+          episodeTitles: group.titles,
+          initialEpisode: index,
+          resolveEpisode: resolve,
         ),
       );
     } catch (error) {

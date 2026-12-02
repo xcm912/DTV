@@ -60,6 +60,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _isDisposed = false;
   int _requestId = 0;
   bool _retryDirectOnError = false;
+  bool _endNotified = false;
   Timer? _startupWatchdog;
   Duration _playbackStart = Duration.zero;
   String? _errorMessage;
@@ -105,6 +106,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     _startupWatchdog?.cancel();
     _retryDirectOnError = false;
+    _endNotified = false;
     _lastProgressSaveTime = null;
     final oldController = _videoController;
     oldController?.removeListener(_videoListener);
@@ -409,7 +411,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           position > (duration - widget.skipConfig!.outroTime)) {
         debugPrint('🛡️ 已触碰片尾: ${widget.skipConfig!.outroTime}s');
         if (widget.onEnded != null) {
-          widget.onEnded!();
+          _notifyEnded();
         } else {
           _videoController!.pause();
         }
@@ -417,13 +419,17 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
 
     // 结束回调
-    if (value.position >= value.duration &&
-        value.duration > Duration.zero &&
-        !value.isPlaying) {
-      if (widget.onEnded != null) {
-        widget.onEnded!();
-      }
+    if (value.isCompleted ||
+        value.duration > Duration.zero && value.position >= value.duration && !value.isPlaying) {
+      _notifyEnded();
     }
+  }
+
+  void _notifyEnded() {
+    final callback = widget.onEnded;
+    if (_endNotified || callback == null) return;
+    _endNotified = true;
+    callback();
   }
 
   Duration? _lastProgressSaveTime;
@@ -462,6 +468,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (widget.isLive && defaultTargetPlatform == TargetPlatform.iOS) {
+      // The controller owns pause/resume and remembers whether it was playing.
+      return;
+    }
     if (state == AppLifecycleState.paused) {
       _videoController?.pause();
     }
@@ -472,7 +482,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     super.build(context);
     // 核心修正：监听去广告开关，变化时重新初始化播放器
     ref.listen(adBlockEnabledProvider, (previous, next) {
-      if (previous != next) {
+      if (!widget.isLive && previous != next) {
         _initializePlayer(resumeAt: _videoController?.value.position);
       }
     });
@@ -500,7 +510,17 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
 
     if (_iosFlv case final stream?) {
-      return IosFlvPlayer(key: ValueKey(stream.url), url: stream.url, headers: stream.headers);
+      return IosFlvPlayer(
+        key: ValueKey(widget.url),
+        url: stream.url,
+        headers: stream.headers,
+        refreshUrl: () async {
+          final route = await ref.read(livePlaybackServiceProvider).resolve(
+            Uri.parse(widget.url), stream.headers, refresh: true,
+          );
+          return route.uri;
+        },
+      );
     }
     if (_isInitializing || _chewieController == null) {
       return const Center(

@@ -42,7 +42,7 @@ function hikerRun(spec) {
   const log = () => {}, print = log, logError = log;
   const addListener = () => {}, setPageTitle = () => {};
   const getHome = url => String(url).match(/^https?:\/\/[^/]+/i)?.[0] || '';
-  const path = url => String(url).replace(/^hiker:\/\/page\//, '');
+  const path = url => String(url).replace(/^hiker:\/\/page\//, '').split(/[?#]/, 1)[0];
   const js = code => String(code).replace(/^\s*(?:js:|@js:)/, '');
 
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -124,12 +124,25 @@ function hikerRun(spec) {
     if (typeof code !== 'string') throw Error('规则未附带模块 ' + moduleName);
     const module = { exports: {} };
     modules[moduleName] = module;
-    const exports = module.exports;
-    const returned = eval(js(code));
-    if (returned && typeof returned === 'object' && !Object.keys(module.exports || {}).length) {
-      module.exports = returned;
+    const scope = Object.assign((...args) => $(...args), $);
+    Object.defineProperty(scope, 'exports', {
+      get: () => module.exports,
+      set: value => { module.exports = value; },
+    });
+    try {
+      const returned = evaluateModule(scope, module, code);
+      if (returned && typeof returned === 'object' && !Object.keys(module.exports || {}).length) {
+        module.exports = returned;
+      }
+      return module.exports;
+    } catch (error) {
+      delete modules[moduleName];
+      throw error;
     }
-    return module.exports;
+  }
+  function evaluateModule($, module, code) {
+    const exports = module.exports;
+    return eval(js(code));
   }
   const call = (fn, args) => '(' + String(fn) + ').apply(null,' + JSON.stringify(args) + ')';
   const $ = (url = 'hiker://empty') => ({

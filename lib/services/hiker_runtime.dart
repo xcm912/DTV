@@ -7,6 +7,7 @@ import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
+import 'package:webview_windows/webview_windows.dart';
 
 import 'hiker_http.dart';
 
@@ -44,6 +45,7 @@ class HikerRuntime {
     required String url,
     required String action,
     required Map<String, dynamic> state,
+    void Function(Uri, String)? onRead,
     String keyword = '',
     int page = 1,
   }) async {
@@ -71,7 +73,10 @@ class HikerRuntime {
     var responseChars = 0;
     while (clock.elapsed < limit) {
       final script = '$bootstrap\nhikerRun(${jsonEncode(spec)});';
-      final output = await _evaluate(script).timeout(limit - clock.elapsed);
+      final output = await _evaluate(script).timeout(
+        limit - clock.elapsed,
+        onTimeout: () => throw const FormatException('规则执行超时'),
+      );
       if (output.length > 8 * 1024 * 1024) {
         throw const FormatException('规则结果过大');
       }
@@ -97,6 +102,7 @@ class HikerRuntime {
               request,
               base,
               remaining,
+              onRead: onRead,
               onFailure: (host, message) {
                 networkFailures[host] = message;
               },
@@ -142,6 +148,7 @@ class HikerRuntime {
     Map request,
     Uri? base,
     Duration remaining, {
+    void Function(Uri, String)? onRead,
     required void Function(String host, String message) onFailure,
   }) async {
     final uri = HikerHttp.url(request['url'], base);
@@ -176,7 +183,7 @@ class HikerRuntime {
         }
         return hex.toString();
       }
-      return await _read(
+      final text = await _read(
         uri.removeFragment(),
         method: method as String,
         body: body as String?,
@@ -184,6 +191,8 @@ class HikerRuntime {
         timeout: timeout,
         maxBytes: 2 * 1024 * 1024,
       );
+      if (method == 'GET') onRead?.call(uri, text);
+      return text;
     } catch (error) {
       final status = RegExp(r'^HTTP \d{3}$');
       final reason = switch (error) {
@@ -200,13 +209,16 @@ class HikerRuntime {
   }
 
   static Future<void> _nativeQueue = Future.value();
-  static Future<String>? _iosRunner;
+  static Future<String>? _webRunner;
+  static bool _preferWebView = false;
   static const _iosChannel = MethodChannel('dtv/hiker');
+  static Future<String> _loadWebRunner() =>
+      _webRunner ??= rootBundle.loadString('assets/hiker_evaluator.html');
 
   static Future<String> _evaluateNative(String source) {
     final evaluation = _nativeQueue.then(
       (_) => Platform.isWindows
-          ? _runWorker(source)
+          ? _runWindows(source)
           : Platform.isIOS
           ? _runIos(source)
           : Isolate.run(() => _runNative(source)),
@@ -219,9 +231,7 @@ class HikerRuntime {
   }
 
   static Future<String> _runIos(String source) async {
-    final runner = await (_iosRunner ??= rootBundle.loadString(
-      'assets/hiker_evaluator.html',
-    ));
+    final runner = await _loadWebRunner();
     try {
       final result = await _iosChannel.invokeMethod<String>('evaluate', {
         'source': source,
@@ -233,6 +243,90 @@ class HikerRuntime {
       throw const FormatException('安装包缺少 iOS 海阔运行组件');
     } on PlatformException catch (error) {
       throw FormatException(error.message ?? '规则进程运行失败');
+    }
+  }
+
+  static Future<String> _runWindows(String source) async {
+    if (_preferWebView) return _runWindowsWebView(source);
+    try {
+      return await _runWorker(source);
+    } on _NativeRuleCrash {
+      final result = await _runWindowsWebView(source);
+      _preferWebView = true;
+      return result;
+    }
+  }
+
+  static Future<String> _runWindowsWebView(String source) async {
+    final controller = WebviewController();
+    try {
+      await controller.initialize().timeout(const Duration(seconds: 6));
+      final loaded = Completer<void>();
+      final evaluated = Completer<String>();
+      final loading = controller.loadingState.listen((state) {
+        if (state == LoadingState.navigationCompleted && !loaded.isCompleted) {
+          loaded.complete();
+        }
+      });
+      final messages = controller.webMessage.listen(
+        (message) {
+          if (evaluated.isCompleted || message is! Map) return;
+          if (message['value'] case final String value) {
+            evaluated.complete(value);
+          } else if (message['error'] case final String message) {
+            evaluated.completeError(FormatException(message));
+          }
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!evaluated.isCompleted) {
+            evaluated.completeError(
+              const FormatException('Windows 海阔备用组件返回的数据无效'),
+              stack,
+            );
+          }
+        },
+      );
+      // Attach error handling before WebView can reply to the script.
+      unawaited(
+        evaluated.future.then<void>(
+          (_) {},
+          onError: (Object _, StackTrace _) {},
+        ),
+      );
+      try {
+        final runner = await _loadWebRunner();
+        await Future.wait([
+          controller.loadStringContent(runner),
+          loaded.future,
+        ], eagerError: true).timeout(const Duration(seconds: 4));
+        await controller
+            .executeScript('''
+          globalThis.dtvEvaluate(${jsonEncode(source)}).then(
+            value => chrome.webview.postMessage({value}),
+            error => chrome.webview.postMessage({error: String(error).slice(0, 500)})
+          );
+        ''')
+            .timeout(const Duration(seconds: 4));
+        return await evaluated.future.timeout(const Duration(seconds: 4));
+      } finally {
+        await messages.cancel();
+        await loading.cancel();
+      }
+    } on MissingPluginException {
+      throw const FormatException('安装包缺少 Windows 海阔备用运行组件');
+    } on PlatformException {
+      throw const FormatException(
+        'Windows 海阔规则进程异常，请确认 Microsoft Edge WebView2 Runtime 可用',
+      );
+    } on TimeoutException {
+      throw const FormatException('Windows 海阔备用运行组件响应超时');
+    } finally {
+      unawaited(
+        controller.dispose().then<void>(
+          (_) {},
+          onError: (Object _, StackTrace _) {},
+        ),
+      );
     }
   }
 
@@ -252,27 +346,40 @@ class HikerRuntime {
     } on ProcessException catch (error) {
       throw FormatException('无法启动海阔运行组件（Windows 错误 ${error.errorCode}）');
     }
+    int? status;
+    var output = '';
     try {
-      final output = process.stdout.transform(utf8.decoder).join();
-      final errors = process.stderr.drain<void>();
-      final exit = process.exitCode;
-      process.stdin.add(utf8.encode(source));
-      final result = await (() async {
-        await process.stdin.flush();
-        await process.stdin.close();
-        return await output;
-      })().timeout(const Duration(seconds: 5));
-      await errors;
-      final status = await exit.timeout(const Duration(seconds: 2));
-      if (status != 0 || result.isEmpty) {
-        throw FormatException('海阔规则运行失败（退出代码 $status）');
+      await Future.wait<void>([
+        process.exitCode.then((value) => status = value),
+        process.stdout
+            .transform(utf8.decoder)
+            .join()
+            .then((value) => output = value),
+        process.stderr.drain<void>(),
+        () async {
+          process.stdin.add(utf8.encode(source));
+          await process.stdin.flush();
+          await process.stdin.close();
+        }(),
+      ]).timeout(const Duration(seconds: 5));
+    } on Object catch (error) {
+      if (status == null && error is TimeoutException) {
+        throw const FormatException('Windows 海阔运行组件响应超时');
       }
-      return result;
-    } on TimeoutException {
-      throw const FormatException('Windows 海阔运行组件响应超时');
+      // A crashed worker can close stdin before it reports an exit status.
+      // Keep the status available for the WebView fallback in that case.
+      if (status == null || status == 0) {
+        throw const FormatException('Windows 海阔运行组件通信失败');
+      }
     } finally {
       process.kill();
     }
+    final code = status!;
+    if ((code & 0xC0000000) == 0xC0000000) throw const _NativeRuleCrash();
+    if (code != 0 || output.isEmpty) {
+      throw FormatException('海阔规则运行失败（退出代码 $code）');
+    }
+    return output;
   }
 
   static String _runNative(String source) {
@@ -304,4 +411,8 @@ class HikerRuntime {
       if (Platform.isAndroid) library.close();
     }
   }
+}
+
+class _NativeRuleCrash implements Exception {
+  const _NativeRuleCrash();
 }

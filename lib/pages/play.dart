@@ -9,7 +9,9 @@ class PlayPage extends ConsumerStatefulWidget {
   final String title;
   final bool isLive;
   final Map<String, String> httpHeaders;
-  final Future<TvBoxPlayback> Function()? reloadPlayback;
+  final List<String> episodeTitles;
+  final int initialEpisode;
+  final Future<TvBoxPlayback> Function(int)? resolveEpisode;
 
   const PlayPage({
     super.key,
@@ -17,7 +19,9 @@ class PlayPage extends ConsumerStatefulWidget {
     required this.title,
     this.isLive = true,
     this.httpHeaders = const {},
-    this.reloadPlayback,
+    this.episodeTitles = const [],
+    this.initialEpisode = 0,
+    this.resolveEpisode,
   });
 
   @override
@@ -25,19 +29,34 @@ class PlayPage extends ConsumerStatefulWidget {
 }
 
 class _PlayPageState extends ConsumerState<PlayPage> {
-  final GlobalKey _playerKey = GlobalKey();
   TvBoxPlayback? _playback;
+  late int _episode = widget.initialEpisode;
+  int _playbackAttempt = 0;
+  bool _autoPlay = true;
   bool _reloading = false;
   String? _reloadError;
 
-  Future<void> _retry() async {
-    if (_reloading || widget.reloadPlayback == null) return;
+  bool get _hasNext =>
+      widget.resolveEpisode != null &&
+      _episode + 1 < widget.episodeTitles.length;
+
+  Future<void> _loadEpisode(int index) async {
+    final resolve = widget.resolveEpisode;
+    if (!mounted ||
+        _reloading ||
+        resolve == null ||
+        index < 0 ||
+        index >= widget.episodeTitles.length) {
+      return;
+    }
     setState(() {
+      _episode = index;
+      _playbackAttempt++;
       _reloading = true;
       _reloadError = null;
     });
     try {
-      final playback = await widget.reloadPlayback!();
+      final playback = await resolve(index);
       if (mounted) setState(() => _playback = playback);
     } catch (error) {
       if (mounted) {
@@ -52,8 +71,21 @@ class _PlayPageState extends ConsumerState<PlayPage> {
     }
   }
 
+  void _retry() => _loadEpisode(_episode);
+
+  void _next(int current, int attempt) {
+    if (current == _episode && attempt == _playbackAttempt && _hasNext) {
+      _loadEpisode(current + 1);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final current = _episode;
+    final attempt = _playbackAttempt;
+    final title = widget.episodeTitles.isEmpty
+        ? widget.title
+        : '${widget.title} · ${widget.episodeTitles[current]}';
     return PopScope(
       canPop: true,
       onPopInvokedWithResult: (didPop, result) {
@@ -76,12 +108,21 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                         ),
                       )
                     : EchoVideoPlayer(
-                        key: _playerKey,
+                        key: ValueKey(attempt),
                         url: _playback?.url.toString() ?? widget.videoUrl,
-                        title: widget.title,
+                        title: title,
                         isLive: widget.isLive,
                         httpHeaders: _playback?.headers ?? widget.httpHeaders,
-                        onRetry: widget.reloadPlayback == null ? null : _retry,
+                        onRetry: widget.resolveEpisode == null ? null : _retry,
+                        hasNextEpisode: _hasNext,
+                        onNextEpisode: _hasNext
+                            ? () => _next(current, attempt)
+                            : null,
+                        onEnded: _autoPlay && _hasNext
+                            ? () {
+                                if (_autoPlay) _next(current, attempt);
+                              }
+                            : null,
                         referer:
                             widget.isLive && widget.videoUrl.startsWith('http')
                             ? Uri.parse(widget.videoUrl).origin
@@ -89,6 +130,16 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                       ),
               ),
             ),
+            if (widget.episodeTitles.length > 1)
+              Positioned(
+                top: 40,
+                right: 20,
+                child: FilterChip(
+                  label: const Text('自动连播'),
+                  selected: _autoPlay,
+                  onSelected: (value) => setState(() => _autoPlay = value),
+                ),
+              ),
 
             // Back button - 采用与点播页一致的简洁风格
             Positioned(

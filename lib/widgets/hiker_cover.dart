@@ -6,9 +6,10 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../services/hiker_http.dart';
 
 class HikerCover extends StatefulWidget {
-  const HikerCover({super.key, required this.address});
+  const HikerCover({super.key, required this.address, this.reader = false});
 
   final String address;
+  final bool reader;
 
   @override
   State<HikerCover> createState() => _HikerCoverState();
@@ -46,6 +47,20 @@ class _HikerCoverState extends State<HikerCover> {
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: const Center(child: Icon(LucideIcons.image, size: 20)),
     );
+    if (widget.reader) {
+      return FutureBuilder<Uint8List?>(
+        future: _cover,
+        builder: (_, snapshot) => snapshot.hasData
+            ? Image.memory(
+                snapshot.data!,
+                fit: BoxFit.fitWidth,
+                cacheWidth: 1200,
+                errorBuilder: (_, _, _) =>
+                    SizedBox(height: 80, child: placeholder),
+              )
+            : SizedBox(height: 80, child: placeholder),
+      );
+    }
     return AspectRatio(
       aspectRatio: 2 / 3,
       child: FutureBuilder<Uint8List?>(

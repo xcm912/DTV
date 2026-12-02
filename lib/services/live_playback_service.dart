@@ -28,8 +28,9 @@ class LivePlaybackService {
 
   Future<({Uri uri, LiveMediaFormat format})> resolve(
     Uri initial,
-    Map<String, String> headers,
-  ) async {
+    Map<String, String> headers, {
+    bool refresh = false,
+  }) async {
     var uri = initial;
     final token = CancelToken();
     final timer = Timer(const Duration(seconds: 4), token.cancel);
@@ -43,7 +44,7 @@ class LivePlaybackService {
           options: Options(
             responseType: ResponseType.stream,
             followRedirects: false,
-            headers: headers,
+            headers: {...headers, if (refresh) 'cache-control': 'no-cache'},
             validateStatus: (status) => status != null && status < 400,
           ),
         );
