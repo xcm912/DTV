@@ -8,6 +8,8 @@ import '../services/cms_service.dart';
 import '../services/config_service.dart';
 import '../services/hiker_service.dart';
 import '../services/tvbox_service.dart';
+import '../services/web_source_discovery.dart';
+import '../services/web_source_service.dart';
 import '../models/site.dart';
 import '../models/movie.dart';
 import '../widgets/zen_ui.dart';
@@ -124,17 +126,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final configService = ref.read(configServiceProvider);
     final tvBoxService = ref.read(tvBoxServiceProvider);
     final hikerService = ref.read(hikerServiceProvider);
-    final (sites, stations, miniPrograms) = await (
+    final webService = ref.read(webSourceServiceProvider);
+    final (sites, stations, miniPrograms, web) = await (
       configService.getSites(),
       tvBoxService.sources(),
       HikerService.supported ? hikerService.sources() : Future.value(<HikerSource>[]),
+      webService.sources(),
     ).wait;
     if (!mounted || request != _searchRequest) return;
     final activeSites = sites.where((s) => !s.disabled).toList();
     final tvBoxSources = stations.where((source) => source.enabled).toList();
     final hikerSources = miniPrograms.where((source) => source.enabled).toList();
 
-    if (activeSites.isEmpty && tvBoxSources.isEmpty && hikerSources.isEmpty) {
+    final websites = web.where((source) => source.enabled);
+    if (activeSites.isEmpty && tvBoxSources.isEmpty && hikerSources.isEmpty && websites.isEmpty) {
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -153,6 +158,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       miniProgramSources: [
         for (final source in hikerSources) () => hikerService.search(source, searchText),
       ],
+      webSources: [for (final source in websites) () => webService.search(source, searchText)],
     ).listen((allResults) {
       if (!mounted || request != _searchRequest) return;
       final filteredResults = _filterAndSortResults(allResults, searchText).take(1200).toList();
@@ -230,6 +236,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
     ref.listen(tvBoxSourcesProvider, refresh<TvBoxSource>);
     ref.listen(hikerSourcesProvider, refresh<HikerSource>);
+    ref.listen(webSourcesProvider, refresh<WebSource>);
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final isPC = screenWidth > 800;
@@ -544,7 +551,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Future<void> _openResult(VideoDetail item, List<VideoDetail>? group) async {
-    VideoDetail? preferred = group == null && item.isTvBox ? item : null;
+    VideoDetail? preferred = group == null && (item.isTvBox || item.isWebSource) ? item : null;
     if (group != null && group.length > 1 && group.any((video) => video.needsSourceDetail)) {
       final automatic = group.where((video) => !video.isHiker).firstOrNull;
       final chosen = await showModalBottomSheet<VideoDetail>(

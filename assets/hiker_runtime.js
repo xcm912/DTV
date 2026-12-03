@@ -92,7 +92,7 @@ function hikerRun(spec) {
   const pending = [];
   const pause = {};
   function codec(operation, bytes, ...options) {
-    if (!bytes || bytes.length > 22000) throw Error('规则数据过大');
+    if (!bytes || bytes.length > 192 * 1024) throw Error('规则数据过大');
     const args = [operation, encodeBytes(bytes), ...options];
     const key = JSON.stringify(['codec', ...args]);
     if (own(spec.responses, key)) {
@@ -186,6 +186,7 @@ function hikerRun(spec) {
   let items = [];
   const setResult = value => { items = Array.isArray(value) ? value : value?.data || []; };
   const setHomeResult = setResult, setSearchResult = setResult;
+  const setError = message => { throw Error(String(message)); };
   const modules = Object.create(null);
   const pages = Object.fromEntries((MY_RULE.pages || []).map(page => [page.path, page.rule]));
   function require(name) {

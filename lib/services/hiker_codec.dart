@@ -7,11 +7,14 @@ import 'package:pointycastle/export.dart';
 
 /// Byte operations used by legacy Hiker rules. The rule receives only bytes.
 class HikerCodec {
+  static const maxInputBytes = 192 * 1024;
+  static const maxRequestKeyChars = maxInputBytes * 4 ~/ 3 + 1024;
+
   static String run(Map request) {
     try {
       final args = request['args'];
       if (args is! List || args.length < 2) return 'error';
-      final data = _bytes(args[1], 22000);
+      final data = _bytes(args[1], maxInputBytes);
       final output = switch (args[0]) {
         'md5' => md5.convert(data).bytes,
         'aes' when args.length == 6 => _aes(data, args),

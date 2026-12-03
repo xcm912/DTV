@@ -51,6 +51,8 @@ class HikerRuntime {
     void Function(Uri, String)? onRead,
     String keyword = '',
     int page = 1,
+    Duration limit = const Duration(seconds: 22),
+    Duration requestLimit = const Duration(seconds: 12),
   }) async {
     if (code.trim().isEmpty) return const {};
     final bootstrap = await (_bootstrap ??= _loadBootstrap());
@@ -74,13 +76,12 @@ class HikerRuntime {
       'responses': responses,
     };
     final clock = Stopwatch()..start();
-    const limit = Duration(seconds: 22);
     var responseChars = 0;
     while (clock.elapsed < limit) {
       final script = '$bootstrap\nhikerRun(${jsonEncode(spec)});';
       final output = await _evaluate(script).timeout(
         limit - clock.elapsed,
-        onTimeout: () => throw const FormatException('规则执行超时'),
+        onTimeout: () => throw FormatException(_timeoutMessage(networkFailures)),
       );
       if (output.length > 8 * 1024 * 1024) {
         throw const FormatException('规则结果过大');
@@ -94,8 +95,9 @@ class HikerRuntime {
       if (data['pending'] case final List pending) {
         final requests = <String, Map>{};
         for (final request in pending.whereType<Map>().take(24)) {
+          final keyLimit = request['kind'] == 'codec' ? HikerCodec.maxRequestKeyChars : 32768;
           if (request['key'] case final String key
-              when key.length <= 32768 && !responses.containsKey(key)) {
+              when key.length <= keyLimit && !responses.containsKey(key)) {
             requests[key] = request;
           }
         }
@@ -112,7 +114,7 @@ class HikerRuntime {
             request['kind'] == 'codec' ? Future.value(HikerCodec.run(request)) : _request(
               request,
               base,
-              remaining,
+              remaining < requestLimit ? remaining : requestLimit,
               onRead: onRead,
               onFailure: (host, message) {
                 networkFailures[host] = message;
@@ -123,7 +125,7 @@ class HikerRuntime {
         for (final entry in requests.entries) {
           final value = contents[index++];
           if (entry.value['kind'] != 'codec' && value != 'error') successfulRequests++;
-          responseChars += value.length;
+          responseChars += entry.key.length + value.length;
           if (responseChars > _maxResponseChars) {
             throw const FormatException('规则网络响应过大');
           }
@@ -152,11 +154,13 @@ class HikerRuntime {
       }
       return data;
     }
-    if (networkFailures.isNotEmpty && successfulRequests == 0) {
-      final failure = networkFailures.entries.first;
-      throw FormatException('站点 ${failure.key} ${failure.value}');
-    }
-    throw const FormatException('规则执行超时');
+    throw FormatException(_timeoutMessage(networkFailures));
+  }
+
+  static String _timeoutMessage(Map<String, String> failures) {
+    if (failures.isEmpty) return '规则执行超时';
+    final failure = failures.entries.first;
+    return '站点 ${failure.key} ${failure.value}';
   }
 
   Future<String> _request(
@@ -230,6 +234,7 @@ class HikerRuntime {
 
   static Future<void> _nativeQueue = Future.value();
   static Future<String>? _webRunner;
+  static WebviewController? _windowsRunner;
   static final _windows = HikerWindowsEvaluator(_runWorker, _runWindowsWebView);
   static const _iosChannel = MethodChannel('dtv/hiker');
   static Future<String> _loadWebRunner() =>
@@ -303,16 +308,23 @@ class HikerRuntime {
   }
 
   static Future<String> _runWindowsWebView(String source) async {
-    final controller = WebviewController();
+    final controller = _windowsRunner ?? WebviewController();
+    var keep = false;
     try {
-      await controller.initialize().timeout(const Duration(seconds: 6));
-      final loaded = Completer<void>();
-      final evaluated = Completer<String>();
-      final loading = controller.loadingState.listen((state) {
-        if (state == LoadingState.navigationCompleted && !loaded.isCompleted) {
-          loaded.complete();
+      if (_windowsRunner == null) {
+        await controller.initialize().timeout(const Duration(seconds: 6));
+        final loaded = Completer<void>();
+        final loading = controller.loadingState.listen((state) {
+          if (state == LoadingState.navigationCompleted && !loaded.isCompleted) loaded.complete();
+        });
+        try {
+          await controller.loadStringContent(await _loadWebRunner());
+          await loaded.future.timeout(const Duration(seconds: 4));
+        } finally {
+          await loading.cancel();
         }
-      });
+      }
+      final evaluated = Completer<String>();
       final messages = controller.webMessage.listen(
         (message) {
           if (evaluated.isCompleted || message is! Map) return;
@@ -334,21 +346,18 @@ class HikerRuntime {
       // Attach error handling before WebView can reply to the script.
       unawaited(evaluated.future.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
       try {
-        final runner = await _loadWebRunner();
-        await Future.wait([
-          controller.loadStringContent(runner),
-          loaded.future,
-        ], eagerError: true).timeout(const Duration(seconds: 4));
         await controller.executeScript('''
           globalThis.dtvEvaluate(${jsonEncode(source)}).then(
             value => chrome.webview.postMessage({value}),
             error => chrome.webview.postMessage({error: String(error).slice(0, 500)})
           );
         ''').timeout(const Duration(seconds: 4));
-        return await evaluated.future.timeout(const Duration(seconds: 4));
+        final output = await evaluated.future.timeout(const Duration(seconds: 4));
+        _windowsRunner = controller;
+        keep = true;
+        return output;
       } finally {
         await messages.cancel();
-        await loading.cancel();
       }
     } on MissingPluginException {
       throw const HikerWindowsTransportError('安装包缺少 Windows 海阔备用运行组件');
@@ -357,7 +366,10 @@ class HikerRuntime {
     } on TimeoutException {
       throw const HikerWindowsTransportError('Windows 海阔备用运行组件响应超时');
     } finally {
-      unawaited(controller.dispose().then<void>((_) {}, onError: (Object _, StackTrace _) {}));
+      if (!keep) {
+        _windowsRunner = null;
+        unawaited(controller.dispose().then<void>((_) {}, onError: (Object _, StackTrace _) {}));
+      }
     }
   }
 

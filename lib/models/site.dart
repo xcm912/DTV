@@ -60,8 +60,9 @@ class VideoDetail {
   final String? typeName;
   final bool isTvBox;
   final bool isHiker;
+  final bool isWebSource;
 
-  bool get needsSourceDetail => isTvBox || isHiker;
+  bool get needsSourceDetail => isTvBox || isHiker || isWebSource;
 
   VideoDetail({
     required this.id,
@@ -75,6 +76,7 @@ class VideoDetail {
     this.typeName,
     this.isTvBox = false,
     this.isHiker = false,
+    this.isWebSource = false,
   });
 
   @override

@@ -175,6 +175,7 @@ class HikerService {
     String keyword = '',
     int page = 1,
     void Function(Uri, String)? onRead,
+    Duration limit = const Duration(seconds: 22),
   }) {
     final previous = _executions[source.id] ?? Future.value();
     final next = previous.then((_) async {
@@ -187,6 +188,8 @@ class HikerService {
         page: page,
         keyword: keyword,
         onRead: onRead,
+        limit: limit,
+        requestLimit: _isOne(source) ? const Duration(seconds: 3) : const Duration(seconds: 12),
       );
       if (result['state'] case final Map<String, dynamic> state) {
         if (jsonEncode(state).length <= 2 * 1024 * 1024) {
@@ -207,6 +210,9 @@ class HikerService {
 
   static String _field(HikerSource source, String key) =>
       (source.rule[key] as String?) ?? '';
+  static bool _isOne(HikerSource source) =>
+      _field(source, 'find_rule').contains('require("onev").home()') &&
+      _field(source, 'searchFind').contains('require("onev").search()');
   static String _substitute(String value, int page, String keyword) => value
       .replaceAll('fypage', '$page')
       .replaceAll('**', Uri.encodeComponent(keyword));
@@ -250,8 +256,28 @@ class HikerService {
       '',
     );
     final code = link?.code ?? _pageCode(source, url) ?? _field(source, 'find_rule');
-    final result = await _evaluate(source, code, url, 'home', page: page);
-    return _list(source, _items(result), url, result['networkMessage'] as String?);
+    final tryOneSearch = target == null && _isOne(source);
+    HikerPageData? home;
+    Object? failure;
+    try {
+      final result = await _evaluate(source, code, url, 'home', page: page,
+        limit: tryOneSearch ? const Duration(seconds: 13) : const Duration(seconds: 22));
+      home = _list(source, _items(result), url, result['networkMessage'] as String?);
+      if (!tryOneSearch || home.videos.isNotEmpty) return home;
+    } catch (error) {
+      if (!tryOneSearch) rethrow;
+      failure = error;
+    }
+    try {
+      final backup = await searchPage(source, '生活', page: page);
+      if (backup.videos.isNotEmpty) {
+        return (videos: backup.videos, controls: home?.controls ?? backup.controls, message: '推荐接口暂不可用，展示「生活」搜索结果');
+      }
+      return home ?? backup;
+    } catch (_) {
+      if (home != null) return home;
+      throw failure ?? const FormatException('ONE一个暂未返回内容');
+    }
   }
 
   Future<HikerPageData> searchPage(

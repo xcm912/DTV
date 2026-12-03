@@ -38,23 +38,30 @@ final class HikerWebEvaluator: NSObject, WKNavigationDelegate {
   private var source = ""
   private var timer: Timer?
   private var starting = false
+  private var loadedRunner: String?
 
   func evaluate(runner: String, source: String, result: @escaping FlutterResult) {
     guard reply == nil else {
       result(FlutterError(code: "hiker_busy", message: "规则运行组件正忙", details: nil))
       return
     }
+    self.reply = result
+    self.source = source
+    timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
+      self?.fail("规则运行组件响应超时")
+    }
+    if let view = webView, loadedRunner == runner {
+      run(in: view)
+      return
+    }
+    discardView()
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     let view = WKWebView(frame: .zero, configuration: configuration)
     view.navigationDelegate = self
     self.webView = view
-    self.reply = result
-    self.source = source
+    self.loadedRunner = runner
     self.starting = true
-    timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
-      self?.fail("规则运行组件响应超时")
-    }
     view.loadHTMLString(runner, baseURL: nil)
   }
 
@@ -71,6 +78,10 @@ final class HikerWebEvaluator: NSObject, WKNavigationDelegate {
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard starting && webView === self.webView else { return }
     starting = false
+    run(in: webView)
+  }
+
+  private func run(in webView: WKWebView) {
     Task { @MainActor [weak self, weak webView, source = self.source] in
       guard let webView = webView else { return }
       do {
@@ -101,7 +112,15 @@ final class HikerWebEvaluator: NSObject, WKNavigationDelegate {
   }
 
   private func fail(_ message: String) {
+    discardView()
     finish(FlutterError(code: "hiker_evaluation", message: message, details: nil))
+  }
+
+  private func discardView() {
+    webView?.navigationDelegate = nil
+    webView?.stopLoading()
+    webView = nil
+    loadedRunner = nil
   }
 
   private func finish(_ value: Any) {
@@ -111,9 +130,6 @@ final class HikerWebEvaluator: NSObject, WKNavigationDelegate {
     timer = nil
     starting = false
     source = ""
-    webView?.navigationDelegate = nil
-    webView?.stopLoading()
-    webView = nil
     result?(value)
   }
 }

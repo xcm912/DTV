@@ -169,6 +169,7 @@ class CmsService {
     String query, {
     List<Future<List<VideoDetail>> Function()> extraSources = const [],
     List<Future<List<VideoDetail>> Function()> miniProgramSources = const [],
+    List<Future<List<VideoDetail>> Function()> webSources = const [],
     bool publishTogether = false,
   }) async* {
     final cancelToken = CancelToken();
@@ -192,7 +193,7 @@ class CmsService {
                 : null,
           ),
     ]);
-    if (catalogs.isEmpty && extraSources.isEmpty && miniProgramSources.isEmpty) {
+    if (catalogs.isEmpty && extraSources.isEmpty && miniProgramSources.isEmpty && webSources.isEmpty) {
       yield [];
       return;
     }
@@ -265,8 +266,11 @@ class CmsService {
         runPool(catalogs, 36),
         runPool(extraSources, 5),
         runPool(miniProgramSources, 4),
-      ] else
+        runPool(webSources, 2),
+      ] else ...[
         runPool([...catalogs, ...extraSources, ...miniProgramSources], 6),
+        runPool(webSources, 2),
+      ],
     ]).then((_) => finish()));
     yield* controller.stream;
   }

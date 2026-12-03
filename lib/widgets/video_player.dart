@@ -220,22 +220,17 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
       VideoPlayerController controller;
       try {
-        if (isIOS && usingProxy) {
+        if (usingProxy) {
           try {
             controller = await _openVideo(
               proxyUri, headers, useHlsHint, volume, requestedStart, requestId,
-              timeout: const Duration(seconds: 3),
+              timeout: Duration(seconds: isIOS || widget.probeTvBoxMedia ? 3 : 20),
             );
           } catch (_) {
             if (!isCurrent()) return;
             usingProxy = false;
             controller = await openOrigin();
           }
-        } else if (usingProxy) {
-          controller = await _openVideo(
-            proxyUri, headers, useHlsHint, volume, requestedStart, requestId,
-            timeout: const Duration(seconds: 20),
-          );
         } else {
           controller = await openOrigin();
         }
@@ -243,11 +238,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         if (!isCurrent()) return;
         if (!usingProxy && widget.probeTvBoxMedia && (isIOS || isWindows) &&
             LivePlaybackService.format(uri) == LiveMediaFormat.unknown) {
-          // Native playback gets the original signed address first. A format
-          // probe is only useful now if it discovers a different media URL.
+          // An endpoint may serve HLS without a filename extension.
           final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
           if (!isCurrent()) return;
-          if (route.uri == uri || route.format == LiveMediaFormat.unknown) {
+          if (route.format == LiveMediaFormat.unknown ||
+              (route.uri == uri && route.format != LiveMediaFormat.hls)) {
             rethrow;
           }
           controller = await _openVideo(
@@ -265,7 +260,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       }
 
       _videoController = controller;
-      _retryDirectOnError = isIOS && usingProxy;
+      _retryDirectOnError = usingProxy;
       _retryIosCompatibilityOnError =
           canUseCompatibility && !usingProxy && !usingCompatibility;
       _playbackStart = controller.value.position;

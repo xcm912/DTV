@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:echotv/services/cms_service.dart';
 import 'package:echotv/services/hiker_http.dart';
 import 'package:echotv/services/hiker_runtime.dart';
@@ -227,6 +228,7 @@ void main() {
 
   test('legacy rules can use signed bytes, MD5, AES and zlib without Java', () async {
     final compressed = base64Encode(zlib.encode([1, 2, 128, 255]));
+    final large = List<int>.filled(63000, 97);
     final runtime = HikerRuntime(
       evaluate: _evaluate,
       loadBootstrap: () => File('assets/hiker_runtime.js').readAsString(),
@@ -238,6 +240,8 @@ void main() {
         bytes.set([97, 98, 99]);
         const b64 = java.util.Base64.getEncoder();
         const digest = java.security.MessageDigest.getInstance('MD5').digest(bytes);
+        const largeDigest = java.security.MessageDigest.getInstance('MD5')
+          .digest(Int8Array.from(decodeBytes(getMyVar('large'))));
         const native = javax.crypto;
         const key = new native.spec.SecretKeySpec(new Int8Array(16), 'AES');
         const iv = new native.spec.IvParameterSpec(new Int8Array(16));
@@ -257,12 +261,13 @@ void main() {
         while (!inflater.finished()) {
           expanded.push(...block.slice(0, inflater.inflate(block)));
         }
-        ({digest: b64.encodeToString(digest), ...output, expanded});
+        ({digest: b64.encodeToString(digest), largeDigest: b64.encodeToString(largeDigest), ...output, expanded});
       ''',
-      url: 'hiker://empty', action: 'lazy', state: {'compressed': compressed},
+      url: 'hiker://empty', action: 'lazy', state: {'compressed': compressed, 'large': base64Encode(large)},
     );
     expect(result['result'], {
       'digest': 'kAFQmDzST7DWlj99KOF/cg==',
+      'largeDigest': base64Encode(md5.convert(large).bytes),
       'CBC': 'YWJj', 'ECB': 'YWJj', 'expanded': [1, 2, -128, -1],
     });
   }, skip: !_hasNode());

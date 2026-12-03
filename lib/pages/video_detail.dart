@@ -12,6 +12,8 @@ import '../providers/history_provider.dart';
 import '../services/video_quality_service.dart';
 import '../services/source_optimizer_service.dart';
 import '../services/tvbox_service.dart';
+import '../services/web_source_discovery.dart';
+import '../services/web_source_service.dart';
 import 'tvbox.dart' show openTvBoxPlaybackPage;
 import '../widgets/cover_image.dart';
 import '../widgets/zen_ui.dart';
@@ -45,6 +47,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   // 核心数据
   final List<VideoDetail> _availableSources = [];
   final Map<String, TvBoxSource> _tvBoxSources = {};
+  final _webSources = <String, WebSource>{};
   VideoDetail? _currentSource;
   VideoDetail? _pendingSource;
   int _lineIndex = 0;
@@ -127,17 +130,22 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final cmsService = ref.read(cmsServiceProvider);
     final configService = ref.read(configServiceProvider);
     final tvBox = ref.read(tvBoxServiceProvider);
+    final web = ref.read(webSourceServiceProvider);
     unawaited(_loadMetadata());
 
     final cmsSites = configService.getSites().catchError((Object _) => <SiteConfig>[]);
     final stations = tvBox.sources().catchError((Object _) => <TvBoxSource>[]);
+    final websites = web.sources().catchError((Object _) => <WebSource>[]);
     final sites = (await cmsSites).where((site) => !site.disabled);
     final tvBoxSources = (await stations).where((source) => source.enabled);
+    final webSources = (await websites).where((source) => source.enabled);
     if (!mounted) return;
     _tvBoxSources.addEntries(tvBoxSources.map((source) => MapEntry(source.id, source)));
+    _webSources.addEntries(webSources.map((source) => MapEntry(source.id, source)));
 
     final initial = widget.searchResults.where(
-      (video) => !video.isTvBox || _tvBoxSources.containsKey(video.source),
+      (video) => (!video.isTvBox || _tvBoxSources.containsKey(video.source)) &&
+          (!video.isWebSource || _webSources.containsKey(video.source)),
     ).toList();
     _addSources(initial);
     final preferred = widget.preferredSource;
@@ -145,7 +153,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       if (initial.contains(preferred)) {
         unawaited(_switchSource(preferred));
       } else {
-        _showSourceError(const FormatException('此 TVBox 站源已停用或删除'));
+        _showSourceError(const FormatException('此站源已停用或删除'));
       }
     }
     _queueProbes(initial);
@@ -160,6 +168,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       extraSources: [
         for (final source in pendingTvBox)
           () => tvBox.search(source, widget.subject.title),
+      ],
+      webSources: [
+        for (final source in webSources.where((source) => !searched.contains(source.id)))
+          () => web.search(source, widget.subject.title),
       ],
     )) {
       if (!mounted) return;
@@ -176,7 +188,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (!mounted) return;
     setState(() {
       _isSearching = false;
-      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && initial.isEmpty;
+      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && _webSources.isEmpty && initial.isEmpty;
       if (_availableSources.isEmpty) {
         _loadingMessage = _noSitesConfigured ? '未配置有效视频源' : '未搜到可用资源';
       }
@@ -302,7 +314,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     var quality = VideoQualityInfo.error();
     var skipped = false;
     try {
-      final detail = source.isTvBox ? await _getTvBoxDetail(source) : source;
+      final detail = await _getSourceDetail(source);
       if (!mounted) return;
       final service = ref.read(videoQualityServiceProvider);
       for (var lineIndex = 0; lineIndex < detail.playGroups.length; lineIndex++) {
@@ -315,8 +327,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         final episode = _currentEpisodeIndex >= 0 && _currentEpisodeIndex < group.urls.length
             ? _currentEpisodeIndex : 0;
         try {
-          final playback = source.isTvBox
-              ? await _resolveTvBox(detail, group, episode)
+          final playback = _needsPlaybackResolution(source)
+              ? await _resolveSource(detail, group, episode)
               : (url: Uri.parse(group.urls[episode]), headers: const <String, String>{});
           if (!mounted) return;
           if (_isTvBoxPlayingOrSelected(source)) {
@@ -351,6 +363,23 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       video.isTvBox && (video.source == _currentSource?.source ||
           video.source == _pendingSource?.source);
 
+  bool _needsPlaybackResolution(VideoDetail video) => video.isTvBox || video.isWebSource;
+
+  Future<VideoDetail> _getSourceDetail(VideoDetail video) {
+    if (video.isTvBox) return _getTvBoxDetail(video);
+    if (!video.isWebSource || video.playGroups.isNotEmpty) return Future.value(video);
+    final source = _webSources[video.source];
+    if (source == null) throw const FormatException('此网页源已停用或删除');
+    return _tvBoxDetails.putIfAbsent(video, () async {
+      try {
+        return await ref.read(webSourceServiceProvider).detail(source, video);
+      } catch (_) {
+        _tvBoxDetails.remove(video);
+        rethrow;
+      }
+    });
+  }
+
   Future<VideoDetail> _getTvBoxDetail(VideoDetail video) async {
     final station = _tvBoxSources[video.source];
     if (station == null) throw const FormatException('此 TVBox 站源已停用或删除');
@@ -374,7 +403,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     }
   }
 
-  Future<TvBoxPlayback> _resolveTvBox(VideoDetail video, PlayGroup group, int episode) async {
+  Future<TvBoxPlayback> _resolveSource(VideoDetail video, PlayGroup group, int episode) async {
+    if (video.isWebSource) {
+      final source = _webSources[video.source];
+      if (source == null) throw const FormatException('此网页源已停用或删除');
+      return ref.read(webSourceServiceProvider).playback(source, group.urls[episode]);
+    }
     final station = _tvBoxSources[video.source];
     if (station == null) throw const FormatException('此 TVBox 站源已停用或删除');
     return ref.read(tvBoxServiceProvider).resolve(
@@ -406,7 +440,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       setState(() => _pendingSource = source);
     }
     try {
-      final detail = source.isTvBox ? await _getTvBoxDetail(source) : source;
+      final detail = await _getSourceDetail(source);
       if (!mounted || request != _sourceRequest) return false;
       final line = _testedLines[source] ?? detail.playGroups.indexWhere((group) => group.urls.isNotEmpty);
       if (line < 0 || line >= detail.playGroups.length) {
@@ -418,7 +452,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         _boundEpisodeIndex(detail);
         _prepareTvBoxPlayback();
       });
-      if (!detail.isTvBox) unawaited(_fetchFullDetail(detail));
+      if (!_needsPlaybackResolution(detail)) unawaited(_fetchFullDetail(detail));
       _loadSkipConfig();
       return true;
     } catch (error) {
@@ -441,8 +475,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     _tvBoxPlayback = null;
     final source = _currentSource;
     final group = _selectedLine;
-    if (source == null || !source.isTvBox || group == null) return;
-    final playback = _resolveTvBox(source, group, _currentEpisodeIndex);
+    if (source == null || !_needsPlaybackResolution(source) || group == null) return;
+    final playback = _resolveSource(source, group, _currentEpisodeIndex);
     unawaited(playback.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
     _tvBoxPlayback = playback;
   }
@@ -682,11 +716,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         }
       }
       Widget player(String url, Map<String, String> headers) => EchoVideoPlayer(
-        key: source.isTvBox ? ValueKey(resolution) : _playerKey,
+        key: _needsPlaybackResolution(source) ? ValueKey(resolution) : _playerKey,
         url: url,
         httpHeaders: headers,
-        probeTvBoxMedia: source.isTvBox,
-        onRetry: source.isTvBox ? () => _handlePlayAction(episode) : null,
+        probeTvBoxMedia: _needsPlaybackResolution(source),
+        onRetry: _needsPlaybackResolution(source) ? () => _handlePlayAction(episode) : null,
         resolvePlaybackFallback: source.isTvBox ? (url) async {
           final station = _tvBoxSources[source.source];
           if (station == null) return null;
@@ -712,7 +746,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           if (_autoPlayNext) next();
         } : null,
       );
-      content = source.isTvBox
+      content = _needsPlaybackResolution(source)
           ? FutureBuilder<TvBoxPlayback>(
               future: resolution,
               builder: (context, snapshot) {

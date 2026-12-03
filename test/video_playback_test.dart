@@ -121,6 +121,28 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('Windows retries the same extensionless TVBox URL with an HLS hint', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const address = 'https://fixture.test/watch?token=sample';
+    final probe = _TvBoxHlsProbe();
+    await showPlayer(tester, address, extensionlessTvBoxHls: true, mediaProbe: probe,
+      sourceHeaders: {'Referer': 'https://fixture.test/entry'});
+    expect(video.sources.single.formatHint, isNull);
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Media format unknown'));
+    await tester.pump();
+    expect(probe.requests.single.toString(), address);
+    expect(video.sources, hasLength(2));
+    expect(video.sources.last.uri, address);
+    expect(video.sources.last.formatHint, VideoFormat.hls);
+    expect(video.sources.last.httpHeaders['referer'], 'https://fixture.test/entry');
+    video.ready(1);
+    await tester.pump();
+    expect(find.byType(Chewie), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('Windows can play an alternate TVBox URL after the first fails', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);

@@ -6,25 +6,27 @@ import 'dart:math';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:webview_flutter/webview_flutter.dart' as mobile;
 import 'package:webview_windows/webview_windows.dart' as desktop;
 
 import '../services/hiker_http.dart';
+import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
 import '../widgets/zen_ui.dart';
 import 'play.dart';
 
-class WebSourcesPage extends StatefulWidget {
-  const WebSourcesPage({super.key});
+class WebSourcesPage extends ConsumerStatefulWidget {
+  const WebSourcesPage({super.key, this.manage = false});
+  final bool manage;
 
   @override
-  State<WebSourcesPage> createState() => _WebSourcesPageState();
+  ConsumerState<WebSourcesPage> createState() => _WebSourcesPageState();
 }
 
-class _WebSourcesPageState extends State<WebSourcesPage> {
-  final _service = WebSourceService();
-  late Future<List<WebSource>> _sources = _service.sources();
+class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
+  WebSourceService get _service => ref.read(webSourceServiceProvider);
   bool _busy = false;
 
   Future<void> _change(Future<void> Function() action) async {
@@ -32,7 +34,6 @@ class _WebSourcesPageState extends State<WebSourcesPage> {
     setState(() => _busy = true);
     try {
       await action();
-      if (mounted) setState(() => _sources = _service.sources());
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -46,44 +47,167 @@ class _WebSourcesPageState extends State<WebSourcesPage> {
 
   Future<void> _import() => _change(() async {
     final file = await openFile(acceptedTypeGroups: const [
-      XTypeGroup(label: 'HTML', extensions: ['html', 'htm'],
-        uniformTypeIdentifiers: ['public.html'], mimeTypes: ['text/html']),
+      XTypeGroup(label: 'HTML / JSON', extensions: ['html', 'htm', 'json'],
+        uniformTypeIdentifiers: ['public.html', 'public.json'], mimeTypes: ['text/html', 'application/json']),
     ]);
     if (file == null) return;
-    if (await file.length() > WebSourceService.maxBytes) {
-      throw const FormatException('请选择不超过 2 MB 的 HTML 文件');
+    final isBundle = file.name.toLowerCase().endsWith('.json');
+    if (await file.length() > (isBundle ? WebSourceService.maxBundleBytes : WebSourceService.maxBytes)) {
+      throw FormatException(isBundle ? '网页源清单不能超过 16 MB' : '请选择不超过 2 MB 的 HTML 文件');
     }
-    await _service.add(await file.readAsBytes());
+    final bytes = await file.readAsBytes();
+    if (isBundle) {
+      await _importBundle(utf8.decode(bytes));
+    } else {
+      await _service.add(bytes);
+    }
   });
+
+  Future<void> _importBundle(String content) async {
+    if (utf8.encode(content).length > WebSourceService.maxBundleBytes) {
+      throw const FormatException('网页源清单不能超过 16 MB');
+    }
+    final rows = jsonDecode(content);
+    if (rows is! List || rows.length > 100 || rows.any((row) => row is! Map)) {
+      throw const FormatException('网页源清单格式无效');
+    }
+    for (final row in rows.cast<Map>()) {
+      final address = row['url'];
+      final title = row['title'] is String ? row['title'] as String : null;
+      final content = row['html'];
+      final WebSource source;
+      if (address is String) {
+        source = await _service.addOnline(address, title: title);
+      } else if (content is String) {
+        source = await _service.add(utf8.encode(content));
+      } else {
+        continue;
+      }
+      await _service.update(source, title: title, enabled: row['enabled'] != false);
+    }
+  }
+
+  Future<void> _edit([WebSource? source]) async {
+    var title = source?.title ?? '';
+    var address = source?.address?.toString() ?? '';
+    final editAddress = source == null || source.address != null;
+    final selection = await showDialog<(String, String)>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(source == null ? '添加网页源' : '编辑网页源'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextFormField(initialValue: title, onChanged: (value) => title = value,
+            decoration: const InputDecoration(labelText: '名称')),
+          if (editAddress) TextFormField(initialValue: address, onChanged: (value) => address = value, keyboardType: TextInputType.url,
+            decoration: const InputDecoration(labelText: '网页地址')),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context, (title, address)), child: const Text('保存')),
+        ],
+      ),
+    );
+    if (selection == null || !mounted) return;
+    await _change(() async {
+      if (source == null) {
+        await _service.addOnline(selection.$2, title: selection.$1);
+      } else {
+        await _service.update(source, title: selection.$1, url: editAddress ? selection.$2 : null);
+      }
+    });
+  }
+
+  Future<void> _batch() async {
+    var input = '';
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('批量添加'),
+        content: TextField(onChanged: (value) => input = value, maxLines: 7,
+          decoration: const InputDecoration(hintText: '每行一个网址、名称|网址，或粘贴导出的清单')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context, input), child: const Text('添加')),
+        ],
+      ),
+    );
+    if (value == null || !mounted) return;
+    await _change(() async {
+      if (value.trimLeft().startsWith('[')) {
+        await _importBundle(value);
+        return;
+      }
+      final lines = const LineSplitter().convert(value).map((line) => line.trim()).where((line) => line.isNotEmpty).take(100);
+      for (final line in lines) {
+        final separator = line.indexOf('|');
+        await _service.addOnline(
+          separator < 0 ? line : line.substring(separator + 1),
+          title: separator < 0 ? null : line.substring(0, separator),
+        );
+      }
+    });
+  }
+
+  Future<void> _export(List<WebSource> sources) => _change(() async {
+    if (sources.length > 100) throw const FormatException('清单最多可导出 100 条网页源');
+    final data = jsonEncode(sources.map((s) => s.toJson(withContent: true)).toList());
+    if (utf8.encode(data).length > WebSourceService.maxBundleBytes) {
+      throw const FormatException('网页源清单不能超过 16 MB');
+    }
+    if (Platform.isAndroid || Platform.isIOS) {
+      await Clipboard.setData(ClipboardData(text: data));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('网页源清单已复制')));
+      return;
+    }
+    final file = await getSaveLocation(suggestedName: 'DTV-网页源.json');
+    if (file == null) return;
+    await File(file.path).writeAsString(data);
+  });
+
+  void _open(WebSource source) {
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => _WebSourceView(source, _service)));
+  }
 
   @override
   Widget build(BuildContext context) => ZenScaffold(
-    appBar: AppBar(title: const Text('网页源'), actions: [
-      IconButton(onPressed: _busy ? null : _import, icon: const Icon(LucideIcons.filePlus), tooltip: '导入 HTML'),
-    ]),
-    body: FutureBuilder(
-      future: _sources,
-      builder: (context, snapshot) {
-        final sources = snapshot.data;
-        if (snapshot.hasError) return const Center(child: Text('无法读取网页源'));
-        if (sources == null) return const Center(child: CircularProgressIndicator());
-        if (sources.isEmpty) {
-          return Center(child: TextButton.icon(
-            onPressed: _busy ? null : _import,
-            icon: const Icon(LucideIcons.filePlus), label: const Text('导入 HTML'),
-          ));
-        }
-        return ListView(
-          padding: const EdgeInsets.all(16),
+    appBar: AppBar(title: const Text('网页源')),
+    body: ref.watch(webSourcesProvider).when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (_, _) => const Center(child: Text('无法读取网页源')),
+      data: (sources) => Column(
           children: [
-            for (final source in sources)
-              ListTile(
+            if (!widget.manage)
+              Card(margin: const EdgeInsets.all(16), child: ListTile(
                 leading: const Icon(LucideIcons.globe),
-                title: Text(source.title),
-                onTap: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(builder: (_) => _WebSourceView(source, _service)),
+                title: const Text('常用网页'),
+                subtitle: Text('共 ${sources.length} 条，已启用 ${sources.where((s) => s.enabled).length} 条'),
+                trailing: OutlinedButton(
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(builder: (_) => const WebSourcesPage(manage: true)),
+                  ),
+                  child: const Text('管理'),
                 ),
-                trailing: IconButton(
+              )),
+            Expanded(child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+              for (final source in sources.where((s) => widget.manage || s.enabled))
+              Card(child: ListTile(
+                leading: widget.manage ? PopupMenuButton<int>(
+                  tooltip: '调整顺序', icon: const Icon(LucideIcons.arrowDownUp),
+                  onSelected: (offset) => _change(() => _service.move(source, offset)),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: -1, child: Text('上移')),
+                    PopupMenuItem(value: 1, child: Text('下移')),
+                  ],
+                ) : const Icon(LucideIcons.globe),
+                title: Text(source.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(source.location, maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: source.enabled ? () => _open(source) : null,
+                trailing: !widget.manage ? const Icon(LucideIcons.chevronRight) : Row(mainAxisSize: MainAxisSize.min, children: [
+                  Switch(value: source.enabled, onChanged: _busy ? null : (value) => _change(() => _service.update(source, enabled: value))),
+                  IconButton(tooltip: '编辑', icon: const Icon(LucideIcons.pencil, size: 18), onPressed: _busy ? null : () => _edit(source)),
+                  IconButton(
                   tooltip: '删除网页源', icon: const Icon(LucideIcons.trash2),
                   onPressed: _busy ? null : () => _change(() async {
                     final remove = await showDialog<bool>(
@@ -98,11 +222,22 @@ class _WebSourcesPageState extends State<WebSourcesPage> {
                     );
                     if (remove == true) await _service.remove(source);
                   }),
-                ),
-              ),
+                  ),
+                ]),
+              )),
+              ],
+            )),
+            if (widget.manage) SafeArea(top: false, child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+                OutlinedButton(onPressed: _busy ? null : () => _edit(), child: const Text('添加源')),
+                OutlinedButton(onPressed: _busy ? null : _import, child: const Text('导入 HTML')),
+                OutlinedButton(onPressed: _busy ? null : _batch, child: const Text('批量添加')),
+                OutlinedButton(onPressed: _busy || sources.isEmpty ? null : () => _export(sources), child: const Text('导出')),
+              ]),
+            )),
           ],
-        );
-      },
+      ),
     ),
   );
 }
@@ -139,7 +274,14 @@ class _WebSourceViewState extends State<_WebSourceView> {
       final sdk = await rootBundle.loadString('assets/web_source_sdk.js');
       final storage = await widget.service.storage(widget.source);
       if (!mounted) return;
-      final document = WebSourceService.prepare(widget.source.content, sdk, _token, storage);
+      String? document;
+      try {
+        final content = await widget.service.document(widget.source);
+        document = WebSourceService.prepare(content, sdk, _token, storage, base: widget.source.address);
+      } catch (_) {
+        if (widget.source.address == null) rethrow;
+      }
+      if (!mounted) return;
       if (Platform.isAndroid || Platform.isIOS) {
         final controller = mobile.WebViewController();
         _mobile = controller;
@@ -149,11 +291,18 @@ class _WebSourceViewState extends State<_WebSourceView> {
         });
         await controller.setNavigationDelegate(mobile.NavigationDelegate(
           onNavigationRequest: (request) =>
-              !request.isMainFrame || request.url == 'about:blank' || request.url.startsWith('data:text/html')
+              !request.isMainFrame ||
+                  request.url == 'about:blank' ||
+                  request.url.startsWith('data:text/html') ||
+                  widget.source.address != null && HikerHttp.url(request.url) != null
               ? mobile.NavigationDecision.navigate : mobile.NavigationDecision.prevent,
         ));
         if (!mounted) return;
-        await controller.loadHtmlString(document);
+        if (document != null) {
+          await controller.loadHtmlString(document);
+        } else {
+          await controller.loadRequest(widget.source.address!);
+        }
         if (mounted) setState(() => _view = mobile.WebViewWidget(controller: controller));
       } else if (Platform.isWindows) {
         final controller = desktop.WebviewController();
@@ -162,7 +311,11 @@ class _WebSourceViewState extends State<_WebSourceView> {
         if (!mounted) return;
         _messages = controller.webMessage.listen((message) => unawaited(_receive(message)));
         await controller.setPopupWindowPolicy(desktop.WebviewPopupWindowPolicy.deny);
-        await controller.loadStringContent(document);
+        if (document != null) {
+          await controller.loadStringContent(document);
+        } else {
+          await controller.loadUrl(widget.source.address.toString());
+        }
         if (mounted) setState(() => _view = desktop.Webview(controller));
       } else if (mounted) {
         setState(() => _error = '当前平台无法打开网页源');
