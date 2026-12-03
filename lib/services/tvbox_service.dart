@@ -266,7 +266,14 @@ class TvBoxService {
     String flag,
     String id,
   ) async {
-    return _decodePlayback(await _playerResult(source, flag, id), id);
+    try {
+      return await _decodePlayback(await _playerResult(source, flag, id), id);
+    } on FormatException catch (error) {
+      if (error is TvBoxWebPlayback) rethrow;
+      final direct = _mediaAddress(id);
+      if (direct == null || !_isMedia(direct, '')) rethrow;
+      return (url: direct, headers: const <String, String>{});
+    }
   }
 
   Future<TvBoxPlayback?> resolveAlternative(
@@ -275,12 +282,18 @@ class TvBoxService {
     String id,
     Uri failedUrl,
   ) async {
+    try {
+      final same = await browse(source, 'player', [flag, id, <String>[]]);
+      return await _decodePlayback(same, id, exclude: failedUrl);
+    } on FormatException {
+      // The original response may contain only the failed URL.
+    }
     // A station may issue a new signed address even for the same quality.
-    for (final alternative in [..._alternativeIds(id), id]) {
+    for (final alternative in _alternativeIds(id)) {
       try {
         final result = await browse(source, 'player', [flag, alternative, <String>[]]);
-        if (_mediaCandidates(result['url']).isEmpty) continue;
-        final playback = await _decodePlayback(result, alternative);
+        if (_playbackValues(result).isEmpty) continue;
+        final playback = await _decodePlayback(result, alternative, exclude: failedUrl);
         if (playback.url != failedUrl) return playback;
       } on FormatException {
         continue;
@@ -289,7 +302,7 @@ class TvBoxService {
     return null;
   }
 
-  Future<TvBoxPlayback> _decodePlayback(Map<String, dynamic> data, String id) async {
+  Future<TvBoxPlayback> _decodePlayback(Map<String, dynamic> data, String id, {Uri? exclude}) async {
     final format = (data['format'] ?? data['type'])?.toString() ?? '';
     final raw = data['header'] ?? data['headers'];
     Object? decoded = raw;
@@ -318,13 +331,14 @@ class TvBoxService {
         }
       }
     }
-    final candidates = _mediaCandidates(data['url']).toSet();
+    final candidates = _playbackValues(data).toSet();
     final directId = _mediaAddress(id);
     if (candidates.isEmpty && directId != null && _isMedia(directId, '')) {
       candidates.add(directId);
     }
     Uri? page;
     for (final url in candidates) {
+      if (url == exclude) continue;
       if (_isMedia(url, format) ||
           (!_needsParsing(data['parse']) && !_needsParsing(data['jx']) &&
               !_webPage.hasMatch(url.path))) {
@@ -350,7 +364,7 @@ class TvBoxService {
         browse(source, 'player', [flag, episode, <String>[]]);
 
     final original = await request(id);
-    if (_mediaCandidates(original['url']).isNotEmpty) {
+    if (_playbackValues(original).isNotEmpty) {
       return original;
     }
     // Some spiders choose only the highest of the resolutions attached to an
@@ -358,7 +372,7 @@ class TvBoxService {
     for (final alternative in _alternativeIds(id)) {
       try {
         final result = await request(alternative);
-        if (_mediaCandidates(result['url']).isNotEmpty) return result;
+        if (_playbackValues(result).isNotEmpty) return result;
       } on FormatException {
         continue;
       }
@@ -376,8 +390,21 @@ class TvBoxService {
     return resolutions.skip(1).take(2).map((resolution) => '${match.group(1)}||$resolution');
   }
 
-  static Iterable<Uri> _mediaCandidates(Object? value) =>
-      (value is List ? value : [value]).map(_mediaAddress).whereType<Uri>();
+  static Iterable<Uri> _mediaCandidates(Object? value) sync* {
+    if (value is List) {
+      for (final entry in value.take(24).where((entry) => entry is! List)) {
+        yield* _mediaCandidates(entry);
+      }
+    } else if (_mediaAddress(value is Map ? value['url'] : value) case final uri?) {
+      yield uri;
+    }
+  }
+
+  static Iterable<Uri> _playbackValues(Map<String, dynamic> data) sync* {
+    yield* _mediaCandidates(data['url']);
+    yield* _mediaCandidates(data['urls']);
+    yield* _mediaCandidates(data['playUrl']).where((uri) => _isMedia(uri, ''));
+  }
 
   static bool _needsParsing(Object? value) => value == 1 || value == '1' || value == true || value == 'true';
 

@@ -7,6 +7,7 @@ import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
+import 'package:webview_flutter/webview_flutter.dart' as mobile;
 import 'package:webview_windows/webview_windows.dart';
 
 import 'hiker_codec.dart';
@@ -206,7 +207,9 @@ class HikerRuntime {
         maxBytes: 2 * 1024 * 1024,
       );
       if (method == 'GET') onRead?.call(uri, text);
-      return text;
+      return request['withStatus'] == true
+          ? jsonEncode({'statusCode': 200, 'body': text})
+          : text;
     } catch (error) {
       final status = RegExp(r'^HTTP \d{3}$');
       final reason = switch (error) {
@@ -218,6 +221,9 @@ class HikerRuntime {
         _ => '请求失败',
       };
       onFailure(uri.host, reason);
+      if (request['withStatus'] == true && error is HttpException && status.hasMatch(error.message)) {
+        return jsonEncode({'statusCode': int.parse(error.message.substring(5)), 'body': ''});
+      }
       return 'error';
     }
   }
@@ -230,11 +236,14 @@ class HikerRuntime {
       _webRunner ??= rootBundle.loadString('assets/hiker_evaluator.html');
 
   static Future<String> _evaluateNative(String source) {
+    final hasModules = source.contains('"pages":[{');
     final evaluation = _nativeQueue.then(
       (_) => Platform.isWindows
-          ? _windows(source)
+          ? _windows(source, preferWebView: hasModules)
           : Platform.isIOS
           ? _runIos(source)
+          : Platform.isAndroid && hasModules
+          ? _runAndroidWebView(source)
           : Isolate.run(() => _runNative(source)),
     );
     _nativeQueue = evaluation.then<void>(
@@ -242,6 +251,39 @@ class HikerRuntime {
       onError: (Object _, StackTrace _) {},
     );
     return evaluation;
+  }
+
+  static Future<String> _runAndroidWebView(String source) async {
+    final loaded = Completer<void>();
+    final result = Completer<String>();
+    final controller = mobile.WebViewController();
+    await controller.setJavaScriptMode(mobile.JavaScriptMode.unrestricted);
+    await controller.addJavaScriptChannel('DtvHikerResult', onMessageReceived: (message) {
+      if (!result.isCompleted) result.complete(message.message);
+    });
+    try {
+      await controller.setNavigationDelegate(mobile.NavigationDelegate(
+        onPageFinished: (_) {
+          if (!loaded.isCompleted) loaded.complete();
+        },
+        onNavigationRequest: (request) =>
+            !request.isMainFrame || request.url == 'about:blank' || request.url.startsWith('data:text/html')
+            ? mobile.NavigationDecision.navigate : mobile.NavigationDecision.prevent,
+      ));
+      await controller.loadHtmlString(await _loadWebRunner());
+      await loaded.future.timeout(const Duration(seconds: 5));
+      await controller.runJavaScript('''
+        globalThis.dtvEvaluate(${jsonEncode(source)}).then(
+          value => DtvHikerResult.postMessage(value),
+          error => DtvHikerResult.postMessage(JSON.stringify({error:String(error).slice(0, 500)}))
+        );
+      ''');
+      return await result.future.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      throw const FormatException('Android 海阔网页运行组件响应超时');
+    } finally {
+      await controller.removeJavaScriptChannel('DtvHikerResult');
+    }
   }
 
   static Future<String> _runIos(String source) async {
@@ -422,8 +464,8 @@ class HikerWindowsEvaluator {
   final Future<String> Function(String) _webView;
   bool _preferWebView = false;
 
-  Future<String> call(String source) async {
-    if (_preferWebView) {
+  Future<String> call(String source, {bool preferWebView = false}) async {
+    if (_preferWebView || preferWebView) {
       try {
         return await _webView(source);
       } on HikerWindowsTransportError {

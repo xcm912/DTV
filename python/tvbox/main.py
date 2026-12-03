@@ -62,6 +62,13 @@ class SpiderQueue:
                 break
             self.search_workers += 1
 
+    def start_interactive_workers(self, count=3):
+        for _ in range(count):
+            try:
+                threading.Thread(target=self.run, daemon=True).start()
+            except RuntimeError:
+                break
+
     def run(self, ready=None):
         if ready is None:
             ready = self.ready
@@ -221,7 +228,11 @@ class SpiderHost:
                     args = args[:2]
         result = method(*args)
         if isinstance(result, str):
+            if operation == 'player' and result.lstrip().startswith(('http://', 'https://', '//')):
+                return {'url': result}
             result = json.loads(result)
+        if operation == 'player' and isinstance(result, list):
+            return {'urls': result}
         if not isinstance(result, dict):
             raise ValueError('站源返回格式错误，应为 JSON 对象')
         return result
@@ -266,6 +277,7 @@ def start():
         # Serious Python supplies the app directory on sys.path. Its embedded
         # entry point is evaluated in __main__ without defining __file__.
         requests.start_search_workers()
+        requests.start_interactive_workers()
         dart_bridge.set_enqueue_handler_func(port, enqueue)
         dart_bridge.send_bytes(port, b'{"ready":true}')
         requests.run()

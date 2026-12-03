@@ -260,9 +260,15 @@ class HikerService {
     int page = 1,
   }) async {
     final url = _substitute(_field(source, 'search_url'), page, keyword);
+    final pages = source.rule['pages'];
+    final bundled = pages is List
+        ? pages.whereType<Map>().where((item) =>
+            const {'search', '搜索'}.contains(item['path']) && item['rule'] is String).firstOrNull
+        : null;
+    final search = _field(source, 'searchFind');
     final result = await _evaluate(
       source,
-      _field(source, 'searchFind'),
+      search.trim().isNotEmpty ? search : (bundled?['rule'] as String? ?? ''),
       url,
       'search',
       keyword: keyword,

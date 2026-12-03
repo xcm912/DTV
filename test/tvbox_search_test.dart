@@ -28,7 +28,7 @@ void main() {
     ).forEach((items) => batches.add(items.map((item) => item.id).toList()));
     await tester.pump();
     expect(batches, isEmpty);
-    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 1800));
     expect(batches.single, unorderedEquals(['page1', 'fast']));
     slow.complete([_searchResult('slow')]);
     await tester.pump();
@@ -94,13 +94,13 @@ void main() {
 
     await tester.pump();
     expect(started, 5);
-    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 1800));
     expect(batches.single, unorderedEquals(['page1', 'mini']));
 
     await tester.pump(const Duration(seconds: 11));
     slow.complete([_searchResult('late')]);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 850));
+    await tester.pump(const Duration(milliseconds: 1600));
     expect(started, 9);
     expect(batches.last, unorderedEquals(['page1', 'mini', 'late']));
 

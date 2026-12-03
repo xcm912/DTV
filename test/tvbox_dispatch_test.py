@@ -10,6 +10,28 @@ from main import SpiderHost, SpiderQueue
 
 
 class SpiderQueueTest(unittest.TestCase):
+    def test_playback_is_not_blocked_by_another_stations_detail(self):
+        slow = threading.Event()
+        release = threading.Event()
+        played = threading.Event()
+
+        def handle(request):
+            if request['operation'] == 'detail':
+                slow.set()
+                release.wait(5)
+            else:
+                played.set()
+
+        queue = SpiderQueue(handle)
+        queue.start_interactive_workers(2)
+        queue.put({'source': 'slow', 'operation': 'detail'})
+        try:
+            self.assertTrue(slow.wait(3))
+            queue.put({'source': 'fast', 'operation': 'player'})
+            self.assertTrue(played.wait(3))
+        finally:
+            release.set()
+
     def test_search_respects_default_and_required_page_parameters(self):
         class DefaultPage:
             def searchContent(self, key, quick, page=1):

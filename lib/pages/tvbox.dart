@@ -11,6 +11,7 @@ import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import 'hiker.dart';
 import 'play.dart';
+import 'web_sources.dart';
 
 class EnhancedSourcesPage extends StatelessWidget {
   const EnhancedSourcesPage({super.key});
@@ -32,6 +33,12 @@ class EnhancedSourcesPage extends StatelessWidget {
           title: const Text('海阔小程序'),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, const HikerSourcesPage()),
+        ),
+        ListTile(
+          leading: const Icon(LucideIcons.globe),
+          title: const Text('网页源'),
+          trailing: const Icon(LucideIcons.chevronRight),
+          onTap: () => _open(context, const WebSourcesPage()),
         ),
       ],
     ),

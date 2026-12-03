@@ -28,8 +28,11 @@ class CmsService {
     CancelToken? cancelToken,
   }) async {
     try {
-      final url = '${site.api}?ac=videolist&wd=${Uri.encodeComponent(query)}&pg=$page';
-      final response = await _dio.get(url, cancelToken: cancelToken);
+      final origin = Uri.parse(site.api);
+      final url = origin.replace(queryParameters: {
+        ...origin.queryParametersAll, 'ac': 'videolist', 'wd': query, 'pg': '$page',
+      });
+      final response = await _dio.getUri(url, cancelToken: cancelToken);
 
       if (response.data == null) {
         return [];
@@ -242,7 +245,7 @@ class CmsService {
             if (before != allResults.length) {
               if (publishTogether) {
                 batch ??= Timer(
-                  Duration(milliseconds: publishedCount == 0 ? 150 : 850),
+                  Duration(milliseconds: publishedCount == 0 ? 1800 : 1600),
                   publish,
                 );
               } else {
@@ -259,7 +262,7 @@ class CmsService {
 
     unawaited(Future.wait([
       if (publishTogether) ...[
-        runPool(catalogs, 12),
+        runPool(catalogs, 36),
         runPool(extraSources, 5),
         runPool(miniProgramSources, 4),
       ] else

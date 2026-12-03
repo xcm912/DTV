@@ -159,17 +159,19 @@ function hikerRun(spec) {
       headers = { ...headers, 'Content-Type': 'application/json' };
     }
     const toHex = options?.toHex === true;
-    const key = JSON.stringify([method, url, headers || null, body, toHex]);
+    const withStatus = options?.withStatusCode === true;
+    const key = JSON.stringify([method, url, headers || null, body, toHex, withStatus]);
     if (own(spec.responses, key)) return spec.responses[key];
     if (key.length <= 32768 && pending.length < 24 && (batch || !pending.length)) {
       if (!pending.some(request => request.key === key)) {
-        pending.push({ key, url, method, headers, body, toHex, timeout: Number(options?.timeout) });
+        pending.push({ key, url, method, headers, body, toHex, withStatus, timeout: Number(options?.timeout) });
       }
     }
     throw pause;
   }
   const fetch = (url, options) => fetchOne(url, options, false);
   const request = fetch, fetchPC = fetch;
+  const getResCode = () => /^https?:\/\//i.test(MY_URL) ? fetch(MY_URL) : '';
   const post = (url, options) => fetch(url, { ...options, method: 'POST' });
   function batchFetch(requests) {
     if (pending.length) throw pause;
