@@ -81,21 +81,33 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          mirror_init=$(mktemp --suffix=.gradle "$GRADLE_USER_HOME/init.d/dtv-maven-central.XXXXXX")
           build_log=$(mktemp "$RUNNER_TEMP/dtv-android-gradle.XXXXXX")
-          trap 'rm -f -- "$build_log"' EXIT
+          trap 'rm -f -- "$build_log" "$mirror_init"' EXIT
+          cp android/gradle/ci-maven-central.init.gradle "$mirror_init"
 
+          retryable='status code (429|50[0234])|429[[:space:]]+Too Many Requests|Read timed out|Connect timed out|Connection (reset|refused)|UnknownHostException'
+          use_mirror=1
           for delay in 30 60 120 0; do
-            if flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64 2>&1 | tee "$build_log"; then
+            if (( use_mirror )); then
+              echo "Building with the Google-hosted Maven Central mirror."
+            else
+              echo "Building with the default Maven Central endpoint."
+            fi
+            if DTV_MAVEN_CENTRAL_MIRROR="$use_mirror" flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64 2>&1 | tee "$build_log"; then
               exit 0
             else
               status=$?
             fi
 
-            if (( delay == 0 )) || ! grep -Eiq 'status code 429|429[[:space:]]+Too Many Requests' "$build_log"; then
+            if (( delay == 0 )) || ! grep -Eiq "$retryable" "$build_log"; then
               exit "$status"
             fi
 
-            echo "::warning::Dependency download was rate-limited. Retrying the Android build in ${delay}s."
+            use_mirror=$((1 - use_mirror))
+            echo "::warning::Dependency download failed. Switching Maven Central endpoints and retrying in ${delay}s."
             sleep "$delay"
           done
         env:
