@@ -9,6 +9,7 @@ import '../models/movie.dart';
 import '../services/tvbox_service.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
+import '../widgets/enhanced_source_ui.dart';
 import 'hiker.dart';
 import 'play.dart';
 import 'web_sources.dart';
@@ -17,29 +18,34 @@ class EnhancedSourcesPage extends StatelessWidget {
   const EnhancedSourcesPage({super.key});
 
   @override
-  Widget build(BuildContext context) => ZenScaffold(
-    appBar: AppBar(title: const Text('增强功能')),
+  Widget build(BuildContext context) => SourcePageShell(
+    title: '增强功能',
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        ListTile(
-          leading: const Icon(LucideIcons.fileCode),
+        const SourceIntro(title: '更多内容，一个入口',
+          description: '连接你喜欢的站点和小程序，在首页一起搜索、发现和播放。', icon: LucideIcons.sparkles),
+        Card(child: ListTile(
+          leading: const SourceIcon(icon: LucideIcons.fileCode),
           title: const Text('TVBox 站源'),
+          subtitle: const Text('导入 Python 站源，扩展影视资源'),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, const TvBoxSourcesPage()),
-        ),
-        ListTile(
-          leading: const Icon(LucideIcons.layers),
+        )),
+        Card(child: ListTile(
+          leading: const SourceIcon(icon: LucideIcons.layers),
           title: const Text('海阔小程序'),
+          subtitle: const Text('影视、短剧与电台，随时探索'),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, const HikerSourcesPage()),
-        ),
-        ListTile(
-          leading: const Icon(LucideIcons.globe),
+        )),
+        Card(child: ListTile(
+          leading: const SourceIcon(icon: LucideIcons.globe),
           title: const Text('网页源'),
+          subtitle: const Text('收藏常用网站，连接音乐和视频'),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, const WebSourcesPage()),
-        ),
+        )),
       ],
     ),
   );
@@ -159,32 +165,22 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
   @override
   Widget build(BuildContext context) {
     final sources = ref.watch(tvBoxSourcesProvider);
-    return ZenScaffold(
-      appBar: AppBar(title: const Text('TVBox 站源')),
+    return SourcePageShell(
+      title: 'TVBox 站源',
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Text('Python 站源', style: Theme.of(context).textTheme.headlineSmall),
-          if (sources.value case final items?) ...[
-            const SizedBox(height: 8),
-            Text(
-              '共 ${items.length} 条，已启用 ${items.where((item) => item.enabled).length} 条',
-            ),
-          ],
-          const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
+          SourceIntro(title: '你的影视站源', icon: LucideIcons.fileCode,
+            count: sources.value?.length,
+            enabled: sources.value?.where((s) => s.enabled).length,
+            description: TvBoxService.supported
+              ? '已启用的站源会参与首页搜索。导入你信任的 Python 站源，开始探索。'
+              : 'TVBox Python 站源支持 Android、iOS 和 Windows。',
+            actions: [FilledButton.icon(
               onPressed: _saving || !TvBoxService.supported ? null : _import,
               icon: const Icon(LucideIcons.plus),
               label: const Text('导入 .py 文件'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            TvBoxService.supported
-                ? '已启用的 TVBox 站源会参与全局搜索。请只导入你信任的站源。'
-                : 'TVBox Python 站源支持 Android、iOS 和 Windows。',
+            )],
           ),
           if (_saving) const LinearProgressIndicator(),
           if (_error != null)
@@ -199,20 +195,17 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
                 ? [const ListTile(title: Text('还没有 TVBox 站源'))]
                 : [
                     for (final source in items)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(LucideIcons.fileCode),
-                        title: Text(source.name),
-                        subtitle: Text(source.filename),
+                      Card(child: SourceListTile(
+                        leading: const SourceIcon(icon: LucideIcons.fileCode),
+                        title: Text(source.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(source.filename, maxLines: 1, overflow: TextOverflow.ellipsis),
                         onTap: _saving || !source.enabled
                             ? null
                             : () => _open(
                                 context,
                                 TvBoxBrowsePage(source: source),
                               ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
+                        actions: [
                             OutlinedButton(
                               onPressed: _saving || !source.enabled
                                   ? null
@@ -252,9 +245,8 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
                                 ),
                               ],
                             ),
-                          ],
-                        ),
-                      ),
+                        ],
+                      )),
                   ],
           ),
         ],

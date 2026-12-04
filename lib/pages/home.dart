@@ -8,6 +8,7 @@ import '../models/movie.dart';
 import '../models/site.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/dtv_brandmark.dart';
 import 'video_detail.dart';
 import 'package:go_router/go_router.dart';
 
@@ -157,7 +158,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                             width: 40,
                             height: 40,
                             decoration: BoxDecoration(
-                              color: Colors.black.withOpacity(0.5),
+                              color: Colors.black.withValues(alpha: 0.5),
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
@@ -190,7 +191,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                             width: 40,
                             height: 40,
                             decoration: BoxDecoration(
-                              color: Colors.black.withOpacity(0.5),
+                              color: Colors.black.withValues(alpha: 0.5),
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
@@ -248,7 +249,6 @@ class _HomePageState extends ConsumerState<HomePage> {
   Widget _buildContinueWatching(BuildContext context, List<PlayRecord> history) {
     if (history.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -321,7 +321,6 @@ class _HomePageState extends ConsumerState<HomePage> {
     final hotVarietyShows = ref.watch(hotVarietyShowsProvider);
     final playHistory = ref.watch(historyProvider);
 
-    final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final isPC = screenWidth > 800;
 
@@ -332,14 +331,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             backgroundColor: Colors.transparent,
             floating: true,
             toolbarHeight: isPC ? 20 : 56, // PC端大幅压缩标题栏高度
-            title: isPC ? null : Text(
-              'DTV',
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontSize: 14,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 1.2,
-              ),
-            ),
+            title: isPC ? null : const DtvBrandmark(height: 32),
             actions: [
               if (!isPC) ...[
                 IconButton(

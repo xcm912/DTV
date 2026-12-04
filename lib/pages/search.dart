@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/cms_service.dart';
+import '../services/video_result_grouping.dart';
 import '../services/config_service.dart';
 import '../services/hiker_service.dart';
 import '../services/tvbox_service.dart';
@@ -178,32 +179,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     });
   }
 
-  Map<String, List<VideoDetail>> _groupResults(List<VideoDetail> results) {
-    final grouped = <String, List<VideoDetail>>{};
-    final knownKeys = <(String, String), Set<String>>{};
-    String titleOf(VideoDetail video) => video.title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
-    String yearOf(VideoDetail video) => video.year?.trim() ?? '';
-    for (final video in results.where((item) => item.playGroups.isNotEmpty)) {
-      final title = titleOf(video);
-      final year = yearOf(video);
-      final type = video.playGroups.first.urls.length > 1 ? 'tv' : 'movie';
-      final key = '$title|$year|$type';
-      knownKeys.putIfAbsent((title, year), () => {}).add(key);
-      knownKeys.putIfAbsent((title, '*'), () => {}).add(key);
-    }
-    for (final video in results) {
-      final title = titleOf(video);
-      final year = yearOf(video);
-      final matches = knownKeys[(title, year.isEmpty ? '*' : year)];
-      final key = video.playGroups.isNotEmpty
-          ? '$title|$year|${video.playGroups.first.urls.length > 1 ? 'tv' : 'movie'}'
-          : matches?.length == 1
-              ? matches!.single
-              : '$title|$year|unknown';
-      grouped.putIfAbsent(key, () => []).add(video);
-    }
-    return grouped;
-  }
+  Map<String, List<VideoDetail>> _groupResults(List<VideoDetail> results) =>
+      VideoResultGrouping.byTitle(results);
 
   List<VideoDetail> _filterAndSortResults(List<VideoDetail> results, String query) {
     final q = query.replaceAll(' ', '').toLowerCase();
@@ -341,7 +318,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           (context, index) {
             final group = entries[index];
             final representative = group.first;
-            return _buildMovieCard(representative, badge: '${group.length} 源', group: group);
+            return _buildMovieCard(representative, badge: '${VideoResultGrouping.bySource(group).length} 源', group: group);
           },
           childCount: entries.length,
         ),
@@ -366,7 +343,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final sortedKeys = groupedBySource.keys.toList()..sort();
     
     for (var source in sortedKeys) {
-      final items = groupedBySource[source]!;
+      final items = VideoResultGrouping.byTitle(groupedBySource[source]!).values.toList();
       // 来源标题栏
       widgets.add(
         SliverToBoxAdapter(
@@ -415,7 +392,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               childAspectRatio: 0.53,
             ),
             delegate: SliverChildBuilderDelegate(
-              (context, index) => _buildMovieCard(items[index]),
+              (context, index) => _buildMovieCard(items[index].first, group: items[index],
+                  badge: items[index].length > 1 ? '${items[index].length} 个版本' : null),
               childCount: items.length,
             ),
           ),
@@ -551,32 +529,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Future<void> _openResult(VideoDetail item, List<VideoDetail>? group) async {
-    VideoDetail? preferred = group == null && (item.isTvBox || item.isWebSource) ? item : null;
-    if (group != null && group.length > 1 && group.any((video) => video.needsSourceDetail)) {
-      final automatic = group.firstOrNull;
-      final chosen = await showModalBottomSheet<VideoDetail>(
-        context: context,
-        builder: (context) => SafeArea(child: ListView(shrinkWrap: true, children: [
-          if (automatic != null && group.length > 1)
-            ListTile(
-              leading: const Icon(LucideIcons.zap),
-              title: const Text('自动优选'),
-              onTap: () => Navigator.pop(context, automatic),
-            ),
-          for (final video in group)
-            ListTile(
-              title: Text(video.sourceName),
-              onTap: () {
-                preferred = video;
-                Navigator.pop(context, video);
-              },
-            ),
-        ])),
-      );
-      if (chosen == null || !mounted) return;
-      item = chosen;
-    }
-    if (item.isHiker) {
+    final preferred = group == null || VideoResultGrouping.bySource(group).length == 1 ? item : null;
+    if (item.isHiker && (group == null || group.length == 1)) {
       final sources = await ref.read(hikerServiceProvider).sources();
       if (!mounted) return;
       final source = sources.where((source) => source.id == item.source && source.enabled).firstOrNull;

@@ -78,6 +78,40 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('a decoder warning preserves metadata when native playback advances', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/video.mp4');
+    video.ready(0);
+    await tester.pump();
+    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    final duration = controller.value.duration;
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Decoder warning'));
+    await tester.pump();
+    expect(find.text('播放出错'), findsNothing);
+    video.position = const Duration(seconds: 5);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(controller.value.hasError, isFalse);
+    expect(controller.value.isInitialized, isTrue);
+    expect(controller.value.isPlaying, isTrue);
+    expect(controller.value.duration, duration);
+    expect(controller.value.position, video.position);
+    expect(video.sources, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a stopped decoder shows retry after the recovery window', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/video.mp4');
+    video.ready(0);
+    await tester.pump();
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Decoder stopped'));
+    for (var i = 0; i < 9; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(find.text('播放出错'), findsOneWidget);
+    expect(find.text('点击重试'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('iOS retries the detected redirect after native TVBox startup fails', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -510,6 +544,7 @@ class _VideoPlatform extends VideoPlayerPlatform {
   final sources = <DataSource>[];
   final events = <int, StreamController<VideoEvent>>{};
   bool failSeek = false;
+  Duration position = Duration.zero;
 
   void ready(int id) => events[id]!.add(
     VideoEvent(
@@ -566,5 +601,5 @@ class _VideoPlatform extends VideoPlayerPlatform {
   Future<void> setPlaybackSpeed(int playerId, double speed) async {}
 
   @override
-  Future<Duration> getPosition(int playerId) async => Duration.zero;
+  Future<Duration> getPosition(int playerId) async => position;
 }

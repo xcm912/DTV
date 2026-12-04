@@ -6,6 +6,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../models/movie.dart';
 import '../models/site.dart';
 import '../services/cms_service.dart';
+import '../services/video_result_grouping.dart';
 import '../services/douban_service.dart';
 import '../services/config_service.dart';
 import '../providers/history_provider.dart';
@@ -991,6 +992,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       children: [
         Column(
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              child: _buildSourcePicker(source),
+            ),
+            if (VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(source)]!.length > 1)
+              Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: _buildVersionPicker(source)),
             if (source.playGroups.length > 1)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
@@ -1113,6 +1121,30 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     );
   }
 
+  Widget _buildSourcePicker(VideoDetail selected) {
+    final groups = VideoResultGrouping.bySource(_availableSources);
+    final selectedKey = VideoResultGrouping.sourceKey(selected);
+    return SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+      for (final entry in groups.entries)
+        Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
+          label: Text(entry.value.first.sourceName), selected: entry.key == selectedKey,
+          onSelected: (choose) { if (choose && entry.key != selectedKey) _switchSource(entry.value.first); },
+        )),
+    ]));
+  }
+
+  Widget _buildVersionPicker(VideoDetail selected) {
+    final versions = VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(selected)]!;
+    return SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+      for (var i = 0; i < versions.length; i++)
+        Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
+          label: Text('资源 ${i + 1} · ${versions[i].title}'),
+          selected: versions[i] == selected,
+          onSelected: (choose) { if (choose && versions[i] != selected) _switchSource(versions[i]); },
+        )),
+    ]));
+  }
+
   Widget _buildSourceTab(ThemeData theme) {
     if (_availableSources.isEmpty && _isSearching) return const Center(child: CircularProgressIndicator());
     if (_availableSources.isEmpty) return Center(child: Text(_noSitesConfigured ? '未配置有效视频源' : '未搜到资源'));
@@ -1123,7 +1155,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       statusText = '正在并发检测线路...';
     }
     final currentSource = _currentSource;
-    final otherSources = _availableSources.where((s) => s != currentSource).toList();
+    final sourceGroups = VideoResultGrouping.bySource(_availableSources);
+    final otherSources = sourceGroups.values
+        .where((items) => currentSource == null ||
+            VideoResultGrouping.sourceKey(items.first) != VideoResultGrouping.sourceKey(currentSource))
+        .map((items) => items.reduce((a, b) => (_scoreMap[a] ?? -1) >= (_scoreMap[b] ?? -1) ? a : b))
+        .toList();
     otherSources.sort((a, b) => (_scoreMap[b] ?? -1.0).compareTo(_scoreMap[a] ?? -1.0));
     return Column(
       children: [
@@ -1151,7 +1188,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             ]),
             const SizedBox(height: 8),
             Row(children: [
-              Text(res.playGroups.isEmpty ? '选择后加载选集' : '${res.playGroups.first.urls.length} 集', style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6), fontWeight: FontWeight.w500)),
+              Text((VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(res)]?.length ?? 1) > 1 ? '${VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(res)]!.length} 个资源版本' : res.playGroups.isEmpty ? '选择后加载选集' : '${res.playGroups.first.urls.length} 集', style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6), fontWeight: FontWeight.w500)),
               const SizedBox(width: 16),
               if (quality != null && !quality.hasError) ...[_buildStatItem(LucideIcons.gauge, quality.loadSpeed, Colors.green), const SizedBox(width: 16), _buildStatItem(LucideIcons.activity, '${quality.pingTime}ms', Colors.orange)]
               else _buildStatItem(LucideIcons.gauge, testing ? '测速中' : quality?.hasError == true ? '检测失败' : '可选', Colors.green),

@@ -14,7 +14,7 @@ import 'package:webview_windows/webview_windows.dart' as desktop;
 import '../services/hiker_http.dart';
 import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
-import '../widgets/zen_ui.dart';
+import '../widgets/enhanced_source_ui.dart';
 import 'play.dart';
 
 class WebSourcesPage extends ConsumerStatefulWidget {
@@ -169,30 +169,30 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ZenScaffold(
-    appBar: AppBar(title: const Text('网页源')),
+  Widget build(BuildContext context) => SourcePageShell(
+    title: widget.manage ? '管理网页源' : '网页源',
     body: ref.watch(webSourcesProvider).when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (_, _) => const Center(child: Text('无法读取网页源')),
       data: (sources) => Column(
           children: [
-            if (!widget.manage)
-              Card(margin: const EdgeInsets.all(16), child: ListTile(
-                leading: const Icon(LucideIcons.globe),
-                title: const Text('常用网页'),
-                subtitle: Text('共 ${sources.length} 条，已启用 ${sources.where((s) => s.enabled).length} 条'),
-                trailing: OutlinedButton(
-                  onPressed: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(builder: (_) => const WebSourcesPage(manage: true)),
-                  ),
-                  child: const Text('管理'),
-                ),
-              )),
             Expanded(child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
+            Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+              child: SourceIntro(title: '常用网页，随手打开', icon: LucideIcons.globe,
+                description: '连接喜欢的音乐与影视网站。已启用的网页源会参与首页搜索。',
+                count: sources.length, enabled: sources.where((s) => s.enabled).length,
+                actions: [if (!widget.manage) OutlinedButton.icon(
+                  icon: const Icon(LucideIcons.slidersHorizontal, size: 18),
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(builder: (_) => const WebSourcesPage(manage: true)),
+                  ),
+                  label: const Text('管理网页源'),
+                )],
+              )),
               for (final source in sources.where((s) => widget.manage || s.enabled))
-              Card(child: ListTile(
+              Card(child: SourceListTile(
                 leading: widget.manage ? PopupMenuButton<int>(
                   tooltip: '调整顺序', icon: const Icon(LucideIcons.arrowDownUp),
                   onSelected: (offset) => _change(() => _service.move(source, offset)),
@@ -200,11 +200,11 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
                     PopupMenuItem(value: -1, child: Text('上移')),
                     PopupMenuItem(value: 1, child: Text('下移')),
                   ],
-                ) : const Icon(LucideIcons.globe),
+                ) : const SourceIcon(icon: LucideIcons.globe),
                 title: Text(source.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(source.location, maxLines: 1, overflow: TextOverflow.ellipsis),
                 onTap: source.enabled ? () => _open(source) : null,
-                trailing: !widget.manage ? const Icon(LucideIcons.chevronRight) : Row(mainAxisSize: MainAxisSize.min, children: [
+                actions: !widget.manage ? const [Icon(LucideIcons.chevronRight)] : [
                   Switch(value: source.enabled, onChanged: _busy ? null : (value) => _change(() => _service.update(source, enabled: value))),
                   IconButton(tooltip: '编辑', icon: const Icon(LucideIcons.pencil, size: 18), onPressed: _busy ? null : () => _edit(source)),
                   IconButton(
@@ -223,7 +223,7 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
                     if (remove == true) await _service.remove(source);
                   }),
                   ),
-                ]),
+                ],
               )),
               ],
             )),

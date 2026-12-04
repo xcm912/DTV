@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'hiker_rule_import.dart';
 
-typedef _Response = ({Uint8List bytes, ContentType? contentType});
+typedef _Response = ({Uint8List bytes, ContentType? contentType, int status, int total, String? contentRange});
 
 class HikerHttp {
   static Uri? url(Object? value, [Uri? base]) {
@@ -111,6 +111,32 @@ class HikerHttp {
     Uri? localOrigin,
   }) async => (await _load(uri, method, headers, body, timeout, maxBytes, localOrigin)).bytes;
 
+  static Future<({Uint8List bytes, int total})> readRange(Uri uri, int start, int end,
+      {Map<String, String> requestHeaders = const {}}) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        final response = await _load(uri, 'GET', {...requestHeaders, 'range': 'bytes=$start-$end'},
+          null, const Duration(seconds: 20), end - start + 1, null);
+        if (response.status != 206) throw const FormatException('媒体服务器不支持分段读取');
+        final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(response.contentRange ?? '');
+        if (range == null || int.parse(range[1]!) != start ||
+            int.parse(range[2]!) != (end < response.total ? end : response.total - 1)) {
+          throw const FormatException('媒体服务器返回的分段范围无效');
+        }
+        if (response.bytes.length != int.parse(range[2]!) - start + 1) {
+          throw HttpException('媒体分段读取不完整');
+        }
+        return (bytes: response.bytes, total: response.total);
+      } catch (error) {
+        final transient = error is SocketException || error is HandshakeException ||
+          error is TimeoutException || error is HttpException &&
+          (!error.message.startsWith('HTTP ') || RegExp(r'^HTTP (408|429|5\d\d)$').hasMatch(error.message));
+        if (!transient || attempt >= 2) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 200 * (attempt + 1)));
+      }
+    }
+  }
+
   static Future<_Response> _load(
     Uri uri,
     String method,
@@ -207,7 +233,10 @@ class HikerHttp {
         }
         bytes.add(chunk);
       }
-      return (bytes: bytes.takeBytes(), contentType: response.headers.contentType);
+      final range = response.headers.value(HttpHeaders.contentRangeHeader);
+      final total = int.tryParse(range?.split('/').last ?? '') ?? response.contentLength;
+      return (bytes: bytes.takeBytes(), contentType: response.headers.contentType,
+        status: response.statusCode, total: total, contentRange: range);
     }
     throw const FormatException('规则地址跳转次数过多');
   }

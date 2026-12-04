@@ -10,6 +10,7 @@ import '../services/hiker_service.dart';
 import '../widgets/hiker_cover.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
+import '../widgets/enhanced_source_ui.dart';
 import 'play.dart';
 
 Future<void> _openHiker(BuildContext context, Widget page) =>
@@ -116,8 +117,8 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
     final sources = ref.watch(hikerSourcesProvider);
     final supported = HikerService.supported;
     final canImport = supported && !_working;
-    return ZenScaffold(
-      appBar: AppBar(title: const Text('海阔小程序')),
+    return SourcePageShell(
+      title: '海阔小程序',
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -125,10 +126,12 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
             children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
+              SourceIntro(title: '小程序，大世界', icon: LucideIcons.layers,
+                count: sources.value?.length,
+                enabled: sources.value?.where((s) => s.enabled).length,
+                description: supported ? '影视、短剧和电台都在这里。已启用的小程序会参与首页搜索，请导入你信任的规则。'
+                  : '海阔小程序支持 Android、iOS 和 Windows。',
+                actions: [
                   FilledButton.icon(
                     onPressed: canImport
                         ? () => _importText(address: false)
@@ -150,13 +153,6 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              Text(
-                supported
-                    ? '已启用的小程序会参与首页搜索。请导入你信任的规则。'
-                    : '海阔小程序支持 Android、iOS 和 Windows。',
-              ),
-              const SizedBox(height: 14),
               if (_working) const LinearProgressIndicator(),
               sources.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
@@ -173,9 +169,9 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
                             Card(
                               margin: const EdgeInsets.only(top: 8),
                               clipBehavior: Clip.antiAlias,
-                              child: ListTile(
-                                leading: const Icon(LucideIcons.layers),
-                                title: Text(source.name),
+                              child: SourceListTile(
+                                leading: const SourceIcon(icon: LucideIcons.layers),
+                                title: Text(source.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                                 subtitle: source.rule['author'] is String
                                     ? Text(
                                         source.rule['author'] as String,
@@ -188,9 +184,7 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
                                         HikerBrowsePage(source: source),
                                       )
                                     : null,
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
+                                actions: [
                                     Switch(
                                       value: source.enabled,
                                       onChanged: !canImport
@@ -211,8 +205,7 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
                                           : () => _remove(source),
                                       icon: const Icon(LucideIcons.trash2),
                                     ),
-                                  ],
-                                ),
+                                ],
                               ),
                             ),
                         ],

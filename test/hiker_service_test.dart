@@ -36,6 +36,34 @@ bool _hasNode() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('Java Base64 and gzip roundtrip UTF-8 bytes for drama rules', () async {
+    final result = await HikerRuntime(evaluate: _evaluate).run(rule: const {},state:const {},
+      url:'hiker://empty',action:'lazy',code: '''
+      var bytes = new java.lang.String('红果+/短剧').getBytes('UTF-8');
+      var encoded = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+      var decoded = java.util.Base64.getUrlDecoder().decode(new java.lang.String(encoded));
+      var output = new java.io.ByteArrayOutputStream();
+      var gz = new java.util.zip.GZIPOutputStream(output); gz.write(decoded); gz.close();
+      var gzipInput = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(output.toByteArray()));
+      var buffer = java.lang.reflect.Array.newInstance(java.lang.Byte.TYPE,8192);
+      var plain = new java.io.ByteArrayOutputStream(), n;
+      while((n=gzipInput.read(buffer))>0) plain.write(buffer,0,n);
+      String(new java.lang.String(plain.toByteArray(),'UTF-8'));
+    ''');
+    expect(result['result'],'红果+/短剧');
+  },skip:!_hasNode());
+
+  test('music markers yield a clean playable audio address', () async {
+    const source = HikerSource('fm',{'title':'电台','url':'hiker://empty',
+      'find_rule':"setResult([{title:'电台',col_type:'movie_3',url:'https://fixture.test/live/64k.mp3?sign=abc#isMusic=true#'}]);"});
+    final service=HikerService(runtime:HikerRuntime(evaluate:_evaluate));
+    final item=(await service.browse(source)).videos.single;
+    final detail=await service.detail(source,item);
+    expect(detail.lines.single.urls.length,1);
+    final playback=await service.playback(source,detail.lines.single.urls.single);
+    expect(playback.url.toString(),'https://fixture.test/live/64k.mp3?sign=abc');
+  },skip:!_hasNode());
+
   test('search replaces a cached rule keyword and supplies input as the new keyword', () async {
     const source = HikerSource('keyword', {
       'title': '关键词规则', 'col_type': 'movie_3', 'url': 'hiker://empty',

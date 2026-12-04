@@ -74,7 +74,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('测试网页'), findsOneWidget);
     expect(find.text('添加源'), findsNothing);
-    await tester.tap(find.text('管理'));
+    await tester.tap(find.text('管理网页源'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();

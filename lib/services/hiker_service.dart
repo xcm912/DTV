@@ -11,6 +11,7 @@ import '../models/site.dart';
 import 'hiker_http.dart';
 import 'hiker_rule_import.dart';
 import 'hiker_runtime.dart';
+import 'hiker_media_proxy.dart';
 
 final Provider<HikerService> hikerServiceProvider = Provider(
   (ref) => HikerService(onChanged: () => ref.invalidate(hikerSourcesProvider)),
@@ -219,15 +220,15 @@ class HikerService {
   static final _rule = RegExp(r'@rule=(?:js:)?');
   static final _lazy = RegExp(r'@lazyRule=(?:\.?js:)?');
   static final _flags = RegExp(
-    r'#(?:no[A-Za-z]+|immersiveTheme|autoCache|isVideo=true|\.m3u8|\.mp4)#',
+    r'#(?:no[A-Za-z]+|immersiveTheme|autoCache|isVideo=true|isMusic=true|\.m3u8|\.mp4|\.mp3|\.m4a)#',
     caseSensitive: false,
   );
   static final _media = RegExp(
-    r'\.(m3u8|mp4|m4v|flv|webm|mkv|mpd|mov|ts)(?:$|[?#])',
+    r'\.(m3u8|mp4|m4v|flv|webm|mkv|mpd|mov|ts|mp3|m4a|aac|ogg|opus|wav|flac)(?:$|[?#])',
     caseSensitive: false,
   );
   static final _inlineHeaders = RegExp(r';\{([^}]*)\}');
-  static final _mediaMarker = RegExp(r'#(?:isVideo=true|\.m3u8|\.mp4)#', caseSensitive: false);
+  static final _mediaMarker = RegExp(r'#(?:isVideo=true|isMusic=true|\.m3u8|\.mp4|\.mp3|\.m4a)#', caseSensitive: false);
   static const _videoPrefix = 'video://';
 
   static ({String url, String? code}) _split(String value, RegExp marker) {
@@ -610,15 +611,20 @@ class HikerService {
               ? (index < rootHeaders.length ? rootHeaders[index] : null)
               : rootHeaders),
         });
-        if (candidate != null && candidate.url != exclude) return candidate;
+        if (candidate != null && candidate.url != exclude) return _nativePlayback(candidate);
       }
     }
     final candidate = _playbackAddress(raw, base, headers);
-    if (candidate != null && candidate.url != exclude) return candidate;
+    if (candidate != null && candidate.url != exclude) return _nativePlayback(candidate);
     if (raw is String && raw.startsWith('toast://')) {
       throw FormatException(raw.substring(8));
     }
-    throw const FormatException('小程序未返回可播放的 HTTP(S) 视频地址');
+    throw const FormatException('小程序未返回可播放的 HTTP(S) 媒体地址');
+  }
+
+  static Future<HikerPlayback> _nativePlayback(HikerPlayback playback) async {
+    if (!HikerMediaProxy.matches(playback.url)) return playback;
+    return (url: await HikerMediaProxy.open(playback.url, playback.headers), headers: const <String,String>{});
   }
 
   static HikerPlayback? _playbackAddress(

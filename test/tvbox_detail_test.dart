@@ -53,6 +53,8 @@ void main() {
     expect(find.text('备用线路'), findsOneWidget);
     expect(find.text('自建第 1 集'), findsOneWidget);
     expect(find.text('备用第 1 集'), findsNothing);
+    await Scrollable.ensureVisible(tester.element(find.text('备用线路')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('备用线路'));
     await tester.pumpAndSettle();
     expect(find.text('备用第 1 集'), findsOneWidget);
@@ -116,7 +118,11 @@ void main() {
       expect(find.byType(MovieCard), findsOneWidget);
       await tester.tap(find.byType(MovieCard));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(manual ? '测试 TVBox 站' : '自动优选'));
+      if (manual) {
+        await Scrollable.ensureVisible(tester.element(find.text('测试 TVBox 站').first));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('测试 TVBox 站').first);
+      }
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump(const Duration(milliseconds: 200));

@@ -61,6 +61,14 @@ function hikerRun(spec) {
     }
   };
   const refreshPage = () => {};
+  const startProxyServer = code => {
+    // This media protocol is handled by the native range proxy. The rule still
+    // supplies its own URL and key; arbitrary Java server code is not executed.
+    if (String(code).includes('ccDecryptRangeWin') && String(code).includes('AES/CTR/NoPadding')) {
+      return 'http://127.0.0.1:0/dtv-hiker-cenc';
+    }
+    throw Error('此规则的代理格式暂不支持');
+  };
   const log = () => {}, print = log, logError = log;
   const addListener = () => {}, setPageTitle = () => {};
   const getHome = url => String(url).match(/^https?:\/\/[^/]+/i)?.[0] || '';
@@ -135,9 +143,41 @@ function hikerRun(spec) {
     }
     end() { this.input = null; this.output = null; }
   }
+  class ByteArrayOutputStream {
+    constructor() { this.bytes = []; }
+    write(bytes, offset = 0, length = bytes.length - offset) {
+      if (typeof bytes === 'number') bytes = [bytes & 255], offset = 0, length = 1;
+      if (this.bytes.length + length > 256 * 1024) throw Error('规则文件过大');
+      for (let i = offset; i < offset + length; i++) this.bytes.push(bytes[i] & 255);
+    }
+    toByteArray() { return Int8Array.from(this.bytes); }
+    close() {}
+  }
+  class ByteArrayInputStream {
+    constructor(bytes) { this.bytes = bytes; this.offset = 0; }
+    read(buffer) {
+      if (this.offset >= this.bytes.length) return -1;
+      const count = Math.min(buffer.length, this.bytes.length - this.offset);
+      for (let i = 0; i < count; i++) buffer[i] = this.bytes[this.offset++];
+      return count;
+    }
+    close() {}
+  }
+  const encoder = (url = false, padding = true) => ({
+    encodeToString(bytes) {
+      let result = encodeBytes(bytes);
+      if (url) result = result.replace(/\+/g, '-').replace(/\//g, '_');
+      return padding ? result : result.replace(/=+$/, '');
+    },
+    withoutPadding: () => encoder(url, false),
+  });
+  const decoder = () => ({ decode: value => Int8Array.from(decodeBytes(value)) });
   const java = {
     lang: { String: class {
-      constructor(value) { this.value = String(value); }
+      constructor(value) {
+        this.value = Array.isArray(value) || ArrayBuffer.isView(value)
+          ? base64Decode(encodeBytes(value)) : String(value);
+      }
       getBytes() { return Int8Array.from(decodeBytes(base64Encode(this.value))); }
       toString() { return this.value; }
     }, Byte: { TYPE: byteType }, reflect: { Array: { newInstance(type, length) {
@@ -150,9 +190,22 @@ function hikerRun(spec) {
       if (name !== 'MD5') throw Error('不支持的摘要算法');
       return { digest: bytes => codec('md5', bytes) };
     } } },
-    util: { Base64: { getEncoder: () => ({ encodeToString: encodeBytes }) }, zip: { Inflater } },
+    util: { Base64: {
+      getEncoder: () => encoder(), getUrlEncoder: () => encoder(true),
+      getDecoder: decoder, getUrlDecoder: decoder,
+    }, zip: {
+      Inflater,
+      GZIPOutputStream: class extends ByteArrayOutputStream {
+        constructor(output) { super(); this.output = output; }
+        close() { this.output.write(codec('gzip', this.toByteArray())); }
+      },
+      GZIPInputStream: class extends ByteArrayInputStream {
+        constructor(input) { super(codec('gunzip', input.bytes)); }
+      },
+    } },
     io: {
-      File: class { constructor(name) { this.name = String(name); } mkdirs() { return true; } },
+      ByteArrayOutputStream, ByteArrayInputStream,
+      File: class { constructor(name) { this.name = String(name); } mkdirs() { return true; } toString() { return this.name; } },
       FileOutputStream: class {
         constructor(name) { this.name = String(name); this.bytes = []; }
         write(bytes) {

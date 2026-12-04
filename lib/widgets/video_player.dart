@@ -8,6 +8,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
 import '../services/ios_video_backend.dart';
+import '../services/resilient_video_controller.dart';
 import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../providers/settings_provider.dart';
@@ -354,7 +355,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     int requestId, {
     required Duration timeout,
   }) async {
-    final controller = VideoPlayerController.networkUrl(
+    final controller = ResilientVideoController.networkUrl(
       uri,
       httpHeaders: headers,
       formatHint: useHlsHint ? VideoFormat.hls : null,

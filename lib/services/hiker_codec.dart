@@ -19,6 +19,8 @@ class HikerCodec {
         'md5' => md5.convert(data).bytes,
         'aes' when args.length == 6 => _aes(data, args),
         'inflate' => _inflate(data),
+        'gzip' => gzip.encode(data),
+        'gunzip' => _inflate(data, compressed: true),
         _ => throw const FormatException('未知数据处理接口'),
       };
       return base64Encode(output);
@@ -55,9 +57,9 @@ class HikerCodec {
     throw const FormatException('不支持的加密格式');
   }
 
-  static Uint8List _inflate(Uint8List input) {
+  static Uint8List _inflate(Uint8List input, {bool compressed = false}) {
     final output = _BoundedBytes();
-    final inflater = ZLibDecoder().startChunkedConversion(output);
+    final inflater = (compressed ? gzip.decoder : ZLibDecoder()).startChunkedConversion(output);
     inflater.add(input);
     inflater.close();
     return output.bytes.takeBytes();

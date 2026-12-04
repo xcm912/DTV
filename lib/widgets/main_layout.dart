@@ -5,6 +5,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/android_tv_provider.dart';
 import 'remote_action.dart';
+import 'dtv_brandmark.dart';
 
 class MainLayout extends ConsumerStatefulWidget {
   final Widget child;
@@ -192,30 +193,8 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                       children: [
                         if (!isTv || constraints.maxHeight >= 530)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(28, 40, 24, 32),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'DTV',
-                                style: theme.textTheme.titleLarge?.copyWith(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 2.0,
-                                  color: theme.colorScheme.primary,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Container(
-                                width: 12,
-                                height: 2,
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.primary.withValues(alpha: 0.3),
-                                  borderRadius: BorderRadius.circular(1),
-                                ),
-                              ),
-                            ],
-                          ),
+                          padding: const EdgeInsets.fromLTRB(24, 30, 20, 28),
+                          child: DtvBrandmark(height: isTv && constraints.maxWidth < 800 ? 36 : 42),
                         ),
                         
                         Expanded(
