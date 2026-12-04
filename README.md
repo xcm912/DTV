@@ -69,7 +69,11 @@ flutter pub get --enforce-lockfile
 flutter test
 ```
 
-iOS 可在 macOS 上从项目目录运行 `bash scripts/build_ios_ipa.sh`，生成未签名 IPA。Android 和 Windows 的 Python 运行环境打包及应用构建命令见 [构建工作流](.github/workflows/release.yml)。海阔小程序的 QuickJS 源码和许可证位于 `native/hiker_js/`，由对应平台的构建配置编译。
+iOS 可在 macOS 上从项目目录运行 `bash scripts/build_ios_ipa.sh`，生成未签名 IPA。Android 和 Windows 的 Python 运行环境打包及应用构建命令见 [构建工作流](.github/workflows/release.yml)。这两个平台的海阔小程序使用 `native/hiker_js/` 下的 QuickJS，iOS 使用 WebKit 的独立规则进程。
+
+Android CI 在打包 Python 前运行 `bash scripts/setup_android_sdk.sh`，按当前 Flutter 的默认版本预装并校验 NDK、SDK 平台和项目指定的 CMake；下载失败最多尝试三次。Flutter 3.41.4 对应 NDK `28.2.13676358`、SDK 36 和 CMake `3.22.1`。
+
+iOS 工作流默认使用 `macos-15-intel`。GitHub 的 `macos-15` 标签现为 ARM64，可能因容量限制长时间排队；手动运行工作流时可通过 `ios_runner` 选择 Intel 或 ARM64。两种架构都保留单元测试、模拟器启动验证和设备版 IPA 校验。排队期间没有开始编译，取消后需要重新运行工作流。
 
 Android 电视使用带 Leanback 启动入口的 APK。构建工作流校验 APK 内的 ARM 32 位、ARM 64 位和 x86-64 原生库。当前 Flutter 和 Python 3.13 的完整功能以 Android 7.0（API 24）为最低目标。
 
