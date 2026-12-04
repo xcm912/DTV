@@ -1,0 +1,28 @@
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+if (System.getenv('DTV_MAVEN_CENTRAL_MIRROR') != '1') {
+    return
+}
+
+def mirror = URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
+def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org']
+
+def useMirror = { repositories ->
+    repositories.withType(MavenArtifactRepository).configureEach { repository ->
+        def url = repository.url
+        if (url?.scheme == 'https' && (url.host in centralHosts) &&
+                (url.path in ['/maven2', '/maven2/'])) {
+            repository.setUrl(mirror)
+        }
+    }
+}
+
+gradle.beforeSettings { settings ->
+    useMirror(settings.pluginManagement.repositories)
+    useMirror(settings.dependencyResolutionManagement.repositories)
+}
+
+gradle.beforeProject { project ->
+    useMirror(project.buildscript.repositories)
+    useMirror(project.repositories)
+}
