@@ -28,14 +28,11 @@ class CoverImage extends ConsumerStatefulWidget {
 
 class _CoverImageState extends ConsumerState<CoverImage> {
   String? _processedUrl;
-  late bool _isLoading;
+  int _request = 0;
 
   @override
   void initState() {
     super.initState();
-    // 第一步：同步判断是否需要代理，如果是豆瓣地址，初始状态即为加载中
-    final isDouban = widget.imageUrl.isNotEmpty && widget.imageUrl.contains('doubanio.com');
-    _isLoading = isDouban;
     _processUrl();
   }
 
@@ -43,57 +40,36 @@ class _CoverImageState extends ConsumerState<CoverImage> {
   void didUpdateWidget(CoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.imageUrl != widget.imageUrl) {
-      final isDouban = widget.imageUrl.isNotEmpty && widget.imageUrl.contains('doubanio.com');
-      setState(() {
-        _isLoading = isDouban;
-        _processedUrl = null;
-      });
       _processUrl();
     }
   }
 
   void _processUrl() async {
-    final isDoubanUrl = widget.imageUrl.isNotEmpty && widget.imageUrl.contains('doubanio.com');
-    
-    if (!isDoubanUrl) {
-      if (mounted) {
-        setState(() {
-          _processedUrl = widget.imageUrl;
-          _isLoading = false;
-        });
-      }
+    final request = ++_request;
+    final original = widget.imageUrl;
+    if (!original.contains('doubanio.com')) {
+      _processedUrl = original;
       return;
     }
-
-    // 从 Provider 读取服务进行处理
-    final processed = await ref.read(configServiceProvider).processImageUrl(widget.imageUrl);
-    
-    if (mounted) {
-      setState(() {
-        _processedUrl = processed;
-        _isLoading = false;
-      });
+    _processedUrl = null;
+    var processed = original;
+    try {
+      processed = await ref.read(configServiceProvider).processImageUrl(original);
+    } catch (_) {
+      // A proxy preference failure still allows a direct cover request.
     }
+    if (mounted && request == _request) setState(() => _processedUrl = processed);
   }
 
   @override
   Widget build(BuildContext context) {
-    // 渲染占位符
-    final loadingPlaceholder = AspectRatio(
-      aspectRatio: widget.aspectRatio,
-      child: widget.placeholder ?? Container(
-        color: Theme.of(context).brightness == Brightness.dark 
-            ? Colors.white.withValues(alpha: 0.05) 
-            : Colors.black.withValues(alpha: 0.05),
-      ),
+    final loadingPlaceholder = widget.placeholder ?? ColoredBox(
+      color: Theme.of(context).brightness == Brightness.dark
+          ? Colors.white.withValues(alpha: 0.05)
+          : Colors.black.withValues(alpha: 0.05),
     );
-
-    if (_processedUrl == null && _isLoading) {
-      return loadingPlaceholder;
-    }
-
-    final finalUrl = _processedUrl ?? widget.imageUrl;
-    final uri = finalUrl.length <= 8192 ? Uri.tryParse(finalUrl) : null;
+    final finalUrl = _processedUrl;
+    final uri = finalUrl != null && finalUrl.length <= 8192 ? Uri.tryParse(finalUrl) : null;
     final unavailable = widget.errorWidget ?? const ColoredBox(
       color: Colors.black12,
       child: Center(child: Icon(Icons.broken_image_outlined, size: 24, color: Colors.grey)),
@@ -101,18 +77,31 @@ class _CoverImageState extends ConsumerState<CoverImage> {
 
     return AspectRatio(
       aspectRatio: widget.aspectRatio,
-      child: uri == null || !const {'http', 'https'}.contains(uri.scheme) ||
-          uri.host.isEmpty || uri.userInfo.isNotEmpty ? unavailable : CachedNetworkImage(
-        imageUrl: finalUrl,
-        fit: widget.fit,
-        httpHeaders: widget.imageUrl.contains('doubanio.com')
-            ? const {'Referer': 'https://movie.douban.com/'}
-            : null,
-        // 使用 memCache 优化性能
-        memCacheHeight: 420,
-        maxHeightDiskCache: 540,
-        placeholder: (context, url) => loadingPlaceholder,
-        errorWidget: (context, url, error) => unavailable,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (finalUrl == null) return loadingPlaceholder;
+          if (uri == null || !const {'http', 'https'}.contains(uri.scheme) ||
+              uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+            return unavailable;
+          }
+
+          final pixels = constraints.maxHeight * MediaQuery.devicePixelRatioOf(context);
+          const decodeHeights = [128, 192, 256, 384, 420];
+          final decodeHeight = decodeHeights.firstWhere(
+            (height) => height >= pixels, orElse: () => decodeHeights.last,
+          );
+          return CachedNetworkImage(
+            imageUrl: finalUrl,
+            fit: widget.fit,
+            httpHeaders: widget.imageUrl.contains('doubanio.com')
+                ? const {'Referer': 'https://movie.douban.com/'}
+                : null,
+            memCacheHeight: decodeHeight,
+            maxHeightDiskCache: 540,
+            placeholder: (context, url) => loadingPlaceholder,
+            errorWidget: (context, url, error) => unavailable,
+          );
+        },
       ),
     );
   }

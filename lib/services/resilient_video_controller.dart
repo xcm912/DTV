@@ -8,8 +8,11 @@ class ResilientVideoController extends VideoPlayerController {
     super.url, {
     super.httpHeaders,
     super.formatHint,
+    this.watchForStalls = true,
   }) : super.networkUrl();
 
+  final bool watchForStalls;
+  Timer? _stallTimer;
   Timer? _recoveryTimer;
   bool _recovering = false;
   bool _released = false;
@@ -18,8 +21,9 @@ class ResilientVideoController extends VideoPlayerController {
   @override
   set value(VideoPlayerValue next) {
     final previous = super.value;
-    if (!_released && next.hasError && previous.isInitialized) {
+    if (!_released && next.hasError && !previous.hasError && previous.isInitialized) {
       if (_recovering) return;
+      _clearStallTimer();
       _recovering = true;
       final id = ++_recoveryId;
       // video_player replaces all metadata and stops its position timer on an
@@ -32,6 +36,35 @@ class ResilientVideoController extends VideoPlayerController {
       return;
     }
     super.value = next;
+    if (_released || !watchForStalls || _recovering || !next.isInitialized ||
+        !next.isPlaying || next.isCompleted || next.hasError ||
+        next.position != previous.position) {
+      _clearStallTimer();
+    }
+    if (!_released && watchForStalls && !_recovering && next.isInitialized &&
+        next.isPlaying && !next.isCompleted && !next.hasError) {
+      _stallTimer ??= Timer(const Duration(seconds: 20), _reportStall);
+    }
+  }
+
+  void _clearStallTimer() {
+    _stallTimer?.cancel();
+    _stallTimer = null;
+  }
+
+  void _reportStall() {
+    _stallTimer = null;
+    final current = value;
+    if (_released || _recovering || !current.isPlaying || current.isCompleted ||
+        current.hasError) {
+      return;
+    }
+    unawaited(pause().catchError((Object _) {}));
+    super.value = value.copyWith(
+      isPlaying: false,
+      isBuffering: false,
+      errorDescription: '播放长时间没有进度，请重试或换源',
+    );
   }
 
   Future<void> _checkProgress(
@@ -73,6 +106,7 @@ class ResilientVideoController extends VideoPlayerController {
   Future<void> dispose() {
     _released = true;
     ++_recoveryId;
+    _clearStallTimer();
     _recoveryTimer?.cancel();
     return super.dispose();
   }

@@ -309,6 +309,13 @@ class ZenSliverAppBar extends StatelessWidget {
 }
 
 class MovieCard extends ConsumerWidget {
+  static const double posterSpacing = 14;
+  static const double posterAspectRatio = 2 / 3;
+  static const double captionHeight = 48;
+
+  static double posterWidth(BuildContext context) =>
+      MediaQuery.sizeOf(context).width > 800 ? 118 : 104;
+
   final DoubanSubject movie;
   final VoidCallback onTap;
   final String? badge;
@@ -330,7 +337,7 @@ class MovieCard extends ConsumerWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: cover ?? CoverImage(imageUrl: movie.cover),
+                child: cover ?? CoverImage(imageUrl: movie.cover, aspectRatio: posterAspectRatio),
               ),
               if (badge != null)
                 Positioned(

@@ -66,9 +66,14 @@ class _HomePageState extends ConsumerState<HomePage> {
       final controller = ScrollController();
       controller.addListener(() {
         if (!mounted || !controller.hasClients) return;
+        final showLeft = controller.offset > 0;
+        final showRight = controller.offset < controller.position.maxScrollExtent - 10;
+        if (_showLeftArrow[key] == showLeft && _showRightArrow[key] == showRight) {
+          return;
+        }
         setState(() {
-          _showLeftArrow[key] = controller.offset > 0;
-          _showRightArrow[key] = controller.offset < controller.position.maxScrollExtent - 10;
+          _showLeftArrow[key] = showLeft;
+          _showRightArrow[key] = showRight;
         });
       });
       _scrollControllers[key] = controller;
@@ -85,7 +90,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 
   Widget _buildSection(BuildContext context, String title, String route, String key, AsyncValue<List<DoubanSubject>> data) {
-    final posterWidth = MediaQuery.sizeOf(context).width > 800 ? 118.0 : 104.0;
+    final posterWidth = MovieCard.posterWidth(context);
     final scrollController = _getScrollController(key);
     final showLeft = _showLeftArrow[key] ?? false;
     final showRight = _showRightArrow[key] ?? true;
@@ -115,7 +120,7 @@ class _HomePageState extends ConsumerState<HomePage> {
           ),
         ),
         SizedBox(
-          height: posterWidth * 1.5 + 48,
+          height: posterWidth / MovieCard.posterAspectRatio + MovieCard.captionHeight,
           child: data.maybeWhen(
             skipLoadingOnReload: true,
             skipLoadingOnRefresh: true,
@@ -130,7 +135,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                   itemBuilder: (context, index) {
                     return Container(
                       width: posterWidth,
-                      margin: EdgeInsets.only(right: index < movies.length - 1 ? 14 : 0),
+                      margin: EdgeInsets.only(
+                        right: index < movies.length - 1 ? MovieCard.posterSpacing : 0,
+                      ),
                       child: MovieCard(
                         movie: movies[index],
                         onTap: () => _handleMovieTap(context, movies[index]),

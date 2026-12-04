@@ -359,6 +359,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       uri,
       httpHeaders: headers,
       formatHint: useHlsHint ? VideoFormat.hls : null,
+      watchForStalls: !widget.isLive,
     );
     _openingController = controller;
     try {

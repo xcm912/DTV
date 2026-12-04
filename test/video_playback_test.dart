@@ -112,6 +112,22 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('silent VOD stalls show retry while a paused player can wait', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/video.mp4');
+    video.ready(0);
+    await tester.pump();
+    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    await controller.pause();
+    await tester.pump(const Duration(seconds: 21));
+    expect(controller.value.hasError, isFalse);
+
+    await controller.play();
+    await tester.pump(const Duration(seconds: 21));
+    expect(controller.value.position, Duration.zero);
+    expect(find.text('点击重试'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('iOS retries the detected redirect after native TVBox startup fails', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);

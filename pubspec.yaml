@@ -2,7 +2,7 @@ name: echotv
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.27+28
+version: 1.0.28+29
 
 environment:
   sdk: ^3.8.1
@@ -31,7 +31,8 @@ dependencies:
   google_fonts: ^6.3.2
   flutter_staggered_grid_view: ^0.7.0
   window_manager: ^0.5.1
-  webview_windows: 0.4.0
+  webview_windows:
+    path: native/webview_windows
   webview_flutter: 4.13.0
   # Preserve support for TVs below API 24.
   webview_flutter_android: 4.7.0
