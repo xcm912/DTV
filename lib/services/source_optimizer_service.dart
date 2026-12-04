@@ -8,7 +8,7 @@ final sourceOptimizerServiceProvider = Provider((ref) => SourceOptimizerService(
 class SourceOptimizerService {
   Map<VideoDetail, double> scores(Map<VideoDetail, VideoQualityInfo> measurements) {
     final usable = measurements.entries.where(
-      (entry) => !entry.value.hasError && entry.value.speedKBps > 0,
+      (entry) => !entry.value.hasError && entry.value.pingTime < 9999,
     );
     var fastest = 0.0;
     var lowestLatency = 9999;
@@ -18,8 +18,10 @@ class SourceOptimizerService {
     }
     return {
       for (final entry in usable)
-        entry.key: 80 * entry.value.speedKBps / fastest +
-            20 * lowestLatency / entry.value.pingTime.clamp(1, 9999),
+        entry.key: fastest == 0
+            ? 100 * lowestLatency / entry.value.pingTime.clamp(1, 9999)
+            : 80 * entry.value.speedKBps / fastest +
+                20 * lowestLatency / entry.value.pingTime.clamp(1, 9999),
     };
   }
 }

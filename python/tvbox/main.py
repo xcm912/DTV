@@ -42,7 +42,7 @@ class SpiderQueue:
         if not isinstance(identity, str):
             identity = ''
         with self.lock:
-            if self.count >= 24:
+            if self.count >= 128:
                 raise Full
             waiting = self.pending.setdefault(identity, deque())
             waiting.append(request)
@@ -54,7 +54,7 @@ class SpiderQueue:
         queue = self.search_ready if self.search_workers and request.get('operation') == 'search' else self.ready
         queue.put(identity)
 
-    def start_search_workers(self, count=5):
+    def start_search_workers(self, count=16):
         for _ in range(count):
             try:
                 threading.Thread(target=self.run, args=(self.search_ready,), daemon=True).start()

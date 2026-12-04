@@ -170,7 +170,7 @@ class CmsService {
     List<Future<List<VideoDetail>> Function()> extraSources = const [],
     List<Future<List<VideoDetail>> Function()> miniProgramSources = const [],
     List<Future<List<VideoDetail>> Function()> webSources = const [],
-    bool publishTogether = false,
+    bool publishTogether = true,
   }) async* {
     final cancelToken = CancelToken();
     final catalogs = <Future<List<VideoDetail>> Function()>[];
@@ -246,7 +246,7 @@ class CmsService {
             if (before != allResults.length) {
               if (publishTogether) {
                 batch ??= Timer(
-                  Duration(milliseconds: publishedCount == 0 ? 1800 : 1600),
+                  const Duration(milliseconds: 120),
                   publish,
                 );
               } else {
@@ -263,13 +263,15 @@ class CmsService {
 
     unawaited(Future.wait([
       if (publishTogether) ...[
-        runPool(catalogs, 36),
-        runPool(extraSources, 5),
-        runPool(miniProgramSources, 4),
-        runPool(webSources, 2),
+        runPool(catalogs, catalogs.length),
+        runPool(extraSources, 16),
+        runPool(miniProgramSources, 12),
+        runPool(webSources, 6),
       ] else ...[
-        runPool([...catalogs, ...extraSources, ...miniProgramSources], 6),
-        runPool(webSources, 2),
+        runPool(catalogs, catalogs.length),
+        runPool(extraSources, 16),
+        runPool(miniProgramSources, 12),
+        runPool(webSources, 6),
       ],
     ]).then((_) => finish()));
     yield* controller.stream;

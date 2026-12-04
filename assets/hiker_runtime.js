@@ -16,7 +16,8 @@ function hikerRun(spec) {
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   const MY_URL = spec.url, MY_PAGE = spec.page, MY_RULE = spec.rule;
   const MY_PARAMS = { url: spec.url, keyword: spec.keyword };
-  const HOST = spec.host, KEY = spec.keyword, MY_KEYWORD = KEY, MY_TITLE = MY_RULE.title, input = spec.url;
+  const HOST = spec.host, KEY = spec.keyword, MY_KEYWORD = KEY, MY_TITLE = MY_RULE.title;
+  const input = spec.action === 'search' ? KEY : spec.url;
   const getParam = key => {
     for (const pair of (MY_URL.split('?')[1] || '').split('#')[0].split('&')) {
       const separator = pair.indexOf('=');
@@ -41,6 +42,24 @@ function hikerRun(spec) {
     typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value));
   const getItem = getMyVar, setItem = putMyVar, clearItem = clearMyVar;
   const storage0 = { getItem, setItem, removeItem: clearItem };
+  const getPath = value => String(value);
+  const readFile = name => getMyVar('file:' + String(name), '');
+  const saveFile = (name, text) => {
+    name = String(name);
+    text = String(text);
+    putMyVar('file:' + name, text);
+    if (text.trimStart().startsWith('#EXTM3U')) {
+      // The host player can use the original playlist URL with its request
+      // headers. Keep a bounded virtual file for rules written for Java I/O.
+      for (const [key, body] of Object.entries(spec.responses)) {
+        if (!String(body).trimStart().startsWith('#EXTM3U')) continue;
+        try {
+          const request = JSON.parse(key);
+          if (request[0] === 'GET') putMyVar('mediafile:' + name, {url: request[1], headers: request[2] || {}});
+        } catch (_) {}
+      }
+    }
+  };
   const refreshPage = () => {};
   const log = () => {}, print = log, logError = log;
   const addListener = () => {}, setPageTitle = () => {};
@@ -117,7 +136,11 @@ function hikerRun(spec) {
     end() { this.input = null; this.output = null; }
   }
   const java = {
-    lang: { Byte: { TYPE: byteType }, reflect: { Array: { newInstance(type, length) {
+    lang: { String: class {
+      constructor(value) { this.value = String(value); }
+      getBytes() { return Int8Array.from(decodeBytes(base64Encode(this.value))); }
+      toString() { return this.value; }
+    }, Byte: { TYPE: byteType }, reflect: { Array: { newInstance(type, length) {
       if (type !== byteType || !Number.isInteger(length) || length < 0 || length > 262144) {
         throw Error('规则字节数组大小无效');
       }
@@ -128,6 +151,17 @@ function hikerRun(spec) {
       return { digest: bytes => codec('md5', bytes) };
     } } },
     util: { Base64: { getEncoder: () => ({ encodeToString: encodeBytes }) }, zip: { Inflater } },
+    io: {
+      File: class { constructor(name) { this.name = String(name); } mkdirs() { return true; } },
+      FileOutputStream: class {
+        constructor(name) { this.name = String(name); this.bytes = []; }
+        write(bytes) {
+          if (this.bytes.length + bytes.length > 256 * 1024) throw Error('规则文件过大');
+          for (const byte of bytes) this.bytes.push(byte & 255);
+        }
+        close() { saveFile(this.name, base64Decode(encodeBytes(this.bytes))); }
+      },
+    },
   };
   const javax = { crypto: {
     spec: {

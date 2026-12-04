@@ -152,7 +152,7 @@ class WebSourceService {
 
   Future<String> document(WebSource source) {
     if (source.address case final address?) {
-      return HikerHttp.read(address, maxBytes: maxBytes, timeout: const Duration(seconds: 8));
+      return HikerHttp.read(address, maxBytes: maxBytes, timeout: const Duration(seconds: 8), localOrigin: address);
     }
     return Future.value(source.content);
   }
@@ -163,7 +163,6 @@ class WebSourceService {
     return _rows(value).take(100)
         .map((row) => _video(source, row))
         .nonNulls
-        .where((video) => video.title.toLowerCase().contains(query.trim().toLowerCase()))
         .toList();
   }
 
@@ -274,9 +273,8 @@ class WebSourceService {
   }
 
   static String prepare(String content, String sdk, String token, Map<String, String> storage, {Uri? base}) {
-    String literal(Object value) => jsonEncode(value).replaceAll('<', r'\u003c');
     final baseTag = base == null ? '' : '<base href="${const HtmlEscape(HtmlEscapeMode.attribute).convert(base.toString())}">';
-    final script = '$baseTag<script>${sdk.replaceFirst('__DTV_TOKEN__', literal(token)).replaceFirst('__DTV_STORAGE__', literal(storage))}</script>';
+    final script = '$baseTag<script>${bootstrap(sdk, token, storage)}</script>';
     final head = RegExp(r'<head\b[^>]*>', caseSensitive: false).firstMatch(content);
     if (head != null) return content.replaceRange(head.end, head.end, script);
     final doctype = RegExp(r'^\s*<!doctype\s+html[^>]*>', caseSensitive: false).firstMatch(content);
@@ -284,9 +282,14 @@ class WebSourceService {
     return content.replaceRange(start, start, script);
   }
 
-  static Future<Map<String, Object>> request(Object? address, Object? options) async {
-    final url = HikerHttp.url(address);
-    if (url == null) throw const FormatException('网页请求需要公网 HTTP(S) 地址');
+  static String bootstrap(String sdk, String token, Map<String, String> storage, {bool online = false}) {
+    String literal(Object value) => jsonEncode(value).replaceAll('<', r'\u003c');
+    return 'window.__dtvKeepOriginStorage=$online;\n${sdk.replaceFirst('__DTV_TOKEN__', literal(token)).replaceFirst('__DTV_STORAGE__', literal(storage))}';
+  }
+
+  static Future<Map<String, Object>> request(Object? address, Object? options, {Uri? base}) async {
+    final url = HikerHttp.url(address, base);
+    if (url == null) throw const FormatException('网页请求需要 HTTP(S) 地址');
     final args = options is Map ? options : const {};
     final method = (args['method'] ?? 'GET').toString().toUpperCase();
     if (!const {'GET', 'POST', 'HEAD'}.contains(method)) {
@@ -304,8 +307,8 @@ class WebSourceService {
     final timeout = Duration(milliseconds: millis is num ? millis.toInt().clamp(500, 20000) : 12000);
     try {
       final payload = args['responseType'] == 'arraybuffer'
-          ? base64Encode(await HikerHttp.readBytes(url, method: method, headers: headers, body: body, timeout: timeout))
-          : await HikerHttp.read(url, method: method, headers: headers, body: body, timeout: timeout);
+          ? base64Encode(await HikerHttp.readBytes(url, method: method, headers: headers, body: body, timeout: timeout, localOrigin: base))
+          : await HikerHttp.read(url, method: method, headers: headers, body: body, timeout: timeout, localOrigin: base);
       return {'ok': true, 'status': 200, 'body': payload};
     } on HttpException catch (error) {
       return {'ok': false, 'status': int.tryParse(error.message.replaceFirst('HTTP ', '')) ?? 0, 'body': ''};

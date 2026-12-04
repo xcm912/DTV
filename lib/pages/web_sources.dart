@@ -274,22 +274,24 @@ class _WebSourceViewState extends State<_WebSourceView> {
       final sdk = await rootBundle.loadString('assets/web_source_sdk.js');
       final storage = await widget.service.storage(widget.source);
       if (!mounted) return;
+      final bridge = WebSourceService.bootstrap(sdk, _token, storage, online: widget.source.address != null);
       String? document;
-      try {
+      if (widget.source.address == null) {
         final content = await widget.service.document(widget.source);
         document = WebSourceService.prepare(content, sdk, _token, storage, base: widget.source.address);
-      } catch (_) {
-        if (widget.source.address == null) rethrow;
       }
       if (!mounted) return;
       if (Platform.isAndroid || Platform.isIOS) {
-        final controller = mobile.WebViewController();
+        final controller = await createWebSourceController();
         _mobile = controller;
         await controller.setJavaScriptMode(mobile.JavaScriptMode.unrestricted);
         await controller.addJavaScriptChannel('DtvWebSource', onMessageReceived: (message) {
           unawaited(_receive(message.message));
         });
         await controller.setNavigationDelegate(mobile.NavigationDelegate(
+          onPageStarted: (_) => unawaited(controller.runJavaScript(bridge).catchError((Object _) {})),
+          onProgress: (_) => unawaited(controller.runJavaScript(bridge).catchError((Object _) {})),
+          onPageFinished: (_) => unawaited(controller.runJavaScript(bridge).catchError((Object _) {})),
           onNavigationRequest: (request) =>
               !request.isMainFrame ||
                   request.url == 'about:blank' ||
@@ -311,6 +313,7 @@ class _WebSourceViewState extends State<_WebSourceView> {
         if (!mounted) return;
         _messages = controller.webMessage.listen((message) => unawaited(_receive(message)));
         await controller.setPopupWindowPolicy(desktop.WebviewPopupWindowPolicy.deny);
+        await controller.addScriptToExecuteOnDocumentCreated(bridge);
         if (document != null) {
           await controller.loadStringContent(document);
         } else {
@@ -347,13 +350,13 @@ class _WebSourceViewState extends State<_WebSourceView> {
       try {
         switch (decoded['action']) {
           case 'req':
-            reply['value'] = await WebSourceService.request(args['url'], args['options']);
+            reply['value'] = await WebSourceService.request(args['url'], args['options'], base: widget.source.address);
           case 'store':
             final job = _storageWrites.then((_) => widget.service.store(widget.source, args['key'], args['value']));
             _storageWrites = job.then<void>((_) {}, onError: (Object _, StackTrace _) {});
             await job;
           case 'play':
-            final uri = HikerHttp.url(args['url']);
+            final uri = HikerHttp.url(args['url'], widget.source.address);
             if (uri == null) throw const FormatException('网页未返回可播放的 HTTP(S) 地址');
             if (!mounted) return;
             final title = args['title'];

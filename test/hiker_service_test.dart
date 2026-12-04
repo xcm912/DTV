@@ -36,6 +36,23 @@ bool _hasNode() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('search replaces a cached rule keyword and supplies input as the new keyword', () async {
+    const source = HikerSource('keyword', {
+      'title': '关键词规则', 'col_type': 'movie_3', 'url': 'hiker://empty',
+      'search_url': 'hiker://empty##/search/**/fypage',
+      'find_rule': "putMyVar('aigo_kw','旧关键词'); setResult([]);",
+      'searchFind': "setResult([{title:getVar('aigo_kw') || input,url:'https://fixture.test/film',pic_url:'https://fixture.test/poster'}]);",
+    });
+    final service = HikerService(runtime: HikerRuntime(evaluate: _evaluate));
+    await service.browse(source);
+    expect((await service.search(source, '新关键词')).single.title, '新关键词');
+    expect((await service.search(source, '另一个关键词')).single.title, '另一个关键词');
+    final result = await HikerRuntime(evaluate: _evaluate).run(
+      rule: const {}, state:const {}, code: 'setResult([{title:input}]);', url:'hiker://empty', action:'search', keyword:'首页查询',
+    );
+    expect((result['items'] as List).single['title'], '首页查询');
+  }, skip: !_hasNode());
+
   test('HTTP bridge sends fixed-length POST bodies and preserves binary replies', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final client = _LoopbackClient(_FixtureHttpOverrides().createHttpClient(null));

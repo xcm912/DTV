@@ -12,6 +12,7 @@ import '../providers/history_provider.dart';
 import '../services/video_quality_service.dart';
 import '../services/source_optimizer_service.dart';
 import '../services/tvbox_service.dart';
+import '../services/hiker_service.dart';
 import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
 import 'tvbox.dart' show openTvBoxPlaybackPage;
@@ -48,6 +49,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   final List<VideoDetail> _availableSources = [];
   final Map<String, TvBoxSource> _tvBoxSources = {};
   final _webSources = <String, WebSource>{};
+  final _hikerSources = <String, HikerSource>{};
+  final _hikerDetails = <VideoDetail, HikerDetail>{};
   VideoDetail? _currentSource;
   VideoDetail? _pendingSource;
   int _lineIndex = 0;
@@ -131,21 +134,26 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final configService = ref.read(configServiceProvider);
     final tvBox = ref.read(tvBoxServiceProvider);
     final web = ref.read(webSourceServiceProvider);
+    final hiker = ref.read(hikerServiceProvider);
     unawaited(_loadMetadata());
 
     final cmsSites = configService.getSites().catchError((Object _) => <SiteConfig>[]);
     final stations = tvBox.sources().catchError((Object _) => <TvBoxSource>[]);
     final websites = web.sources().catchError((Object _) => <WebSource>[]);
+    final programs = hiker.sources().catchError((Object _) => <HikerSource>[]);
     final sites = (await cmsSites).where((site) => !site.disabled);
     final tvBoxSources = (await stations).where((source) => source.enabled);
     final webSources = (await websites).where((source) => source.enabled);
+    final hikerSources = (await programs).where((source) => source.enabled);
     if (!mounted) return;
     _tvBoxSources.addEntries(tvBoxSources.map((source) => MapEntry(source.id, source)));
     _webSources.addEntries(webSources.map((source) => MapEntry(source.id, source)));
+    _hikerSources.addEntries(hikerSources.map((source) => MapEntry(source.id, source)));
 
     final initial = widget.searchResults.where(
       (video) => (!video.isTvBox || _tvBoxSources.containsKey(video.source)) &&
-          (!video.isWebSource || _webSources.containsKey(video.source)),
+          (!video.isWebSource || _webSources.containsKey(video.source)) &&
+          (!video.isHiker || _hikerSources.containsKey(video.source)),
     ).toList();
     _addSources(initial);
     final preferred = widget.preferredSource;
@@ -156,7 +164,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         _showSourceError(const FormatException('此站源已停用或删除'));
       }
     }
-    _queueProbes(initial);
 
     final searched = initial.map((video) => video.source).toSet();
     final pendingSites = sites.where((site) => !searched.contains(site.key)).toList();
@@ -169,6 +176,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         for (final source in pendingTvBox)
           () => tvBox.search(source, widget.subject.title),
       ],
+      miniProgramSources: [
+        for (final source in hikerSources.where((source) => !searched.contains(source.id)))
+          () => hiker.search(source, widget.subject.title),
+      ],
       webSources: [
         for (final source in webSources.where((source) => !searched.contains(source.id)))
           () => web.search(source, widget.subject.title),
@@ -178,17 +189,17 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       final added = _addSources(results.where((video) {
         final candidate = _normalizeTitle(video.title);
         final year = widget.subject.year;
-        return !video.isHiker && candidate.isNotEmpty &&
+        return candidate.isNotEmpty &&
             (candidate.contains(title) || title.contains(candidate)) &&
             (year == null || year.isEmpty || video.year == null ||
               video.year!.isEmpty || video.year == year);
       }));
-      _queueProbes(added);
+      if (added.isNotEmpty && !_hasTriggeredInitialInit) unawaited(_startDynamicInitialization());
     }
     if (!mounted) return;
     setState(() {
       _isSearching = false;
-      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && _webSources.isEmpty && initial.isEmpty;
+      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && _webSources.isEmpty && _hikerSources.isEmpty && initial.isEmpty;
       if (_availableSources.isEmpty) {
         _loadingMessage = _noSitesConfigured ? '未配置有效视频源' : '未搜到可用资源';
       }
@@ -218,7 +229,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               (candidate.contains(title) || title.contains(candidate)) &&
               (year == null || year.isEmpty || video.year == null || video.year!.isEmpty || video.year == year);
         }));
-        _queueProbes(added);
+        if (added.isNotEmpty && !_hasTriggeredInitialInit) unawaited(_startDynamicInitialization());
       } catch (_) {
         if (mounted && identical(_tvBoxSources[station.id], station)) {
           _tvBoxSources.remove(station.id);
@@ -261,15 +272,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Future<void> _startDynamicInitialization() async {
-    const interval = Duration(milliseconds: 150);
-    for (var tick = 0; tick < 20; tick++) {
-      if (!mounted || _sourceRequest != 0 || _currentSource != null) return;
-      if (!_isSearching &&
-          (_availableSources.length == 1 || _probes.isEmpty && _probeQueue.isEmpty)) {
-        break;
-      }
-      await Future<void>.delayed(interval);
-    }
+    // Playback starts as soon as the first search batch arrives. Background
+    // downloads must not compete with playback or delay the source list.
+    await Future<void>.delayed(Duration.zero);
     if (!mounted || _sourceRequest != 0 || _currentSource != null) return;
     final ranked = List<VideoDetail>.of(_availableSources)
       ..sort((a, b) => (_scoreMap[b] ?? -1).compareTo(_scoreMap[a] ?? -1));
@@ -300,7 +305,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       }
       _probeQueue.add(source);
     }
-    while (_probes.length < 3 && _probeQueue.isNotEmpty) {
+    while (_probes.length < 12 && _probeQueue.isNotEmpty) {
       final hasTvBoxProbe = _probes.any((source) => source.isTvBox);
       final index = _probeQueue.indexWhere((source) => source.isTvBox != hasTvBoxProbe);
       final source = _probeQueue.removeAt(index < 0 ? 0 : index);
@@ -335,7 +340,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             skipped = true;
             return;
           }
-          quality = await service.detectQuality(playback.url.toString(), headers: playback.headers);
+          quality = await service.detectQuality(playback.url.toString(), headers: playback.headers, measureSpeed: false);
           if (!quality.hasError) {
             _testedLines[source] = lineIndex;
             break;
@@ -360,12 +365,29 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   bool _isTvBoxPlayingOrSelected(VideoDetail video) =>
-      video.isTvBox && (video.source == _currentSource?.source ||
+      video.needsSourceDetail && (video.source == _currentSource?.source ||
           video.source == _pendingSource?.source);
 
-  bool _needsPlaybackResolution(VideoDetail video) => video.isTvBox || video.isWebSource;
+  bool _needsPlaybackResolution(VideoDetail video) => video.needsSourceDetail;
 
   Future<VideoDetail> _getSourceDetail(VideoDetail video) {
+    if (video.isHiker) {
+      final source = _hikerSources[video.source];
+      if (source == null) throw const FormatException('此海阔源已停用或删除');
+      return _tvBoxDetails.putIfAbsent(video, () async {
+        try {
+          final detail = await ref.read(hikerServiceProvider).detail(source, video);
+          if (detail.lines.isEmpty) throw const FormatException('此小程序没有返回可播放选集');
+          _hikerDetails[video] = detail;
+          return VideoDetail(id: video.id, title: video.title, poster: video.poster,
+            source: video.source, sourceName: video.sourceName, year: video.year,
+            desc: detail.description, playGroups: detail.lines, isHiker: true);
+        } catch (_) {
+          _tvBoxDetails.remove(video);
+          rethrow;
+        }
+      });
+    }
     if (video.isTvBox) return _getTvBoxDetail(video);
     if (!video.isWebSource || video.playGroups.isNotEmpty) return Future.value(video);
     final source = _webSources[video.source];
@@ -404,6 +426,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Future<TvBoxPlayback> _resolveSource(VideoDetail video, PlayGroup group, int episode) async {
+    if (video.isHiker) {
+      final source = _hikerSources[video.source];
+      if (source == null) throw const FormatException('此海阔源已停用或删除');
+      final target = group.urls[episode];
+      return ref.read(hikerServiceProvider).playback(source, target,
+        headers: _hikerDetails[video]?.headers[target] ?? const {});
+    }
     if (video.isWebSource) {
       final source = _webSources[video.source];
       if (source == null) throw const FormatException('此网页源已停用或删除');
@@ -727,6 +756,14 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           return ref.read(tvBoxServiceProvider).resolveAlternative(
             station, group.name, group.urls[episode], url,
           );
+        } : source.isHiker ? (url) async {
+          final program = _hikerSources[source.source];
+          if (program == null) return null;
+          final target = group.urls[episode];
+          try {
+            return await ref.read(hikerServiceProvider).playback(program, target,
+              headers: _hikerDetails[source]?.headers[target] ?? const {}, exclude: url);
+          } on FormatException { return null; }
         } : null,
         title: '${widget.subject.title} - ${group.titles[episode]}',
         initialPosition: _initialResumePosition,
@@ -1079,11 +1116,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Widget _buildSourceTab(ThemeData theme) {
     if (_availableSources.isEmpty && _isSearching) return const Center(child: CircularProgressIndicator());
     if (_availableSources.isEmpty) return Center(child: Text(_noSitesConfigured ? '未配置有效视频源' : '未搜到资源'));
-    String statusText = '源站优选已完成';
+    String statusText = '资源已就绪，选择即可播放';
     if (_isSearching) {
       statusText = '正在全网搜索源站...';
     } else if (_isOptimizing) {
-      statusText = '正在进行实时优选...';
+      statusText = '正在并发检测线路...';
     }
     final currentSource = _currentSource;
     final otherSources = _availableSources.where((s) => s != currentSource).toList();
@@ -1114,10 +1151,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             ]),
             const SizedBox(height: 8),
             Row(children: [
-              Text(res.playGroups.isEmpty ? 'TVBox · 选择后加载选集' : '${res.playGroups.first.urls.length} 集', style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6), fontWeight: FontWeight.w500)),
+              Text(res.playGroups.isEmpty ? '选择后加载选集' : '${res.playGroups.first.urls.length} 集', style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6), fontWeight: FontWeight.w500)),
               const SizedBox(width: 16),
               if (quality != null && !quality.hasError) ...[_buildStatItem(LucideIcons.gauge, quality.loadSpeed, Colors.green), const SizedBox(width: 16), _buildStatItem(LucideIcons.activity, '${quality.pingTime}ms', Colors.orange)]
-              else _buildStatItem(LucideIcons.gauge, testing ? '测速中' : quality?.hasError == true ? '测速失败' : '待测速', Colors.green),
+              else _buildStatItem(LucideIcons.gauge, testing ? '测速中' : quality?.hasError == true ? '检测失败' : '可选', Colors.green),
             ]),
           ],
         ),

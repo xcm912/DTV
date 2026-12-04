@@ -1,20 +1,34 @@
 (() => {
   const token = __DTV_TOKEN__;
+  if (window.top !== window || window.__dtvWebToken === token) return;
+  window.__dtvWebToken = token;
   const storage = new Map(Object.entries(__DTV_STORAGE__));
   const pending = new Map();
+  const queued = [];
   let sequence = 0;
-  function call(action, args) {
-    if (pending.size >= 32) return Promise.reject(Error('网页请求过多'));
-    const id = ++sequence;
-    return new Promise((resolve, reject) => {
+  function drain() {
+    while (pending.size < 24 && queued.length) {
+      const job = queued.shift();
+      const {id, action, args, resolve, reject} = job;
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(Error('网页请求超时'));
+        drain();
       }, 22000);
-      pending.set(id, { resolve, reject, timer });
-      const message = JSON.stringify({ token, id, action, args });
+      pending.set(id, {resolve, reject, timer});
+      const message = JSON.stringify({token, id, action, args});
       if (window.DtvWebSource) window.DtvWebSource.postMessage(message);
       else window.chrome?.webview?.postMessage(message);
+    }
+  }
+  function call(action, args) {
+    if (queued.length >= 256) return Promise.reject(Error('网页请求过多'));
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      const job = {id, action, args, resolve, reject};
+      if (action === 'play') queued.unshift(job);
+      else queued.push(job);
+      drain();
     });
   }
   window.__dtvWebReply = (id, reply) => {
@@ -24,6 +38,7 @@
     clearTimeout(job.timer);
     if (reply.error) job.reject(Error(reply.error));
     else job.resolve(reply.value);
+    drain();
   };
   const updateStorage = (key, value) => {
     if (value === null) storage.delete(key);
@@ -38,7 +53,9 @@
     removeItem: key => { updateStorage(String(key), null).catch(() => {}); },
     clear: () => { for (const key of storage.keys()) local.removeItem(key); },
   };
-  Object.defineProperty(window, 'localStorage', { configurable: true, value: local });
+  if (!window.__dtvKeepOriginStorage) {
+    try { Object.defineProperty(window, 'localStorage', { configurable: true, value: local }); } catch (_) {}
+  }
   window.fm = {
     req: async (url, options = {}) => {
       try {
@@ -57,5 +74,40 @@
     },
     ui: { getViewport: async () => ({ width: innerWidth, height: innerHeight }), back: () => history.back() },
   };
+  // Preserve cookies and same-origin requests; route cross-origin fetches through
+  // the native bridge so web sources can call their media APIs without CORS.
+  const fetch = window.fetch?.bind(window);
+  if (fetch) window.fetch = async (input, options = {}) => {
+    const address = new URL(input instanceof Request ? input.url : String(input), document.baseURI);
+    if (address.origin === location.origin || !/^https?:$/.test(address.protocol)) return fetch(input, options);
+    if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const request = new Request(input instanceof Request ? input : address.href, options);
+    const headers = Object.fromEntries(request.headers);
+    const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.text();
+    const value = await window.fm.req(address.href, {headers, body, method: request.method, responseType:'arraybuffer'});
+    if (!value.status) throw Error(value.error || '网页请求失败');
+    return new Response([204,205,304].includes(value.status) ? null : value.body, {status: value.status, headers: value.headers});
+  };
+  const frames = new WeakSet();
+  function connectFrame(frame) {
+    if (!frames.has(frame)) {
+      frames.add(frame);
+      frame.addEventListener('load', () => connectFrame(frame));
+    }
+    try {
+      const view = frame.contentWindow;
+      if (!view || view.location.origin !== location.origin) return;
+      if (view.__dtvFrameBridge === token) return;
+      view.__dtvFrameBridge = token;
+      view.fm = {
+        ...window.fm,
+        req: (url, options) => window.fm.req(new URL(url, view.document.baseURI).href, options),
+      };
+      view.dispatchEvent(new view.Event('fmsdk'));
+    } catch (_) {}
+  }
+  const connectFrames = () => document.querySelectorAll('iframe').forEach(connectFrame);
+  new MutationObserver(connectFrames).observe(document, {childList: true, subtree: true});
+  connectFrames();
   queueMicrotask(() => window.dispatchEvent(new Event('fmsdk')));
 })();

@@ -553,11 +553,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Future<void> _openResult(VideoDetail item, List<VideoDetail>? group) async {
     VideoDetail? preferred = group == null && (item.isTvBox || item.isWebSource) ? item : null;
     if (group != null && group.length > 1 && group.any((video) => video.needsSourceDetail)) {
-      final automatic = group.where((video) => !video.isHiker).firstOrNull;
+      final automatic = group.firstOrNull;
       final chosen = await showModalBottomSheet<VideoDetail>(
         context: context,
         builder: (context) => SafeArea(child: ListView(shrinkWrap: true, children: [
-          if (automatic != null && group.where((video) => !video.isHiker).length > 1)
+          if (automatic != null && group.length > 1)
             ListTile(
               leading: const Icon(LucideIcons.zap),
               title: const Text('自动优选'),
@@ -589,7 +589,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       ));
     } else {
       final subject = DoubanSubject(id: '', title: item.title, rate: '0.0', cover: item.poster, year: item.year);
-      final candidates = (group ?? [item]).where((video) => !video.isHiker).toList();
+      final candidates = (group ?? [item]).toList();
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => VideoDetailPage(
           subject: subject,

@@ -587,6 +587,11 @@ class HikerService {
     if (link.code != null) {
       raw = (await _evaluate(source, link.code!, link.url, 'lazy'))['result'];
     }
+    if (raw is String) {
+      final path = _splitHeaders(raw).url;
+      final file = _states[source.id]?['mediafile:$path'];
+      if (file is Map) raw = file;
+    }
     if (raw is String && (raw.trimLeft().startsWith('{') || raw.trimLeft().startsWith('['))) {
       try {
         raw = jsonDecode(raw);

@@ -2,7 +2,7 @@ name: echotv
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.23+24
+version: 1.0.24+25
 
 environment:
   sdk: ^3.8.1
@@ -35,6 +35,7 @@ dependencies:
   webview_flutter: 4.13.0
   # Preserve support for TVs below API 24.
   webview_flutter_android: 4.7.0
+  webview_flutter_wkwebview: ^3.23.0
   url_launcher: ^6.3.2
   package_info_plus: ^9.0.0
   wakelock_plus: ^1.4.0

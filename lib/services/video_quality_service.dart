@@ -54,6 +54,7 @@ class VideoQualityService {
   Future<VideoQualityInfo> detectQuality(
     String videoUrl, {
     Map<String, String> headers = const {},
+    bool measureSpeed = true,
   }) async {
     final token = CancelToken();
     final timeout = Timer(const Duration(seconds: 4), token.cancel);
@@ -89,6 +90,7 @@ class VideoQualityService {
             final prefix = utf8.decode(bytes.toBytes().take(32).toList(), allowMalformed: true);
             playlist = prefix.replaceFirst('\uFEFF', '').trimLeft().startsWith('#EXTM3U');
           }
+          if (!playlist && !measureSpeed) break;
           if (bytes.length >= 256 * 1024 ||
               !playlist && bytes.length >= 96 * 1024 && phase.elapsedMilliseconds >= 300) {
             break;
@@ -109,7 +111,7 @@ class VideoQualityService {
         final speed = bytes.length * 1000 / (1024 * phase.elapsedMilliseconds.clamp(1, 4000));
         return VideoQualityInfo(
           quality: quality,
-          loadSpeed: speed >= 1024
+          loadSpeed: !measureSpeed ? '可连接' : speed >= 1024
               ? '${(speed / 1024).toStringAsFixed(1)} MB/s'
               : '${speed.toStringAsFixed(1)} KB/s',
           pingTime: firstByte!,

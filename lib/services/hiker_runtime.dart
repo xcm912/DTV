@@ -70,7 +70,14 @@ class HikerRuntime {
       'keyword': keyword,
       'page': page,
       'host': base?.origin ?? '',
-      'state': {...state, if (keyword.isNotEmpty) 'keyword': keyword},
+      'state': {
+        ...state,
+        if (keyword.isNotEmpty) ...{
+          'keyword': keyword,
+          for (final key in state.keys)
+            if (RegExp(r'(?:^|_)kw$').hasMatch(key)) key: keyword,
+        },
+      },
       'now': DateTime.now().millisecondsSinceEpoch,
       'seed': Random.secure().nextInt(1 << 30),
       'responses': responses,
@@ -234,7 +241,9 @@ class HikerRuntime {
 
   static Future<void> _nativeQueue = Future.value();
   static Future<String>? _webRunner;
-  static WebviewController? _windowsRunner;
+  static final _windowsRunners = List<WebviewController?>.filled(4, null);
+  static final _windowsQueues = List<Future<void>>.generate(4, (_) => Future.value());
+  static final _windowsPending = List<int>.filled(4, 0);
   static final _windows = HikerWindowsEvaluator(_runWorker, _runWindowsWebView);
   static const _iosChannel = MethodChannel('dtv/hiker');
   static Future<String> _loadWebRunner() =>
@@ -242,15 +251,9 @@ class HikerRuntime {
 
   static Future<String> _evaluateNative(String source) {
     final hasModules = source.contains('"pages":[{');
-    final evaluation = _nativeQueue.then(
-      (_) => Platform.isWindows
-          ? _windows(source, preferWebView: hasModules)
-          : Platform.isIOS
-          ? _runIos(source)
-          : Platform.isAndroid && hasModules
-          ? _runAndroidWebView(source)
-          : Isolate.run(() => _runNative(source)),
-    );
+    if (Platform.isWindows) return _windows(source, preferWebView: hasModules);
+    if (Platform.isAndroid) return hasModules ? _runAndroidWebView(source) : Isolate.run(() => _runNative(source));
+    final evaluation = _nativeQueue.then((_) => _runIos(source));
     _nativeQueue = evaluation.then<void>(
       (_) {},
       onError: (Object _, StackTrace _) {},
@@ -308,10 +311,22 @@ class HikerRuntime {
   }
 
   static Future<String> _runWindowsWebView(String source) async {
-    final controller = _windowsRunner ?? WebviewController();
+    var slot = 0;
+    for (var i = 1; i < _windowsPending.length; i++) {
+      if (_windowsPending[i] < _windowsPending[slot]) slot = i;
+    }
+    _windowsPending[slot]++;
+    final index = slot;
+    final evaluation = _windowsQueues[index].then((_) => _runWindowsWebViewAt(source, index));
+    _windowsQueues[index] = evaluation.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    try { return await evaluation; } finally { _windowsPending[index]--; }
+  }
+
+  static Future<String> _runWindowsWebViewAt(String source, int slot) async {
+    final controller = _windowsRunners[slot] ?? WebviewController();
     var keep = false;
     try {
-      if (_windowsRunner == null) {
+      if (_windowsRunners[slot] == null) {
         await controller.initialize().timeout(const Duration(seconds: 6));
         final loaded = Completer<void>();
         final loading = controller.loadingState.listen((state) {
@@ -353,7 +368,7 @@ class HikerRuntime {
           );
         ''').timeout(const Duration(seconds: 4));
         final output = await evaluated.future.timeout(const Duration(seconds: 4));
-        _windowsRunner = controller;
+        _windowsRunners[slot] = controller;
         keep = true;
         return output;
       } finally {
@@ -367,7 +382,7 @@ class HikerRuntime {
       throw const HikerWindowsTransportError('Windows 海阔备用运行组件响应超时');
     } finally {
       if (!keep) {
-        _windowsRunner = null;
+        _windowsRunners[slot] = null;
         unawaited(controller.dispose().then<void>((_) {}, onError: (Object _, StackTrace _) {}));
       }
     }

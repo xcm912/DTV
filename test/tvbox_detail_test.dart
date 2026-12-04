@@ -90,7 +90,7 @@ void main() {
   });
 
   for (final manual in [true, false]) {
-    testWidgets('search opens the ${manual ? 'selected' : 'fastest'} TVBox source', (tester) async {
+    testWidgets('search ${manual ? 'opens the selected TVBox source' : 'starts a ready source without probes and allows switching to TVBox'}', (tester) async {
       final quality = _FixtureQuality();
       var resolutions = 0;
       tester.binding.defaultBinaryMessenger.setMockMessageHandler(
@@ -121,13 +121,22 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump(const Duration(milliseconds: 200));
 
+      if (!manual) {
+        expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url, 'https://fixture.test/cms.mp4');
+        expect(resolutions, 0);
+        await Scrollable.ensureVisible(tester.element(find.text('源站')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('源站'));
+        await tester.pumpAndSettle();
+        await Scrollable.ensureVisible(tester.element(find.text('测试 TVBox 站').last));
+        await tester.tap(find.text('测试 TVBox 站').last);
+        await tester.pumpAndSettle();
+      }
       final player = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
-      final firstPlay = manual ? 1 : 2;
+      const firstPlay = 1;
       expect(player.url, 'https://fixture.test/tvbox.mp4?attempt=$firstPlay');
       expect(player.httpHeaders['referer'], 'https://fixture.test/');
-      expect(quality.measured, contains('https://fixture.test/cms.mp4'));
-      expect(quality.measured.contains('https://fixture.test/tvbox.mp4?attempt=1'), !manual);
-      expect(quality.measured, isNot(contains(player.url)));
+      expect(quality.measured, isEmpty);
       expect(resolutions, firstPlay);
       player.onRetry!();
       await tester.pumpAndSettle();
@@ -252,7 +261,7 @@ class _FixtureQuality extends VideoQualityService {
   final measured = <String>[];
 
   @override
-  Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}}) async {
+  Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}, bool measureSpeed = true}) async {
     measured.add(url);
     final tvbox = Uri.parse(url).path.endsWith('/tvbox.mp4');
     if (tvbox) expect(headers['referer'], 'https://fixture.test/');

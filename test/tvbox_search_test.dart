@@ -93,7 +93,7 @@ void main() {
     ).forEach((items) => batches.add(items.map((item) => item.id).toList()));
 
     await tester.pump();
-    expect(started, 5);
+    expect(started, 9);
     await tester.pump(const Duration(milliseconds: 1800));
     expect(batches.single, unorderedEquals(['page1', 'mini']));
 

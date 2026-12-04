@@ -74,15 +74,21 @@ class HikerHttp {
     String? body,
     Duration timeout = const Duration(seconds: 12),
     int maxBytes = HikerRuleImport.maxBytes,
+    Uri? localOrigin,
   }) async {
-    final response = await _load(uri, method, headers, body, timeout, maxBytes);
+    final response = await _load(
+      uri,
+      method,
+      headers,
+      body,
+      timeout,
+      maxBytes,
+      localOrigin,
+    );
     final contentType = response.contentType;
     final charset = contentType?.charset?.toLowerCase();
-    final binary =
-        contentType?.mimeType == 'application/octet-stream' && charset == null;
-    if (charset == 'iso-8859-1' ||
-        charset == 'latin1' ||
-        (binary && method == 'POST')) {
+    final binary = contentType?.mimeType == 'application/octet-stream' && charset == null;
+    if (charset == 'iso-8859-1' || charset == 'latin1' || (binary && method == 'POST')) {
       return latin1.decode(response.bytes);
     }
     try {
@@ -102,8 +108,8 @@ class HikerHttp {
     String? body,
     Duration timeout = const Duration(seconds: 12),
     int maxBytes = HikerRuleImport.maxBytes,
-  }) async =>
-      (await _load(uri, method, headers, body, timeout, maxBytes)).bytes;
+    Uri? localOrigin,
+  }) async => (await _load(uri, method, headers, body, timeout, maxBytes, localOrigin)).bytes;
 
   static Future<_Response> _load(
     Uri uri,
@@ -112,6 +118,7 @@ class HikerHttp {
     String? body,
     Duration timeout,
     int maxBytes,
+    Uri? localOrigin,
   ) async {
     final client = HttpClient()..connectionTimeout = timeout;
     client.findProxy = (_) => 'DIRECT';
@@ -119,7 +126,8 @@ class HikerHttp {
       final addresses = await InternetAddress.lookup(
         target.host,
       ).timeout(timeout);
-      final allowed = addresses.where(_publicAddress);
+      final allowed = addresses.where((address) => _publicAddress(address) ||
+          localOrigin != null && target.origin == localOrigin.origin);
       if (allowed.isEmpty) throw const FormatException('规则地址须为公网 HTTP(S) 地址');
       final connection = await Socket.startConnect(allowed.first, target.port);
       if (target.scheme != 'https') return connection;
@@ -199,10 +207,7 @@ class HikerHttp {
         }
         bytes.add(chunk);
       }
-      return (
-        bytes: bytes.takeBytes(),
-        contentType: response.headers.contentType,
-      );
+      return (bytes: bytes.takeBytes(), contentType: response.headers.contentType);
     }
     throw const FormatException('规则地址跳转次数过多');
   }

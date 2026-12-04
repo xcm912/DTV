@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:webview_flutter/webview_flutter.dart' as mobile;
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 import 'package:webview_windows/webview_windows.dart' as desktop;
 
 import 'web_source_service.dart';
@@ -26,16 +28,29 @@ final webSourcesProvider = FutureProvider<List<WebSource>>((ref) {
   return ref.watch(webSourceServiceProvider).sources();
 });
 
+Future<mobile.WebViewController> createWebSourceController() async {
+  final params = Platform.isIOS
+      ? WebKitWebViewControllerCreationParams(allowsInlineMediaPlayback: true,
+          mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{})
+      : const mobile.PlatformWebViewControllerCreationParams();
+  final controller = mobile.WebViewController.fromPlatformCreationParams(params);
+  if (controller.platform case final AndroidWebViewController android) {
+    await android.setMediaPlaybackRequiresUserGesture(false);
+  }
+  return controller;
+}
+
 Future<Object?> _discover(WebSourceService service, WebSource source, Map<String, Object?> job) async {
   if (!Platform.isWindows && !Platform.isAndroid && !Platform.isIOS) return null;
   final input = await (
-    service.document(source),
+    source.address == null ? service.document(source) : Future.value(''),
     rootBundle.loadString('assets/web_source_sdk.js'),
     rootBundle.loadString('assets/web_source_discovery.js'),
   ).wait;
   final random = Random.secure();
   final token = base64UrlEncode(List.generate(24, (_) => random.nextInt(256)));
   final document = WebSourceService.prepare(input.$1, input.$2, token, const {}, base: source.address);
+  final bridge = WebSourceService.bootstrap(input.$2, token, await service.storage(source), online: source.address != null);
   final loaded = Completer<void>();
   final result = Completer<Object?>();
   void Function(String)? runScript;
@@ -52,7 +67,7 @@ Future<Object?> _discover(WebSourceService service, WebSource source, Map<String
         result.complete(value['value']);
       } else if (value['action'] == 'req' && value['id'] is int && value['args'] is Map) {
         final args = value['args'] as Map;
-        final payload = await WebSourceService.request(args['url'], args['options']);
+        final payload = await WebSourceService.request(args['url'], args['options'], base: source.address);
         await reply(value['id'] as int, {'value': payload});
       }
     } catch (_) {
@@ -84,20 +99,32 @@ Future<Object?> _discover(WebSourceService service, WebSource source, Map<String
         if (!loaded.isCompleted && state == desktop.LoadingState.navigationCompleted) loaded.complete();
       });
       runScript = (code) { if (!closed) execute(view.executeScript(code)); };
-      await view.loadStringContent(document);
+      await view.addScriptToExecuteOnDocumentCreated(bridge);
+      if (source.address case final address?) {
+        await view.loadUrl(address.toString());
+      } else {
+        await view.loadStringContent(document);
+      }
     } else {
-      final view = mobile.WebViewController();
+      final view = await createWebSourceController();
       device = view;
       await view.setJavaScriptMode(mobile.JavaScriptMode.unrestricted);
       await view.addJavaScriptChannel('DtvWebSource', onMessageReceived: (message) => unawaited(receive(message.message)));
       await view.setNavigationDelegate(mobile.NavigationDelegate(
-        onPageFinished: (_) { if (!loaded.isCompleted) loaded.complete(); },
+        onPageStarted: (_) => execute(view.runJavaScript(bridge)),
+        onProgress: (_) => execute(view.runJavaScript(bridge)),
+        onPageFinished: (_) { execute(view.runJavaScript(bridge)); if (!loaded.isCompleted) loaded.complete(); },
         onNavigationRequest: (request) =>
-            !request.isMainFrame || request.url == 'about:blank' || request.url.startsWith('data:text/html')
+            !request.isMainFrame || request.url == 'about:blank' || request.url.startsWith('data:text/html') ||
+              source.address != null && const {'http', 'https'}.contains(Uri.tryParse(request.url)?.scheme)
               ? mobile.NavigationDecision.navigate : mobile.NavigationDecision.prevent,
       ));
       runScript = (code) { if (!closed) execute(view.runJavaScript(code)); };
-      await view.loadHtmlString(document);
+      if (source.address case final address?) {
+        await view.loadRequest(address);
+      } else {
+        await view.loadHtmlString(document);
+      }
     }
     await loaded.future.timeout(const Duration(seconds: 6));
     runScript('''
@@ -108,7 +135,7 @@ Future<Object?> _discover(WebSourceService service, WebSource source, Map<String
         else window.chrome?.webview?.postMessage(out);
       });
     ''');
-    return await result.future.timeout(const Duration(seconds: 10));
+    return await result.future.timeout(const Duration(seconds: 16));
   } finally {
     closed = true;
     await loading?.cancel();
