@@ -171,6 +171,7 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
   @override
   Widget build(BuildContext context) => SourcePageShell(
     title: widget.manage ? '管理网页源' : '网页源',
+    palette: SourcePalette.web,
     body: ref.watch(webSourcesProvider).when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (_, _) => const Center(child: Text('无法读取网页源')),
@@ -181,6 +182,7 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
               children: [
             Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
               child: SourceIntro(title: '常用网页，随手打开', icon: LucideIcons.globe,
+                palette: SourcePalette.web,
                 description: '连接喜欢的音乐与影视网站。已启用的网页源会参与首页搜索。',
                 count: sources.length, enabled: sources.where((s) => s.enabled).length,
                 actions: [if (!widget.manage) OutlinedButton.icon(

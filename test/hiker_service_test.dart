@@ -123,6 +123,28 @@ void main() {
     expect(workerCalls, 2);
   });
 
+  test('HTTP bridge can connect through the second resolved address', () async {
+    final addresses = await InternetAddress.lookup('localhost');
+    if (addresses.map((address) => address.type).toSet().length < 2) {
+      markTestSkipped('localhost resolves to one address family');
+      return;
+    }
+    final alternate = addresses.firstWhere(
+      (address) => address.type != addresses.first.type,
+    );
+    final server = await HttpServer.bind(alternate, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      request.response.write('ok');
+      await request.response.close();
+    });
+    final uri = Uri.http('localhost:${server.port}', '/');
+    await HttpOverrides.runZoned(() async {
+      await expectLater(HikerHttp.read(uri), throwsFormatException);
+      expect(await HikerHttp.read(uri, localOrigin: uri), 'ok');
+    }, createHttpClient: _FixtureHttpOverrides().createHttpClient);
+  });
+
   test('falls back after repeated worker timeouts and recovers from browser startup errors', () async {
     var workerCalls = 0;
     var webViewCalls = 0;

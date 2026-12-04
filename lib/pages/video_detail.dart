@@ -725,7 +725,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
                   const SizedBox(height: 16),
                 ],
                 Text(
-                  _pendingSource == null ? _loadingMessage : '正在加载 ${_pendingSource!.sourceName}...',
+                  _pendingSource == null ? _loadingMessage : '正在加载资源...',
                   style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.bold),
                 ),
               ],
@@ -813,7 +813,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           Positioned(
             top: 12,
             left: 12,
-            child: Chip(label: Text('正在加载 ${_pendingSource!.sourceName}...')),
+            child: const Chip(label: Text('正在加载资源...')),
           ),
         ],
       );
@@ -886,13 +886,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               Wrap(spacing: 12, runSpacing: 8, children: [
                 if (widget.subject.year != null && widget.subject.year!.isNotEmpty) 
                   _buildInfoBadge(widget.subject.year!, theme),
-                if (_currentSource != null) 
-                  _buildInfoBadge(
-                    _currentSource!.sourceName, 
-                    theme, 
-                    isAccent: true,
-                    onTap: () => _tabController.animateTo(1)
-                  ),
                 if (_currentSource != null)
                   _buildInfoBadge('${_selectedLine!.urls.length} 集', theme)
                 else if (_isSearching)
@@ -939,25 +932,19 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     return const SizedBox.shrink();
   }
 
-  Widget _buildInfoBadge(String text, ThemeData theme, {bool isAccent = false, VoidCallback? onTap}) {
-    return MouseRegion(
-      cursor: onTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: isAccent ? theme.colorScheme.primary.withValues(alpha: 0.1) : theme.colorScheme.onSurface.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(8)
-          ),
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: isAccent ? theme.colorScheme.primary : theme.colorScheme.secondary
-            )
-          )
+  Widget _buildInfoBadge(String text, ThemeData theme) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.onSurface.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          color: theme.colorScheme.secondary,
         ),
       ),
     );
@@ -971,12 +958,18 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           children: [
             const CircularProgressIndicator(strokeWidth: 2),
             const SizedBox(height: 20),
-            Text('正在全网搜索播放源...', style: TextStyle(color: theme.colorScheme.secondary, fontSize: 13)),
+            Text(
+              '正在全网搜索播放源...',
+              style: TextStyle(
+                color: theme.colorScheme.secondary,
+                fontSize: 13,
+              ),
+            ),
           ],
         ),
       );
     }
-    
+
     // 如果仍在搜索但已经有部分结果，或者搜索已结束但没结果
     if (_currentSource == null) {
       if (_isSearching) {
@@ -984,165 +977,180 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       }
       return Center(child: Text(_noSitesConfigured ? '未配置有效视频源' : '暂无资源'));
     }
-    
+
     final source = _currentSource!;
     final group = _selectedLine!;
-    
-    return Stack(
+    final versions =
+        VideoResultGrouping.bySource(
+          _availableSources,
+        )[VideoResultGrouping.sourceKey(source)] ??
+        const <VideoDetail>[];
+
+    return ListView(
+      key: const PageStorageKey('episode-selector'),
       children: [
-        Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              child: _buildSourcePicker(source),
+        if (versions.length > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: _buildVersionPicker(source, versions),
+          ),
+        if (source.playGroups.length > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: PlaybackLinePicker(
+              lines: source.playGroups,
+              selected: _lineIndex,
+              onSelected: (index) => setState(() {
+                _lineIndex = index;
+                _boundEpisodeIndex(source);
+                _prepareTvBoxPlayback();
+              }),
             ),
-            if (VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(source)]!.length > 1)
-              Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: _buildVersionPicker(source)),
-            if (source.playGroups.length > 1)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                child: PlaybackLinePicker(
-                  lines: source.playGroups,
-                  selected: _lineIndex,
-                  onSelected: (index) => setState(() {
-                    _lineIndex = index;
-                    _boundEpisodeIndex(source);
-                    _prepareTvBoxPlayback();
-                  }),
+          ),
+        // 操控栏：自动播放 & 排序
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              // 自动播放开关
+              InkWell(
+                onTap: () => setState(() => _autoPlayNext = !_autoPlayNext),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _autoPlayNext
+                          ? theme.colorScheme.primary.withValues(alpha: 0.1)
+                          : theme.colorScheme.onSurface.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _autoPlayNext
+                              ? LucideIcons.playCircle
+                              : LucideIcons.stopCircle,
+                          size: 14,
+                          color: _autoPlayNext
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.secondary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '自动连播: ${_autoPlayNext ? "开" : "关"}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: _autoPlayNext
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.secondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-            // 操控栏：自动播放 & 排序
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // 自动播放开关
-                  InkWell(
-                    onTap: () => setState(() => _autoPlayNext = !_autoPlayNext),
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: _autoPlayNext ? theme.colorScheme.primary.withValues(alpha: 0.1) : theme.colorScheme.onSurface.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(6),
+              // 排序切换
+              InkWell(
+                onTap: () => setState(() => _descending = !_descending),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: Row(
+                    children: [
+                      Icon(
+                        LucideIcons.arrowUpDown,
+                        size: 14,
+                        color: theme.colorScheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _descending ? '倒序' : '正序',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: theme.colorScheme.primary,
                         ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              _autoPlayNext ? LucideIcons.playCircle : LucideIcons.stopCircle, 
-                              size: 14, 
-                              color: _autoPlayNext ? theme.colorScheme.primary : theme.colorScheme.secondary
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '自动连播: ${_autoPlayNext ? "开" : "关"}', 
-                              style: TextStyle(
-                                fontSize: 11, 
-                                fontWeight: FontWeight.bold,
-                                color: _autoPlayNext ? theme.colorScheme.primary : theme.colorScheme.secondary
-                              )
-                            ),
-                          ],
-                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 16, indent: 16, endIndent: 16),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: List.generate(group.urls.length, (i) {
+              final index = _descending ? (group.urls.length - 1 - i) : i;
+              final isCurrent = _currentEpisodeIndex == index;
+              final title = group.titles[index];
+
+              return InkWell(
+                onTap: () => _handlePlayAction(index),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    constraints: const BoxConstraints(minWidth: 60),
+                    decoration: BoxDecoration(
+                      color: isCurrent
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurface.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      title,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: isCurrent
+                            ? (theme.brightness == Brightness.dark
+                                  ? Colors.black
+                                  : Colors.white)
+                            : theme.colorScheme.onSurface,
                       ),
                     ),
                   ),
-                  // 排序切换
-                  InkWell(
-                    onTap: () => setState(() => _descending = !_descending),
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: Row(
-                        children: [
-                          Icon(LucideIcons.arrowUpDown, size: 14, color: theme.colorScheme.primary),
-                          const SizedBox(width: 6),
-                          Text(
-                            _descending ? '倒序' : '正序', 
-                            style: TextStyle(
-                              fontSize: 12, 
-                              fontWeight: FontWeight.bold,
-                              color: theme.colorScheme.primary
-                            )
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 16, indent: 16, endIndent: 16),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: List.generate(group.urls.length, (i) {
-                    final index = _descending ? (group.urls.length - 1 - i) : i;
-                    final isCurrent = _currentEpisodeIndex == index;
-                    final title = group.titles[index];
-                    
-                    return InkWell(
-                      onTap: () => _handlePlayAction(index),
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                          constraints: const BoxConstraints(minWidth: 60),
-                          decoration: BoxDecoration(
-                            color: isCurrent ? theme.colorScheme.primary : theme.colorScheme.onSurface.withValues(alpha: 0.05),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            title,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 12, 
-                              fontWeight: FontWeight.bold, 
-                              color: isCurrent ? (theme.brightness == Brightness.dark ? Colors.black : Colors.white) : theme.colorScheme.onSurface
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
                 ),
-              ),
-            ),
-          ],
+              );
+            }),
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildSourcePicker(VideoDetail selected) {
-    final groups = VideoResultGrouping.bySource(_availableSources);
-    final selectedKey = VideoResultGrouping.sourceKey(selected);
-    return SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-      for (final entry in groups.entries)
-        Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
-          label: Text(entry.value.first.sourceName), selected: entry.key == selectedKey,
-          onSelected: (choose) { if (choose && entry.key != selectedKey) _switchSource(entry.value.first); },
-        )),
-    ]));
-  }
-
-  Widget _buildVersionPicker(VideoDetail selected) {
-    final versions = VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(selected)]!;
-    return SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-      for (var i = 0; i < versions.length; i++)
-        Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
-          label: Text('资源 ${i + 1} · ${versions[i].title}'),
-          selected: versions[i] == selected,
-          onSelected: (choose) { if (choose && versions[i] != selected) _switchSource(versions[i]); },
-        )),
-    ]));
+  Widget _buildVersionPicker(VideoDetail selected, List<VideoDetail> versions) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final (index, version) in versions.indexed)
+          ChoiceChip(
+            label: Text('资源 ${index + 1}'),
+            selected: version == selected,
+            onSelected: (choose) {
+              if (choose && version != selected) _switchSource(version);
+            },
+          ),
+      ],
+    );
   }
 
   Widget _buildSourceTab(ThemeData theme) {

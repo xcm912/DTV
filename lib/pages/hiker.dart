@@ -118,6 +118,7 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
     final supported = HikerService.supported;
     final canImport = supported && !_working;
     return SourcePageShell(
+      palette: SourcePalette.hiker,
       title: '海阔小程序',
       body: Align(
         alignment: Alignment.topCenter,
@@ -127,6 +128,7 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
             children: [
               SourceIntro(title: '小程序，大世界', icon: LucideIcons.layers,
+                palette: SourcePalette.hiker,
                 count: sources.value?.length,
                 enabled: sources.value?.where((s) => s.enabled).length,
                 description: supported ? '影视、短剧和电台都在这里。已启用的小程序会参与首页搜索，请导入你信任的规则。'
@@ -359,17 +361,17 @@ class _HikerBrowsePageState extends ConsumerState<HikerBrowsePage> {
   }
 
   @override
-  Widget build(BuildContext context) => ZenScaffold(
-    appBar: AppBar(
-      title: Text(widget.source.name),
-      actions: [
+  Widget build(BuildContext context) => SourcePageShell(
+    title: widget.source.name,
+    palette: SourcePalette.hiker,
+    maxWidth: double.infinity,
+    actions: [
         IconButton(
           tooltip: '刷新',
           onPressed: _loading ? null : _load,
           icon: const Icon(LucideIcons.refreshCw),
         ),
-      ],
-    ),
+    ],
     body: CustomScrollView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
@@ -404,18 +406,16 @@ class _HikerBrowsePageState extends ConsumerState<HikerBrowsePage> {
         ),
         if (_controls.isNotEmpty)
           SliverToBoxAdapter(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Row(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
                 children: [
                   for (final link in _controls)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ActionChip(
+                    ActionChip(
                         label: Text(link.title),
                         onPressed: _loading ? null : () => _control(link),
-                      ),
                     ),
                 ],
               ),

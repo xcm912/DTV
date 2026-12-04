@@ -128,7 +128,7 @@ class HikerHttp {
         }
         return (bytes: response.bytes, total: response.total);
       } catch (error) {
-        final transient = error is SocketException || error is HandshakeException ||
+        final transient = error is SocketException || error is TlsException ||
           error is TimeoutException || error is HttpException &&
           (!error.message.startsWith('HTTP ') || RegExp(r'^HTTP (408|429|5\d\d)$').hasMatch(error.message));
         if (!transient || attempt >= 2) rethrow;
@@ -153,21 +153,9 @@ class HikerHttp {
         target.host,
       ).timeout(timeout);
       final allowed = addresses.where((address) => _publicAddress(address) ||
-          localOrigin != null && target.origin == localOrigin.origin);
+          localOrigin != null && target.origin == localOrigin.origin).toList();
       if (allowed.isEmpty) throw const FormatException('规则地址须为公网 HTTP(S) 地址');
-      final connection = await Socket.startConnect(allowed.first, target.port);
-      if (target.scheme != 'https') return connection;
-      // A custom connection factory must supply the TLS socket itself.
-      // Connect to the checked IP while retaining the site's SNI and certificate name.
-      Socket? connected;
-      final secureSocket = connection.socket.then((socket) {
-        connected = socket;
-        return SecureSocket.secure(socket, host: target.host);
-      });
-      return ConnectionTask.fromSocket<Socket>(secureSocket, () {
-        connection.cancel();
-        connected?.destroy();
-      });
+      return _connect(target, allowed, timeout);
     };
     try {
       return await _read(
@@ -181,6 +169,95 @@ class HikerHttp {
     } finally {
       client.close(force: true);
     }
+  }
+
+  static ConnectionTask<Socket> _connect(
+    Uri target,
+    List<InternetAddress> addresses,
+    Duration timeout,
+  ) {
+    // Try the other address family early when only one network route works.
+    final alternate = addresses.indexWhere(
+      (ip) => ip.type != addresses.first.type,
+    );
+    if (alternate > 1) addresses.insert(1, addresses.removeAt(alternate));
+
+    ConnectionTask<Socket>? pending;
+    Socket? socket;
+    var cancelled = false;
+
+    Future<Socket> open(InternetAddress address, Duration limit) async {
+      final clock = Stopwatch()..start();
+      final task = await Socket.startConnect(address, target.port);
+      pending = task;
+      if (cancelled) task.cancel();
+      var expired = false;
+      socket = await task.socket
+          .then((connected) {
+            if (cancelled || expired) {
+              connected.destroy();
+              throw const SocketException('连接已关闭');
+            }
+            return connected;
+          })
+          .timeout(
+            limit - clock.elapsed,
+            onTimeout: () {
+              expired = true;
+              task.cancel();
+              throw TimeoutException('连接超时', limit);
+            },
+          );
+      if (target.scheme == 'https') {
+        // Keep SNI and certificate validation bound to the original hostname.
+        socket = await SecureSocket.secure(socket!, host: target.host)
+            .then((secured) {
+              if (cancelled || expired) {
+                secured.destroy();
+                throw const SocketException('连接已关闭');
+              }
+              return secured;
+            })
+            .timeout(
+              limit - clock.elapsed,
+              onTimeout: () {
+                expired = true;
+                throw TimeoutException('HTTPS 握手超时', limit);
+              },
+            );
+      }
+      return socket!;
+    }
+
+    Future<Socket> connect() async {
+      final clock = Stopwatch()..start();
+      for (final (index, address) in addresses.indexed) {
+        final remaining = timeout - clock.elapsed;
+        if (cancelled || remaining <= Duration.zero) break;
+        final limit = index == addresses.length - 1
+            ? remaining
+            : remaining ~/ 2;
+        try {
+          return await open(address, limit);
+        } catch (error) {
+          socket?.destroy();
+          socket = null;
+          if (index == addresses.length - 1 ||
+              error is! SocketException &&
+                  error is! TlsException &&
+                  error is! TimeoutException) {
+            rethrow;
+          }
+        }
+      }
+      throw TimeoutException('连接超时', timeout);
+    }
+
+    return ConnectionTask.fromSocket(connect(), () {
+      cancelled = true;
+      pending?.cancel();
+      socket?.destroy();
+    });
   }
 
   static Future<_Response> _read(

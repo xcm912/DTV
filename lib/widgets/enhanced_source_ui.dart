@@ -1,69 +1,212 @@
 import 'package:flutter/material.dart';
 
+enum SourcePalette {
+  overview(Color(0xFF5942DF), Color(0xFF185DC8)),
+  tvBox(Color(0xFF2458D3), Color(0xFF087E9D)),
+  hiker(Color(0xFF9236BE), Color(0xFFBA2F73)),
+  web(Color(0xFF006B61), Color(0xFF087A9D));
+
+  const SourcePalette(this.seed, this.end);
+
+  final Color seed;
+  final Color end;
+
+  ColorScheme scheme(Brightness brightness) =>
+      ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+}
+
 class SourcePageShell extends StatelessWidget {
-  const SourcePageShell({super.key, required this.title, required this.body});
+  const SourcePageShell({
+    super.key,
+    required this.title,
+    required this.body,
+    required this.palette,
+    this.actions,
+    this.maxWidth = 1000,
+  });
+
   final String title;
   final Widget body;
+  final SourcePalette palette;
+  final List<Widget>? actions;
+  final double maxWidth;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(title, style: const TextStyle(fontSize: 20,
-        fontWeight: FontWeight.w700, letterSpacing: -.5)),
-        backgroundColor: theme.scaffoldBackgroundColor,
-        surfaceTintColor: Colors.transparent, elevation: 0),
-      body: SafeArea(top: false, child: Align(alignment: Alignment.topCenter,
-        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1000),
-          child: Theme(data: theme.copyWith(
-            cardTheme: CardThemeData(elevation: 0, margin: const EdgeInsets.only(bottom: 12),
-              color: theme.colorScheme.surface,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20),
-                side: BorderSide(color: theme.dividerColor.withValues(alpha: .5)))),
-            listTileTheme: ListTileThemeData(contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-              titleTextStyle: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-              subtitleTextStyle: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
-          ), child: body),
+    final colors = palette.scheme(theme.brightness);
+    final background = Color.alphaBlend(
+      colors.primary.withValues(alpha: .05),
+      theme.scaffoldBackgroundColor,
+    );
+    return Theme(
+      data: theme.copyWith(
+        colorScheme: colors,
+        scaffoldBackgroundColor: background,
+        switchTheme: const SwitchThemeData(),
+        chipTheme: theme.chipTheme.copyWith(
+          backgroundColor: colors.surfaceContainerLow,
+          selectedColor: colors.primaryContainer,
+          side: BorderSide(color: colors.outlineVariant),
         ),
-      )),
+        cardTheme: CardThemeData(
+          elevation: 0,
+          margin: const EdgeInsets.only(bottom: 12),
+          color: colors.surfaceContainerLow,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: colors.outlineVariant),
+          ),
+        ),
+        listTileTheme: ListTileThemeData(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 6,
+          ),
+          titleTextStyle: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+          subtitleTextStyle: theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+        ),
+      ),
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(title),
+          actions: actions,
+          backgroundColor: background,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+        ),
+        body: SafeArea(
+          top: false,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: body,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
 
 class SourceIntro extends StatelessWidget {
-  const SourceIntro({super.key, required this.title, required this.description,
-    required this.icon, this.count, this.enabled, this.actions = const []});
+  const SourceIntro({
+    super.key,
+    required this.title,
+    required this.description,
+    required this.icon,
+    required this.palette,
+    this.count,
+    this.enabled,
+    this.actions = const [],
+  });
   final String title, description;
   final IconData icon;
+  final SourcePalette palette;
   final int? count, enabled;
   final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(24),
-      margin: const EdgeInsets.only(bottom: 24),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(26),
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [theme.colorScheme.primary.withValues(alpha: .1), theme.colorScheme.surface]),
-        border: Border.all(color: theme.colorScheme.primary.withValues(alpha: .12))),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [SourceIcon(icon: icon, size: 48), const SizedBox(width: 14),
-          Expanded(child: Text(title, style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800, letterSpacing: -.5)))]),
-        const SizedBox(height: 14),
-        Text(description, style: theme.textTheme.bodyMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant, height: 1.6)),
-        if (count != null) ...[const SizedBox(height: 14), Wrap(spacing: 8, runSpacing: 8,
-          children: [Chip(label: Text('$count 个源'), visualDensity: VisualDensity.compact),
-            if (enabled != null) Chip(label: Text('$enabled 个已启用'), visualDensity: VisualDensity.compact)])],
-        if (actions.isNotEmpty) ...[const SizedBox(height: 18),
-          Wrap(spacing: 10, runSpacing: 10, children: actions)],
-      ]),
+      margin: const EdgeInsets.only(bottom: 20),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [palette.seed, palette.end],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              SourceIcon(icon: icon, size: 46, onGradient: true),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            description,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: Colors.white.withValues(alpha: .94),
+              height: 1.55,
+            ),
+          ),
+          if (count != null) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                _count('$count 个源'),
+                if (enabled != null) _count('$enabled 个已启用'),
+              ],
+            ),
+          ],
+          if (actions.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            Theme(
+              data: theme.copyWith(
+                filledButtonTheme: FilledButtonThemeData(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: palette.seed,
+                  ),
+                ),
+                outlinedButtonTheme: OutlinedButtonThemeData(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white70),
+                  ),
+                ),
+                textButtonTheme: TextButtonThemeData(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                ),
+                colorScheme: colors.copyWith(onSurface: Colors.white),
+              ),
+              child: Wrap(spacing: 10, runSpacing: 8, children: actions),
+            ),
+          ],
+        ],
+      ),
     );
   }
+
+  Widget _count(String label) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: .16),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 12)),
+    ),
+  );
 }
 
 class SourceListTile extends StatelessWidget {
@@ -114,13 +257,36 @@ class SourceListTile extends StatelessWidget {
 }
 
 class SourceIcon extends StatelessWidget {
-  const SourceIcon({super.key, required this.icon, this.size = 40});
+  const SourceIcon({
+    super.key,
+    required this.icon,
+    this.size = 40,
+    this.palette,
+    this.onGradient = false,
+  });
   final IconData icon;
   final double size;
+  final SourcePalette? palette;
+  final bool onGradient;
 
   @override
-  Widget build(BuildContext context) => Container(width: size, height: size,
-    decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary.withValues(alpha: .08),
-      borderRadius: BorderRadius.circular(size * .28)),
-    child: Icon(icon, size: size * .5, color: Theme.of(context).colorScheme.primary));
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = palette?.scheme(theme.brightness) ?? theme.colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: onGradient
+            ? Colors.white.withValues(alpha: .19)
+            : colors.primaryContainer,
+        borderRadius: BorderRadius.circular(size * .28),
+      ),
+      child: Icon(
+        icon,
+        size: size * .5,
+        color: onGradient ? Colors.white : colors.onPrimaryContainer,
+      ),
+    );
+  }
 }

@@ -225,10 +225,14 @@ class HikerRuntime {
       final status = RegExp(r'^HTTP \d{3}$');
       final reason = switch (error) {
         TimeoutException() => '连接或响应超时',
-        HandshakeException() => 'HTTPS 连接失败',
+        TlsException(:final message) when message.contains('CERTIFICATE_VERIFY_FAILED') =>
+          'HTTPS 证书验证失败',
+        TlsException() => 'HTTPS 握手中断',
         SocketException() => '无法连接',
         HttpException(:final message) when status.hasMatch(message) =>
           '返回 $message',
+        HttpException() => 'HTTP 连接异常或响应不完整',
+        FormatException(:final message) when message.startsWith('规则') => message,
         _ => '请求失败',
       };
       onFailure(uri.host, reason);

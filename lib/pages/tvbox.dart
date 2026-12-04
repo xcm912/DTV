@@ -20,27 +20,29 @@ class EnhancedSourcesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SourcePageShell(
     title: '增强功能',
+    palette: SourcePalette.overview,
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
         const SourceIntro(title: '更多内容，一个入口',
-          description: '连接你喜欢的站点和小程序，在首页一起搜索、发现和播放。', icon: LucideIcons.sparkles),
+          description: '连接你喜欢的站点和小程序，在首页一起搜索、发现和播放。',
+          icon: LucideIcons.sparkles, palette: SourcePalette.overview),
         Card(child: ListTile(
-          leading: const SourceIcon(icon: LucideIcons.fileCode),
+          leading: const SourceIcon(icon: LucideIcons.fileCode, palette: SourcePalette.tvBox),
           title: const Text('TVBox 站源'),
           subtitle: const Text('导入 Python 站源，扩展影视资源'),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, const TvBoxSourcesPage()),
         )),
         Card(child: ListTile(
-          leading: const SourceIcon(icon: LucideIcons.layers),
+          leading: const SourceIcon(icon: LucideIcons.layers, palette: SourcePalette.hiker),
           title: const Text('海阔小程序'),
           subtitle: const Text('影视、短剧与电台，随时探索'),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, const HikerSourcesPage()),
         )),
         Card(child: ListTile(
-          leading: const SourceIcon(icon: LucideIcons.globe),
+          leading: const SourceIcon(icon: LucideIcons.globe, palette: SourcePalette.web),
           title: const Text('网页源'),
           subtitle: const Text('收藏常用网站，连接音乐和视频'),
           trailing: const Icon(LucideIcons.chevronRight),
@@ -166,11 +168,13 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
   Widget build(BuildContext context) {
     final sources = ref.watch(tvBoxSourcesProvider);
     return SourcePageShell(
+      palette: SourcePalette.tvBox,
       title: 'TVBox 站源',
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
           SourceIntro(title: '你的影视站源', icon: LucideIcons.fileCode,
+            palette: SourcePalette.tvBox,
             count: sources.value?.length,
             enabled: sources.value?.where((s) => s.enabled).length,
             description: TvBoxService.supported
@@ -349,8 +353,10 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
     final activeFilters = filters is Map
         ? _rows(filters[_category])
         : const <Map>[];
-    return ZenScaffold(
-      appBar: AppBar(title: Text(widget.source.name)),
+    return SourcePageShell(
+      title: widget.source.name,
+      palette: SourcePalette.tvBox,
+      maxWidth: double.infinity,
       body: CustomScrollView(
         slivers: [
           SliverPadding(

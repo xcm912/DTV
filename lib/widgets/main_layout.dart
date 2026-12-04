@@ -193,8 +193,8 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                       children: [
                         if (!isTv || constraints.maxHeight >= 530)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 30, 20, 28),
-                          child: DtvBrandmark(height: isTv && constraints.maxWidth < 800 ? 36 : 42),
+                          padding: const EdgeInsets.fromLTRB(24, 24, 20, 22),
+                          child: DtvBrandmark(height: isTv && constraints.maxWidth < 800 ? 30 : 36),
                         ),
                         
                         Expanded(

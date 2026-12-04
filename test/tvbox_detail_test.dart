@@ -46,9 +46,10 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('源站'));
     await tester.pumpAndSettle();
-    expect(find.text('测试 TVBox 站'), findsWidgets);
+    expect(find.text('测试 TVBox 站'), findsOneWidget);
     await tester.tap(find.text('选集'));
     await tester.pumpAndSettle();
+    expect(find.text('测试 TVBox 站'), findsNothing);
     expect(find.text('自建线路'), findsOneWidget);
     expect(find.text('备用线路'), findsOneWidget);
     expect(find.text('自建第 1 集'), findsOneWidget);
@@ -69,6 +70,37 @@ void main() {
     final second = tester.getTopLeft(find.byType(MovieCard).last);
     expect(first.dy, second.dy);
     expect(second.dx, greaterThan(first.dx));
+  });
+
+  testWidgets('resource numbers wrap while station names stay on the source tab', (tester) async {
+    tester.view.physicalSize = const Size(360, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, versions: 12)),
+        doubanServiceProvider.overrideWith(_FixtureDouban.new),
+        configServiceProvider.overrideWithValue(_EmptyFixtureConfig()),
+      ],
+      child: MaterialApp(home: VideoDetailPage(
+        subject: DoubanSubject(id: '', title: '测试影片', rate: '', cover: ''),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    final first = find.text('资源 1');
+    final last = find.text('资源 12');
+    expect(first, findsOneWidget);
+    expect(last, findsOneWidget);
+    expect(tester.getTopLeft(last).dy, greaterThan(tester.getTopLeft(first).dy));
+    expect(find.text('测试 TVBox 站'), findsNothing);
+    expect(find.textContaining(' · 测试影片'), findsNothing);
+    await Scrollable.ensureVisible(tester.element(last));
+    await tester.pumpAndSettle();
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    final chip = find.ancestor(of: last, matching: find.byType(ChoiceChip));
+    expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
   });
 
   testWidgets('an enabled station joins the current search without reopening it', (tester) async {
@@ -119,9 +151,13 @@ void main() {
       await tester.tap(find.byType(MovieCard));
       await tester.pumpAndSettle();
       if (manual) {
-        await Scrollable.ensureVisible(tester.element(find.text('测试 TVBox 站').first));
+        await Scrollable.ensureVisible(tester.element(find.text('源站')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('测试 TVBox 站').first);
+        await tester.tap(find.text('源站'));
+        await tester.pumpAndSettle();
+        await Scrollable.ensureVisible(tester.element(find.text('测试 TVBox 站')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('测试 TVBox 站'));
       }
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
@@ -173,10 +209,11 @@ class _FixtureDouban extends DoubanService {
 }
 
 class _FixtureTvBox extends TvBoxService {
-  _FixtureTvBox(super.ref, {this.onResolve, this.enabled = true});
+  _FixtureTvBox(super.ref, {this.onResolve, this.enabled = true, this.versions = 1});
 
   final int Function()? onResolve;
   bool enabled;
+  final int versions;
 
   @override
   Future<List<TvBoxSource>> sources() async => enabled ? [_source] : [];
@@ -211,7 +248,8 @@ class _FixtureTvBox extends TvBoxService {
       },
       'search' => {
         'list': [
-          {'vod_id': 'show', 'vod_name': '测试影片'},
+          for (var i = 0; i < versions; i++)
+            {'vod_id': i == 0 ? 'show' : 'show-$i', 'vod_name': '测试影片'},
         ],
       },
       'recommend' => {
@@ -223,7 +261,7 @@ class _FixtureTvBox extends TvBoxService {
       'detail' => {
         'list': [
           {
-            'vod_id': 'show',
+            'vod_id': args.first.toString(),
             'vod_name': '测试影片',
             'vod_play_from': r'自建线路$$$备用线路',
             'vod_play_url': r'自建第 1 集$a#自建第 2 集$b$$$备用第 1 集$c',
