@@ -213,20 +213,8 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
 
   @override
   Widget build(BuildContext context) {
-    const gridSpacing = 16.0;
-    const posterAspectRatio = 0.53;
-
-    final screenWidth = MediaQuery.of(context).size.width;
-    final horizontalPadding = screenWidth > 800 ? 48.0 : 24.0;
-    final availableWidth = screenWidth - 2 * horizontalPadding;
-    final isPC = screenWidth > 800;
-
-    // 根据屏幕宽度决定列数
-    final crossAxisCount = availableWidth > 600
-        ? 4  // 平板/大屏手机
-        : availableWidth > 400
-            ? 3  // 普通手机横屏/大屏手机
-            : 2; // 小屏手机
+    final isPC = MediaQuery.sizeOf(context).width > 800;
+    const horizontalPadding = 24.0;
 
     return ZenScaffold(
       body: CustomScrollView(
@@ -288,48 +276,17 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
             ),
           ),
 
-          if (isLoading)
-            // 骨架屏幕
-            SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 16),
-              sliver: SliverGrid(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: crossAxisCount,
-                  crossAxisSpacing: gridSpacing,
-                  mainAxisSpacing: 24,
-                  childAspectRatio: posterAspectRatio,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) => _buildSkeletonCard(Theme.of(context)),
-                  childCount: 12, // 显示 12 个骨架卡片
-                ),
-              ),
-            )
-          else if (movies.isEmpty)
+          if (isLoading || movies.isNotEmpty)
+            _buildPosterGrid(context, horizontalPadding)
+          else
             SliverToBoxAdapter(
               child: Center(
                 child: Padding(
-                  padding: const EdgeInsets.all(48.0),
-                  child: Text('暂无内容', style: TextStyle(color: Theme.of(context).colorScheme.secondary)),
-                ),
-              ),
-            )
-          else
-            SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 16),
-              sliver: SliverGrid(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: crossAxisCount,
-                  crossAxisSpacing: gridSpacing,
-                  mainAxisSpacing: 24,
-                  childAspectRatio: posterAspectRatio,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) => MovieCard(
-                    movie: movies[index],
-                    onTap: () => _handleMovieTap(context, movies[index]),
+                  padding: const EdgeInsets.all(48),
+                  child: Text(
+                    '暂无内容',
+                    style: TextStyle(color: Theme.of(context).colorScheme.secondary),
                   ),
-                  childCount: movies.length,
                 ),
               ),
             ),
@@ -364,82 +321,53 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
     );
   }
 
-  /// 构建骨架卡片
-  Widget _buildSkeletonCard(ThemeData theme) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: -2.0, end: 2.0),
-      duration: const Duration(milliseconds: 1500),
-      builder: (context, value, child) {
-        return ShaderMask(
-          shaderCallback: (bounds) {
-            return LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-                theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-              ],
-              stops: [
-                (value - 1).clamp(0.0, 1.0),
-                value.clamp(0.0, 1.0),
-                (value + 1).clamp(0.0, 1.0),
-              ],
-            ).createShader(bounds);
-          },
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
+  Widget _buildPosterGrid(BuildContext context, double horizontalPadding) {
+    final targetWidth = MovieCard.posterWidth(context);
+    final captionHeight = MovieCard.captionHeight * MediaQuery.textScalerOf(context).scale(1);
+    final placeholderColor = Theme.of(context).colorScheme.surfaceContainerHighest;
+    const spacing = MovieCard.posterSpacing;
+
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final gutter = constraints.crossAxisExtent < 240 ? 12.0 : horizontalPadding;
+        final contentWidth = constraints.crossAxisExtent - 2 * gutter;
+        if (contentWidth <= 0) return const SliverToBoxAdapter();
+
+        final count = ((contentWidth + spacing) / (targetWidth + spacing)).floor();
+        final columns = count < 1 ? 1 : count;
+        final width = contentWidth < targetWidth ? contentWidth : targetWidth;
+        final unused = contentWidth - columns * width - (columns - 1) * spacing;
+        return SliverPadding(
+          padding: EdgeInsetsDirectional.fromSTEB(gutter, 16, gutter + unused, 16),
+          sliver: SliverGrid.builder(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              crossAxisSpacing: spacing,
+              mainAxisSpacing: 20,
+              mainAxisExtent: width / MovieCard.posterAspectRatio + captionHeight,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 骨架图片
-                Expanded(
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+            itemCount: isLoading ? 12 : movies.length,
+            itemBuilder: (context, index) {
+              if (isLoading) {
+                return Align(
+                  alignment: Alignment.topCenter,
+                  child: AspectRatio(
+                    aspectRatio: MovieCard.posterAspectRatio,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: placeholderColor,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   ),
-                ),
-                // 骨架文本
-                Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        height: 12,
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        height: 10,
-                        width: 60,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+                );
+              }
+
+              final movie = movies[index];
+              return MovieCard(movie: movie, onTap: () => _handleMovieTap(context, movie));
+            },
           ),
         );
-      },
-      onEnd: () {
-        // 动画结束后重新开始
-        if (mounted) {
-          setState(() {});
-        }
       },
     );
   }
