@@ -119,6 +119,43 @@ class ConfigService {
     await prefs.setStringList(keySubscriptions, data);
   }
 
+  Future<void> saveSubscriptionConfiguration({
+    List<SiteConfig>? sites,
+    List<LiveSource>? lives,
+    List<CustomCategory>? categories,
+    List<Subscription>? subscriptions,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final changes = <String, List<String>>{
+      if (sites != null) keySites: sites.map((site) => jsonEncode(site.toJson())).toList(),
+      if (lives != null) keyLiveSources: lives.map((source) => jsonEncode(source.toJson())).toList(),
+      if (categories != null) keyCategories: categories.map((category) => jsonEncode(category.toJson())).toList(),
+      if (subscriptions != null) keySubscriptions: subscriptions.map((sub) => jsonEncode(sub.toJson())).toList(),
+    };
+    final previous = <String, List<String>?>{};
+    try {
+      for (final entry in changes.entries) {
+        previous[entry.key] = prefs.getStringList(entry.key);
+        if (!await prefs.setStringList(entry.key, entry.value)) {
+          throw StateError('无法保存订阅配置');
+        }
+      }
+    } catch (_) {
+      for (final entry in previous.entries.toList().reversed) {
+        try {
+          final value = entry.value;
+          final restored = value == null
+              ? await prefs.remove(entry.key)
+              : await prefs.setStringList(entry.key, value);
+          if (!restored) debugPrint('无法恢复订阅配置：${entry.key}');
+        } catch (error) {
+          debugPrint('无法恢复订阅配置：${entry.key}');
+        }
+      }
+      rethrow;
+    }
+  }
+
   Future<Set<String>> getEnabledSubscriptionIds() async {
     final subs = await getSubscriptions();
     return subs.where((s) => s.enabled).map((s) => s.id).toSet();

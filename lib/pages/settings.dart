@@ -740,10 +740,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onPressed: () async {
               try {
                 final json = jsonDecode(controller.text);
-                await SubscriptionService(ref.read(configServiceProvider)).importFromJson(json);
+                await ref.read(subscriptionServiceProvider).importFromJson(json);
+                if (!mounted || !context.mounted) return;
                 _loadSettings();
-                if (mounted) Navigator.pop(context);
+                Navigator.pop(context);
               } catch (e) {
+                if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('解析失败: $e'), backgroundColor: Colors.redAccent, behavior: SnackBarBehavior.floating));
               }
             },

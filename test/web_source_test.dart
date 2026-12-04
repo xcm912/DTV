@@ -128,7 +128,10 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
         await tester.pump();
-        expect(quality.calls, isEmpty);
+        expect(quality.calls, [(
+          url: 'https://fixture.test/stream.mp4',
+          referer: 'https://fixture.test/page',
+        )]);
         expect(calls, containsAll(['已启用:detail', '已启用:play']));
       }
       expect(calls, contains('已启用:search'));
@@ -156,6 +159,7 @@ class _WebQuality extends VideoQualityService {
 
   @override
   Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}, bool measureSpeed = true}) async {
+    expect(measureSpeed, isTrue);
     calls.add((url: url, referer: headers['referer']));
     return VideoQualityInfo(quality: '未知', loadSpeed: '900 KB/s', pingTime: 100);
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:echotv/models/movie.dart';
 import 'package:echotv/models/site.dart';
@@ -24,8 +26,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          tvBoxServiceProvider.overrideWith(_FixtureTvBox.new),
+          tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, onResolve: () => 1)),
           doubanServiceProvider.overrideWith(_FixtureDouban.new),
+          videoQualityServiceProvider.overrideWithValue(_FixtureQuality()),
         ],
         child: MaterialApp(theme: ThemeData(splashFactory: NoSplash.splashFactory), home: page),
       ),
@@ -79,9 +82,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, versions: 12)),
+        tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, versions: 12, onResolve: () => 1)),
         doubanServiceProvider.overrideWith(_FixtureDouban.new),
         configServiceProvider.overrideWithValue(_EmptyFixtureConfig()),
+        videoQualityServiceProvider.overrideWithValue(_FixtureQuality()),
       ],
       child: MaterialApp(home: VideoDetailPage(
         subject: DoubanSubject(id: '', title: '测试影片', rate: '', cover: ''),
@@ -124,7 +128,7 @@ void main() {
   });
 
   for (final manual in [true, false]) {
-    testWidgets('search ${manual ? 'opens the selected TVBox source' : 'starts a ready source without probes and allows switching to TVBox'}', (tester) async {
+    testWidgets('search ${manual ? 'opens the selected TVBox source' : 'starts the fastest measured source'}', (tester) async {
       final quality = _FixtureQuality();
       var resolutions = 0;
       tester.binding.defaultBinaryMessenger.setMockMessageHandler(
@@ -163,40 +167,73 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump(const Duration(milliseconds: 200));
 
-      if (!manual) {
-        expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url, 'https://fixture.test/cms.mp4');
-        expect(resolutions, 0);
-        await Scrollable.ensureVisible(tester.element(find.text('源站')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('源站'));
-        await tester.pumpAndSettle();
-        await Scrollable.ensureVisible(tester.element(find.text('测试 TVBox 站').last));
-        await tester.tap(find.text('测试 TVBox 站').last);
-        await tester.pumpAndSettle();
-      }
       final player = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
-      const firstPlay = 1;
-      expect(player.url, 'https://fixture.test/tvbox.mp4?attempt=$firstPlay');
+      expect(quality.measured, containsAll([
+        'https://fixture.test/cms.mp4',
+        'https://fixture.test/tvbox.mp4?attempt=1',
+        'https://fixture.test/tvbox.mp4?attempt=2',
+      ]));
+      final playingAttempt = manual ? 3 : 1;
+      final probeResolutions = manual ? 3 : 2;
+      expect(player.url, 'https://fixture.test/tvbox.mp4?attempt=$playingAttempt');
       expect(player.httpHeaders['referer'], 'https://fixture.test/');
-      expect(quality.measured, isEmpty);
-      expect(resolutions, firstPlay);
+      expect(resolutions, probeResolutions);
       player.onRetry!();
       await tester.pumpAndSettle();
       expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
-          'https://fixture.test/tvbox.mp4?attempt=${firstPlay + 1}');
+          'https://fixture.test/tvbox.mp4?attempt=${probeResolutions + 1}');
       final retried = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
       retried.onEnded!();
       retried.onEnded!();
       await tester.pumpAndSettle();
       final next = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
       expect(next.title, endsWith('自建第 2 集'));
-      expect(next.url, 'https://fixture.test/tvbox.mp4?attempt=${firstPlay + 2}');
+      expect(next.url, 'https://fixture.test/tvbox.mp4?attempt=${probeResolutions + 2}');
       expect(next.httpHeaders['referer'], 'https://fixture.test/');
       expect(next.hasNextEpisode, isFalse);
       expect(next.onEnded, isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('manual source selection wins while automatic probes are pending', (tester) async {
+    final gate = Completer<void>();
+    final quality = _FixtureQuality(waitForTvBox: gate.future);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, onResolve: () => 1)),
+        configServiceProvider.overrideWithValue(_FixtureConfig()),
+        cmsServiceProvider.overrideWith(_FixtureCms.new),
+        doubanServiceProvider.overrideWith(_FixtureDouban.new),
+        videoQualityServiceProvider.overrideWithValue(quality),
+      ],
+      child: MaterialApp(home: VideoDetailPage(
+        subject: DoubanSubject(id: '', title: '测试影片', rate: '', cover: ''),
+      )),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    expect(quality.measured, containsAll([
+      'https://fixture.test/cms.mp4', 'https://fixture.test/tvbox.mp4?attempt=1',
+    ]));
+    expect(find.byType(EchoVideoPlayer), findsNothing);
+
+    final tab = find.text('源站');
+    await Scrollable.ensureVisible(tester.element(tab));
+    await tester.pump();
+    await tester.tap(tab);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final cms = find.text('测试 CMS');
+    await Scrollable.ensureVisible(tester.element(cms));
+    await tester.tap(cms);
+    await tester.pump(const Duration(milliseconds: 350));
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
+      'https://fixture.test/cms.mp4');
+  });
 }
 
 const _source = TvBoxSource('local', '测试 TVBox 站', 'fixture.py', true);
@@ -261,7 +298,7 @@ class _FixtureTvBox extends TvBoxService {
       'detail' => {
         'list': [
           {
-            'vod_id': args.first.toString(),
+            'vod_id': 'detail-${(args.first as List).first}',
             'vod_name': '测试影片',
             'vod_play_from': r'自建线路$$$备用线路',
             'vod_play_url': r'自建第 1 集$a#自建第 2 集$b$$$备用第 1 集$c',
@@ -302,13 +339,20 @@ class _FixtureCms extends CmsService {
 }
 
 class _FixtureQuality extends VideoQualityService {
+  _FixtureQuality({this.waitForTvBox});
+
+  final Future<void>? waitForTvBox;
   final measured = <String>[];
 
   @override
   Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}, bool measureSpeed = true}) async {
     measured.add(url);
+    expect(measureSpeed, isTrue);
     final tvbox = Uri.parse(url).path.endsWith('/tvbox.mp4');
-    if (tvbox) expect(headers['referer'], 'https://fixture.test/');
+    if (tvbox) {
+      expect(headers['referer'], 'https://fixture.test/');
+      await waitForTvBox;
+    }
     return VideoQualityInfo(quality: '未知', loadSpeed: tvbox ? '900 KB/s' : '120 KB/s', pingTime: 100);
   }
 }

@@ -529,7 +529,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Future<void> _openResult(VideoDetail item, List<VideoDetail>? group) async {
-    final preferred = group == null || VideoResultGrouping.bySource(group).length == 1 ? item : null;
+    final preferred = group == null ? item : null;
     if (item.isHiker && (group == null || group.length == 1)) {
       final sources = await ref.read(hikerServiceProvider).sources();
       if (!mounted) return;

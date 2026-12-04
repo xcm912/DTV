@@ -18,7 +18,7 @@ class SubscriptionManagePage extends ConsumerStatefulWidget {
 
 class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage> {
   List<Subscription> _subscriptions = [];
-  bool _isLoading = false;
+  int _pendingRefreshes = 0;
 
   @override
   void initState() {
@@ -26,15 +26,17 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
     _load();
   }
 
-  void _load() async {
+  Future<void> _load() async {
     final subs = await ref.read(configServiceProvider).getSubscriptions();
-    setState(() => _subscriptions = subs);
+    if (mounted) setState(() => _subscriptions = subs);
   }
 
-  void _showSubscriptionDialog({Subscription? sub, int? index}) {
+  void _showSubscriptionDialog({Subscription? sub}) {
     final nameController = TextEditingController(text: sub?.name);
     final urlController = TextEditingController(text: sub?.url);
     bool autoUpdate = sub?.autoUpdate ?? true;
+    String? error;
+    var saving = false;
 
     showDialog(
       context: context,
@@ -57,7 +59,8 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
               TextField(
                 controller: urlController,
                 decoration: InputDecoration(
-                  labelText: '订阅链接 (JSON URL)',
+                  labelText: '订阅链接',
+                  errorText: error,
                   filled: true,
                   fillColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
@@ -80,29 +83,37 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
             ),
             ZenButton(
               onPressed: () async {
-                if (urlController.text.isNotEmpty) {
+                if (saving) return;
+                try {
+                  final url = SubscriptionService.parseAddress(urlController.text).toString();
+                  final service = ref.read(subscriptionServiceProvider);
+                  setDialogState(() {
+                    saving = true;
+                    error = null;
+                  });
                   final newSub = Subscription(
                     id: sub?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
                     name: nameController.text.isEmpty ? '新订阅' : nameController.text,
-                    url: urlController.text,
+                    url: url,
                     autoUpdate: autoUpdate,
                     enabled: sub?.enabled ?? true,
                     lastUpdate: sub?.lastUpdate,
                   );
                   
-                  if (index != null) {
-                    _subscriptions[index] = newSub;
-                  } else {
-                    _subscriptions.add(newSub);
-                  }
-                  
-                  await ref.read(configServiceProvider).saveSubscriptions(_subscriptions);
-                  _load();
+                  await service.saveSubscription(newSub);
+                  if (!context.mounted || !mounted) return;
                   Navigator.pop(context);
-
+                  await _load();
                   // 如果是新添加或链接变了，尝试刷新一次
-                  if (sub == null || sub.url != newSub.url) {
+                  if (mounted && (sub == null || sub.url != newSub.url)) {
                     _refreshSingle(newSub);
+                  }
+                } catch (failure) {
+                  if (context.mounted) {
+                    setDialogState(() {
+                      saving = false;
+                      error = _failureMessage(failure);
+                    });
                   }
                 }
               },
@@ -139,21 +150,29 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
   }
 
   Future<void> _refreshSingle(Subscription sub) async {
-    setState(() => _isLoading = true);
+    setState(() => _pendingRefreshes++);
     try {
       await ref.read(subscriptionServiceProvider).refreshSubscription(sub);
-      _load();
+      if (mounted) {
+        await _load();
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('订阅 "${sub.name}" 已刷新'), behavior: SnackBarBehavior.floating));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('刷新失败: $e'), backgroundColor: Colors.redAccent, behavior: SnackBarBehavior.floating));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('刷新失败 · ${_failureMessage(e)}'), backgroundColor: Colors.redAccent, behavior: SnackBarBehavior.floating));
       }
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) setState(() => _pendingRefreshes--);
     }
   }
+
+  String _failureMessage(Object error) => switch (error) {
+    FormatException(:final message) => message.toString(),
+    SubscriptionSyncException(:final message) => message,
+    _ => '无法保存订阅配置，请重试',
+  };
 
   void _showSubscriptionContent(Subscription sub) async {
     final configService = ref.read(configServiceProvider);
@@ -264,7 +283,7 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
             title: '配置订阅管理',
             subtitle: '多订阅源管理与自动同步',
             actions: [
-              if (_isLoading)
+              if (_pendingRefreshes > 0)
                 const Padding(
                   padding: EdgeInsets.only(right: 16),
                   child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -317,8 +336,7 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
                             ZenSwitch(
                               value: sub.enabled,
                               onChanged: (val) async {
-                                _subscriptions[index] = sub.copyWith(enabled: val);
-                                await ref.read(configServiceProvider).saveSubscriptions(_subscriptions);
+                                await ref.read(subscriptionServiceProvider).setSubscriptionEnabled(sub.id, val);
                                 _load();
                               },
                             ),
@@ -339,7 +357,7 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
                                 if (val == 'view') {
                                   _showSubscriptionContent(sub);
                                 } else if (val == 'edit') {
-                                  _showSubscriptionDialog(sub: sub, index: index);
+                                  _showSubscriptionDialog(sub: sub);
                                 } else if (val == 'delete') {
                                   final confirm = await showDialog<bool>(
                                     context: context,
@@ -360,10 +378,8 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
                                       ],
                                     ),
                                   );
-                                  if (confirm == true) {
-                                    await ref.read(configServiceProvider).removeSubscriptionData(sub.id);
-                                    _subscriptions.removeAt(index);
-                                    await ref.read(configServiceProvider).saveSubscriptions(_subscriptions);
+                                  if (confirm == true && mounted) {
+                                    await ref.read(subscriptionServiceProvider).deleteSubscription(sub.id);
                                     _load();
                                   }
                                 }
