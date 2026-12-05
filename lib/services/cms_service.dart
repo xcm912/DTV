@@ -7,6 +7,13 @@ import 'config_service.dart';
 
 final cmsServiceProvider = Provider((ref) => CmsService(ref));
 
+typedef CmsCategory = ({String id, String name, String? parentId});
+typedef _CmsCatalog = ({
+  List<VideoDetail> videos,
+  int pageCount,
+  List<CmsCategory> categories,
+});
+
 class CmsService {
   final Ref _ref;
   final Dio _dio;
@@ -21,15 +28,29 @@ class CmsService {
           },
         ));
 
-  Future<({List<VideoDetail> videos, bool hasMore})> browse(
+  Future<({List<VideoDetail> videos, bool hasMore, List<CmsCategory> categories})> browse(
     SiteConfig site, {
     int page = 1,
+    String? categoryId,
     CancelToken? cancelToken,
   }) async {
     final catalog = await _requestCatalog(
-      site, {'pg': '$page'}, cancelToken: cancelToken,
+      site,
+      {'pg': '$page', if (categoryId != null) 't': categoryId},
+      cancelToken: cancelToken,
     );
-    return (videos: catalog.videos, hasMore: page < catalog.pageCount);
+    return (
+      videos: catalog.videos,
+      hasMore: page < catalog.pageCount,
+      categories: catalog.categories,
+    );
+  }
+
+  Future<List<CmsCategory>> categories(SiteConfig site, {CancelToken? cancelToken}) async {
+    final catalog = await _requestVideos(
+      site, 'list', const {}, cancelToken: cancelToken, categoriesOnly: true,
+    );
+    return catalog.categories;
   }
 
   Future<List<VideoDetail>> search(
@@ -62,12 +83,12 @@ class CmsService {
     }
   }
 
-  Future<({List<VideoDetail> videos, int pageCount})> _requestCatalog(
+  Future<_CmsCatalog> _requestCatalog(
     SiteConfig site,
     Map<String, String> parameters, {
     CancelToken? cancelToken,
   }) async {
-    ({List<VideoDetail> items, int pageCount})? catalog;
+    _CmsCatalog? catalog;
     try {
       catalog = await _requestVideos(
         site, 'videolist', parameters, cancelToken: cancelToken,
@@ -78,10 +99,16 @@ class CmsService {
       if (!_unsupportedAction(error)) rethrow;
     }
 
-    if (catalog == null || (catalog.items.isEmpty && catalog.pageCount <= 1)) {
+    if (catalog == null || (catalog.videos.isEmpty && catalog.pageCount <= 1)) {
       try {
-        catalog = await _requestVideos(
+        final fallback = await _requestVideos(
           site, 'list', parameters, cancelToken: cancelToken,
+        );
+        catalog = (
+          videos: fallback.videos,
+          pageCount: fallback.pageCount,
+          categories: fallback.categories.isEmpty
+              ? catalog?.categories ?? [] : fallback.categories,
         );
       } on FormatException {
         if (catalog == null) rethrow;
@@ -90,38 +117,46 @@ class CmsService {
       }
     }
     return (
-      videos: await _visibleVideos(site, catalog.items),
+      videos: await _visibleVideos(site, catalog.videos),
       pageCount: catalog.pageCount,
+      categories: catalog.categories,
     );
   }
 
   bool _unsupportedAction(DioException error) =>
       const {400, 404, 405, 501}.contains(error.response?.statusCode);
 
-  Uri _withCmsQuery(Uri endpoint, Map<String, String> parameters) {
+  Uri _withCmsQuery(Uri endpoint, Map<String, String> parameters, {required bool clearCategory}) {
     final query = Map<String, dynamic>.of(endpoint.queryParametersAll)
-      ..removeWhere((key, _) => const {'ac', 'pg', 'wd', 'ids'}.contains(key))
+      ..removeWhere((key, _) =>
+          const {'ac', 'pg', 'wd', 'ids'}.contains(key) || clearCategory && key == 't')
       ..addAll(parameters);
     return endpoint.replace(queryParameters: query);
   }
 
-  Future<({List<VideoDetail> items, int pageCount})> _requestVideos(
+  Future<_CmsCatalog> _requestVideos(
     SiteConfig site,
     String action,
     Map<String, String> parameters, {
     CancelToken? cancelToken,
+    bool categoriesOnly = false,
   }) async {
     final origin = Uri.parse(site.api.trim());
     final query = {'ac': action, ...parameters};
+    final clearCategory = categoriesOnly ||
+        (parameters.containsKey('pg') && !parameters.containsKey('wd'));
     final embedded = Uri.tryParse(origin.queryParameters['url'] ?? '');
     if (embedded != null &&
         const {'http', 'https'}.contains(embedded.scheme) &&
         embedded.host.isNotEmpty &&
         embedded.userInfo.isEmpty) {
-      final upstream = _withCmsQuery(embedded.removeFragment(), query);
+      final upstream = _withCmsQuery(embedded.removeFragment(), query, clearCategory: clearCategory);
       try {
         return await _fetchVideos(
-          site, _withCmsQuery(origin, {'url': upstream.toString()}), cancelToken,
+          site,
+          _withCmsQuery(origin, {'url': upstream.toString()}, clearCategory: clearCategory),
+          cancelToken,
+          categoriesOnly: categoriesOnly,
         );
       } on FormatException {
         // Some relays read CMS parameters from the outer query.
@@ -129,14 +164,20 @@ class CmsService {
         if (!_unsupportedAction(error)) rethrow;
       }
     }
-    return _fetchVideos(site, _withCmsQuery(origin, query), cancelToken);
+    return _fetchVideos(
+      site,
+      _withCmsQuery(origin, query, clearCategory: clearCategory),
+      cancelToken,
+      categoriesOnly: categoriesOnly,
+    );
   }
 
-  Future<({List<VideoDetail> items, int pageCount})> _fetchVideos(
+  Future<_CmsCatalog> _fetchVideos(
     SiteConfig site,
     Uri endpoint,
-    CancelToken? cancelToken,
-  ) async {
+    CancelToken? cancelToken, {
+    required bool categoriesOnly,
+  }) async {
     final response = await _dio.getUri(
       endpoint,
       cancelToken: cancelToken,
@@ -145,7 +186,11 @@ class CmsService {
     final raw = response.data;
     final data = raw is String ? jsonDecode(raw) : raw;
     if (data is! Map) throw const FormatException('站源没有返回有效的 CMS 数据');
+    final categories = _parseCategories(data['class']);
     final list = data['list'];
+    if (categoriesOnly && (data.containsKey('class') || list is List || list is String)) {
+      return (videos: const <VideoDetail>[], pageCount: 1, categories: categories);
+    }
     final items = list is String ? jsonDecode(list) : list;
     if (items is! List) throw const FormatException('站源没有返回有效的资源列表');
 
@@ -159,11 +204,37 @@ class CmsService {
     final total = int.tryParse(data['total'].toString());
     final limit = int.tryParse(data['limit'].toString());
     return (
-      items: videos,
+      videos: videos,
       pageCount: count ?? (total != null && limit != null && limit > 0
           ? (total + limit - 1) ~/ limit
           : 1),
+      categories: categories,
     );
+  }
+
+  List<CmsCategory> _parseCategories(Object? raw) {
+    if (raw is String) {
+      try {
+        raw = jsonDecode(raw);
+      } on FormatException {
+        return [];
+      }
+    }
+    if (raw is! List) return [];
+    final seen = <String>{};
+    final categories = <CmsCategory>[];
+    for (final entry in raw.whereType<Map>()) {
+      final id = entry['type_id']?.toString().trim() ?? '';
+      final name = entry['type_name']?.toString().trim() ?? '';
+      if (id.isEmpty || name.isEmpty || !seen.add(id)) continue;
+      final parent = entry['type_pid']?.toString().trim();
+      categories.add((
+        id: id,
+        name: name,
+        parentId: parent == null || parent.isEmpty || parent == '0' ? null : parent,
+      ));
+    }
+    return categories;
   }
 
   Future<List<VideoDetail>> _visibleVideos(SiteConfig site, List<VideoDetail> videos) async {
@@ -320,7 +391,7 @@ class CmsService {
       for (final action in const ['videolist', 'detail']) {
         try {
           final result = await _requestVideos(site, action, {'ids': id}, cancelToken: token);
-          final video = (await _visibleVideos(site, result.items)).where(
+          final video = (await _visibleVideos(site, result.videos)).where(
             (item) => item.id == id && item.playGroups.isNotEmpty,
           ).firstOrNull;
           if (video != null) return video;

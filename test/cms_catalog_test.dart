@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -213,6 +214,84 @@ void main() {
     expect(requests.where((uri) => uri.queryParameters.containsKey('ids')), hasLength(2));
     expect(requests.every((uri) => uri.host == 'one.test' &&
         !uri.queryParameters.containsKey('wd')), isTrue);
+  });
+
+  testWidgets('shows a source hierarchy, filters pages and drops stale results', (tester) async {
+    final requests = <Map<String, String>>[];
+    final oldCategory = Completer<void>();
+    final dio = Dio()..interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) async {
+        final relay = options.uri.queryParameters['url']!;
+        final query = Uri.parse(relay).queryParameters;
+        requests.add(query);
+        final type = query['t'];
+        final page = query['pg'];
+        if (type == '6') await oldCategory.future;
+        final data = query['ac'] == 'list' && page == null
+            ? {'class': jsonEncode([
+                {'type_id': 1, 'type_pid': 0, 'type_name': '电影片'},
+                {'type_id': '6', 'type_pid': '1', 'type_name': '动作片'},
+                {'type_id': '7', 'type_pid': 1, 'type_name': '喜剧片'},
+                {'type_id': 8, 'type_name': '纪录片'},
+              ])}
+            : {
+                'pagecount': type == '7' ? 2 : 1,
+                'list': [
+                  {
+                    'vod_id': '$type-$page',
+                    'vod_name': switch (type) {
+                      '6' => '动作首部',
+                      '7' => page == '2' ? '喜剧第二页' : '喜剧首部',
+                      _ => '全部首部',
+                    },
+                  },
+                ],
+              };
+        handler.resolve(Response(requestOptions: options, data: data));
+      },
+    ));
+    final site = SiteConfig(
+      key: 'catalog',
+      name: '测试站源',
+      api: 'https://relay.test/?url=https://source.test/api',
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [cmsServiceProvider.overrideWith((ref) => CmsService(ref, dio: dio))],
+      child: MaterialApp(home: SourceBrowsePage(site: site)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('全部首部'), findsOneWidget);
+    expect(find.text('纪录片'), findsOneWidget);
+    expect(find.text('喜剧片'), findsNothing);
+    expect(requests.where((query) => query['ac'] == 'list'), hasLength(1));
+
+    await tester.tap(find.text('电影片'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '动作片')).selected, isTrue);
+    expect(requests.last, containsPair('t', '6'));
+    await tester.tap(find.text('喜剧片'));
+    await tester.pumpAndSettle();
+    oldCategory.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('动作首部'), findsNothing);
+    expect(find.text('喜剧首部'), findsOneWidget);
+    expect(find.text('全部首部'), findsNothing);
+
+    final more = find.text('加载更多');
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(requests.last, containsPair('t', '7'));
+    expect(requests.last, containsPair('pg', '2'));
+    expect(find.text('喜剧第二页'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('全部'));
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
+    expect(requests.last, isNot(contains('t')));
+    expect(find.text('全部首部'), findsOneWidget);
+    expect(find.text('喜剧首部'), findsNothing);
   });
 
   testWidgets('search displays CMS summaries and opens the matched source only', (tester) async {
