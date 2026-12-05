@@ -149,7 +149,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                   size: 28,
                   color: Colors.white,
                 ),
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: () => Navigator.maybePop(context),
               ),
             ),
           ],

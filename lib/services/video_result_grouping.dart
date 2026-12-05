@@ -1,8 +1,7 @@
 import '../models/site.dart';
 
 class VideoResultGrouping {
-  static String sourceKey(VideoDetail video) =>
-    '${video.isHiker ? 'hiker' : video.isTvBox ? 'tvbox' : video.isWebSource ? 'web' : 'cms'}:${video.source}';
+  static String sourceKey(VideoDetail video) => video.sourceIdentity;
 
   static Map<String, List<VideoDetail>> bySource(Iterable<VideoDetail> results) {
     final groups = <String, List<VideoDetail>>{};

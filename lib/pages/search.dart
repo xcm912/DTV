@@ -329,21 +329,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   List<Widget> _buildGroupedSlivers(List<VideoDetail> results, double padding, int crossAxisCount) {
     final widgets = <Widget>[];
     
-    // 按来源名称分组
-    final Map<String, List<VideoDetail>> groupedBySource = {};
-    for (var result in results) {
-      final sourceName = result.sourceName;
-      if (!groupedBySource.containsKey(sourceName)) {
-        groupedBySource[sourceName] = [];
-      }
-      groupedBySource[sourceName]!.add(result);
-    }
+    final sources = VideoResultGrouping.bySource(results).values.toList()
+      ..sort((a, b) => a.first.sourceName.compareTo(b.first.sourceName));
 
-    // 按来源名称排序
-    final sortedKeys = groupedBySource.keys.toList()..sort();
-    
-    for (var source in sortedKeys) {
-      final items = VideoResultGrouping.byTitle(groupedBySource[source]!).values.toList();
+    for (final videos in sources) {
+      final source = videos.first.sourceName;
+      final items = VideoResultGrouping.byTitle(videos).values.toList();
       // 来源标题栏
       widgets.add(
         SliverToBoxAdapter(
@@ -529,7 +520,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Future<void> _openResult(VideoDetail item, List<VideoDetail>? group) async {
-    final preferred = group == null ? item : null;
     if (item.isHiker && (group == null || group.length == 1)) {
       final sources = await ref.read(hikerServiceProvider).sources();
       if (!mounted) return;
@@ -544,6 +534,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     } else {
       final subject = DoubanSubject(id: '', title: item.title, rate: '0.0', cover: item.poster, year: item.year);
       final candidates = (group ?? [item]).toList();
+      final preferred = VideoResultGrouping.bySource(candidates).length == 1
+          ? item : null;
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => VideoDetailPage(
           subject: subject,
@@ -555,7 +547,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildMovieCard(VideoDetail item, {String? badge, List<VideoDetail>? group}) {
-    // ID 传空，让详情页自动匹配豆瓣 ID，避免 CMS ID 误导导致获取不到详情和评分
     final subject = DoubanSubject(id: '', title: item.title, rate: '0.0', cover: item.poster, year: item.year);
     return MovieCard(
       movie: subject, 

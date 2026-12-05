@@ -5,6 +5,7 @@ import '../services/config_service.dart';
 import '../models/site.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/edit_dialog.dart';
+import 'source_browse.dart';
 
 class SourceManagePage extends ConsumerStatefulWidget {
   const SourceManagePage({super.key});
@@ -24,10 +25,29 @@ class _SourceManagePageState extends ConsumerState<SourceManagePage> {
 
   void _load() async {
     final sites = await ref.read(configServiceProvider).getSites();
-    setState(() => _sites = sites);
+    if (mounted) setState(() => _sites = sites);
   }
 
-  void _showSiteDialog({SiteConfig? site, int? index}) {
+  Future<void> _saveSite(SiteConfig? original, SiteConfig? updated) async {
+    final config = ref.read(configServiceProvider);
+    final sites = await config.getSitesAll();
+    if (original == null) {
+      sites.add(updated!);
+    } else {
+      final index = sites.indexWhere((site) => site.key == original.key &&
+          site.api == original.api && site.subscriptionId == original.subscriptionId);
+      if (index < 0) return;
+      if (updated == null) {
+        sites.removeAt(index);
+      } else {
+        sites[index] = updated;
+      }
+    }
+    await config.saveSites(sites);
+    if (mounted) _load();
+  }
+
+  void _showSiteDialog({SiteConfig? site}) {
     final nameController = TextEditingController(text: site?.name);
     final apiController = TextEditingController(text: site?.api);
     showDialog(
@@ -70,16 +90,14 @@ class _SourceManagePageState extends ConsumerState<SourceManagePage> {
                 final newSite = SiteConfig(
                   key: site?.key ?? DateTime.now().millisecondsSinceEpoch.toString(),
                   name: nameController.text.isEmpty ? '新站点' : nameController.text,
-                  api: apiController.text,
+                  api: apiController.text.trim(),
+                  detail: site?.detail,
+                  from: site?.from ?? 'custom',
+                  disabled: site?.disabled ?? false,
+                  subscriptionId: site?.subscriptionId,
                 );
-                if (index != null) {
-                  _sites[index] = newSite;
-                } else {
-                  _sites.add(newSite);
-                }
-                await ref.read(configServiceProvider).saveSites(_sites);
-                _load();
-                Navigator.pop(context);
+                await _saveSite(site, newSite);
+                if (context.mounted) Navigator.pop(context);
               }
             },
             child: Text(site == null ? '添加' : '保存'),
@@ -121,15 +139,22 @@ class _SourceManagePageState extends ConsumerState<SourceManagePage> {
                       borderRadius: 20,
                       blur: 10,
                       child: ListTile(
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => SourceBrowsePage(site: site),
+                        )),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                         title: Text(site.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                         subtitle: Text(site.api, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: theme.colorScheme.secondary, fontSize: 12)),
+                        leading: const Tooltip(
+                          message: '浏览资源',
+                          child: Icon(LucideIcons.chevronRight, size: 18),
+                        ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             IconButton(
                               icon: Icon(LucideIcons.edit3, size: 18, color: theme.colorScheme.primary.withValues(alpha: 0.6)),
-                              onPressed: () => _showSiteDialog(site: site, index: index),
+                              onPressed: () => _showSiteDialog(site: site),
                             ),
                             IconButton(
                               icon: const Icon(LucideIcons.trash2, size: 18, color: Colors.redAccent),
@@ -153,10 +178,8 @@ class _SourceManagePageState extends ConsumerState<SourceManagePage> {
                                     ],
                                   ),
                                 );
-                                if (confirm == true) {
-                                  _sites.removeAt(index);
-                                  await ref.read(configServiceProvider).saveSites(_sites);
-                                  _load();
+                                if (confirm == true && mounted) {
+                                  await _saveSite(site, null);
                                 }
                               },
                             ),

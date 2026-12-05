@@ -61,8 +61,15 @@ class VideoDetail {
   final bool isTvBox;
   final bool isHiker;
   final bool isWebSource;
+  final SiteConfig? cmsSite;
 
   bool get needsSourceDetail => isTvBox || isHiker || isWebSource;
+  String get sourceIdentity {
+    if (isHiker) return 'hiker:$source';
+    if (isTvBox) return 'tvbox:$source';
+    if (isWebSource) return 'web:$source';
+    return 'cms:${cmsSite?.api ?? source}';
+  }
 
   VideoDetail({
     required this.id,
@@ -77,6 +84,7 @@ class VideoDetail {
     this.isTvBox = false,
     this.isHiker = false,
     this.isWebSource = false,
+    this.cmsSite,
   });
 
   @override
@@ -85,10 +93,10 @@ class VideoDetail {
       other is VideoDetail &&
           runtimeType == other.runtimeType &&
           id == other.id &&
-          source == other.source;
+          sourceIdentity == other.sourceIdentity;
 
   @override
-  int get hashCode => id.hashCode ^ source.hashCode;
+  int get hashCode => Object.hash(id, sourceIdentity);
 }
 
 // ... CustomCategory, PlayRecord, Favorite 保持不变 ...

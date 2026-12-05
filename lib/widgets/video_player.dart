@@ -287,6 +287,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         isLive: widget.isLive,
         customControls: ZenVideoControls(
           isAdBlockingEnabled: isAdBlockEnabled,
+          onExitFullScreen: _popFullScreen,
           onRetry: widget.onRetry ?? () => _initializePlayer(),
           onAdBlockingToggle: () {
             final currentEnabled = ref.read(adBlockEnabledProvider);
@@ -413,6 +414,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     if (route.isActive) route.navigator?.removeRoute(route);
   }
 
+  void _popFullScreen() {
+    final route = _fullScreenRoute;
+    if (route != null && route.isCurrent) route.navigator?.pop();
+  }
+
   Widget _buildFullScreen(
     BuildContext context,
     Animation<double> animation,
@@ -435,7 +441,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     );
     return defaultTargetPlatform == TargetPlatform.windows
         ? WindowsFullscreenVideo(
-            onExit: () => _closeFullScreen(route),
+            onExit: _popFullScreen,
             child: player,
           )
         : player;
@@ -623,6 +629,6 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       );
     }
 
-    return Chewie(controller: _chewieController!);
+    return Chewie(key: ObjectKey(_chewieController), controller: _chewieController!);
   }
 }

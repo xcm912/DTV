@@ -3,22 +3,34 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/site.dart';
-import '../providers/settings_provider.dart';
+import 'config_service.dart';
 
 final cmsServiceProvider = Provider((ref) => CmsService(ref));
 
 class CmsService {
   final Ref _ref;
-  final Dio _dio = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 12),
-    receiveTimeout: const Duration(seconds: 20),
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-      'Accept': 'application/json, text/plain, */*',
-    },
-  ));
+  final Dio _dio;
 
-  CmsService(this._ref);
+  CmsService(this._ref, {Dio? dio})
+      : _dio = dio ?? Dio(BaseOptions(
+          connectTimeout: const Duration(seconds: 12),
+          receiveTimeout: const Duration(seconds: 20),
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+            'Accept': 'application/json, text/plain, */*',
+          },
+        ));
+
+  Future<({List<VideoDetail> videos, bool hasMore})> browse(
+    SiteConfig site, {
+    int page = 1,
+    CancelToken? cancelToken,
+  }) async {
+    final catalog = await _requestCatalog(
+      site, {'pg': '$page'}, cancelToken: cancelToken,
+    );
+    return (videos: catalog.videos, hasMore: page < catalog.pageCount);
+  }
 
   Future<List<VideoDetail>> search(
     SiteConfig site,
@@ -28,115 +40,111 @@ class CmsService {
     CancelToken? cancelToken,
   }) async {
     try {
-      final origin = Uri.parse(site.api);
-      final url = origin.replace(queryParameters: {
-        ...origin.queryParametersAll, 'ac': 'videolist', 'wd': query, 'pg': '$page',
-      });
-      final response = await _dio.getUri(url, cancelToken: cancelToken);
-
-      if (response.data == null) {
-        return [];
-      }
-
-      // Web 平台兼容：确保 data 是 Map
-      Map<String, dynamic> data;
-      if (response.data is String) {
-        try {
-          data = jsonDecode(response.data);
-        } catch (e) {
-          return [];
-        }
-      } else if (response.data is Map) {
-        data = Map<String, dynamic>.from(response.data);
-      } else {
-        return [];
-      }
-
-      // 兼容性处理：list 字段可能是数组或字符串
-      final listData = data['list'];
-      if (listData == null) {
-        return [];
-      }
-
-      // 如果 list 是字符串，尝试解析为 JSON
-      List list;
-      if (listData is String) {
-        try {
-          final decoded = jsonDecode(listData);
-          if (decoded is List) {
-            list = decoded;
-          } else {
-            return [];
-          }
-        } catch (e) {
-          return [];
-        }
-      } else if (listData is List) {
-        list = listData;
-      } else {
-        return [];
-      }
-
-      final List<VideoDetail> results = [];
-      final isTeenageMode = _ref.read(teenageModeProvider);
-      final filteredKeywords = _ref.read(filteredKeywordsProvider);
-
-      for (var item in list) {
-        try {
-          final detail = _parseVideoItem(item, site);
-          if (detail.playGroups.isNotEmpty) {
-            bool shouldFilter = false;
-            if (isTeenageMode) {
-              final content = '${detail.title}${detail.typeName ?? ''}${detail.sourceName}'.toLowerCase();
-              if (filteredKeywords.any((kw) => content.contains(kw.toLowerCase()))) {
-                shouldFilter = true;
-              }
-            }
-            if (!shouldFilter) {
-              results.add(detail);
-            }
-          }
-        } catch (e) {
-          // Skip invalid items
-        }
-      }
-
-      // 第一页请求成功后，如果是搜索且有多页，全并发抓取后续页
-      if (page == 1) {
-        try {
-          final pageCountData = data['pagecount'];
-          if (pageCountData != null) {
-            int pageCount = 1;
-            if (pageCountData is int) {
-              pageCount = pageCountData;
-            } else if (pageCountData is String) {
-              pageCount = int.tryParse(pageCountData) ?? 1;
-            }
-
-            if (pageCount > 1) {
-              final limit = pageCount.clamp(1, 3);
-              if (queueMorePages != null) {
-                queueMorePages(limit);
-                return results;
-              }
-              final futures = <Future<List<VideoDetail>>>[];
-              for (int i = 2; i <= limit; i++) {
-                futures.add(search(site, query, page: i));
-              }
-              final moreResults = await Future.wait(futures);
-              for (var extra in moreResults) {
-                results.addAll(extra);
-              }
-            }
-          }
-        } catch (e) {
-          // Ignore pagination errors
+      final catalog = await _requestCatalog(
+        site, {'wd': query, 'pg': '$page'}, cancelToken: cancelToken,
+      );
+      final results = catalog.videos;
+      if (page == 1 && catalog.pageCount > 1) {
+        final limit = catalog.pageCount.clamp(1, 3);
+        if (queueMorePages != null) {
+          queueMorePages(limit);
+        } else {
+          final pages = await Future.wait([
+            for (var next = 2; next <= limit; next++)
+              search(site, query, page: next, cancelToken: cancelToken),
+          ]);
+          results.addAll(pages.expand((page) => page));
         }
       }
       return results;
-    } catch (e) {
+    } catch (_) {
       return [];
     }
+  }
+
+  Future<({List<VideoDetail> videos, int pageCount})> _requestCatalog(
+    SiteConfig site,
+    Map<String, String> parameters, {
+    CancelToken? cancelToken,
+  }) async {
+    ({List<VideoDetail> items, int pageCount})? catalog;
+    try {
+      catalog = await _requestVideos(
+        site, 'videolist', parameters, cancelToken: cancelToken,
+      );
+    } on FormatException {
+      // Some CMS servers only implement the list action for their catalog.
+    } on DioException catch (error) {
+      if (!_unsupportedAction(error)) rethrow;
+    }
+
+    if (catalog == null || (catalog.items.isEmpty && catalog.pageCount <= 1)) {
+      try {
+        catalog = await _requestVideos(
+          site, 'list', parameters, cancelToken: cancelToken,
+        );
+      } on FormatException {
+        if (catalog == null) rethrow;
+      } on DioException catch (error) {
+        if (catalog == null || CancelToken.isCancel(error)) rethrow;
+      }
+    }
+    return (
+      videos: await _visibleVideos(site, catalog.items),
+      pageCount: catalog.pageCount,
+    );
+  }
+
+  bool _unsupportedAction(DioException error) =>
+      const {400, 404, 405, 501}.contains(error.response?.statusCode);
+
+  Future<({List<VideoDetail> items, int pageCount})> _requestVideos(
+    SiteConfig site,
+    String action,
+    Map<String, String> parameters, {
+    CancelToken? cancelToken,
+  }) async {
+    final origin = Uri.parse(site.api);
+    final query = Map<String, dynamic>.of(origin.queryParametersAll)
+      ..removeWhere((key, _) => const {'ac', 'pg', 'wd', 'ids'}.contains(key))
+      ..addAll({'ac': action, ...parameters});
+    final response = await _dio.getUri(
+      origin.replace(queryParameters: query), cancelToken: cancelToken,
+    );
+    final raw = response.data;
+    final data = raw is String ? jsonDecode(raw) : raw;
+    if (data is! Map) throw const FormatException('站源没有返回有效的 CMS 数据');
+    final list = data['list'];
+    final items = list is String ? jsonDecode(list) : list;
+    if (items is! List) throw const FormatException('站源没有返回有效的资源列表');
+
+    final videos = <VideoDetail>[];
+    for (final item in items.whereType<Map<String, dynamic>>()) {
+      final video = _parseVideoItem(item, site);
+      if (video.id.isNotEmpty && video.title.isNotEmpty) videos.add(video);
+    }
+
+    final count = int.tryParse(data['pagecount'].toString());
+    final total = int.tryParse(data['total'].toString());
+    final limit = int.tryParse(data['limit'].toString());
+    return (
+      items: videos,
+      pageCount: count ?? (total != null && limit != null && limit > 0
+          ? (total + limit - 1) ~/ limit
+          : 1),
+    );
+  }
+
+  Future<List<VideoDetail>> _visibleVideos(SiteConfig site, List<VideoDetail> videos) async {
+    final config = _ref.read(configServiceProvider);
+    if (!await config.getTeenageMode()) return videos;
+    final keywords = (await config.getFilteredKeywords())
+        .map((word) => word.toLowerCase()).toList();
+    if (keywords.any(site.name.toLowerCase().contains)) return [];
+    return videos.where((video) {
+      final content = '${video.title}${video.typeName ?? ''}'.toLowerCase();
+      return !keywords.any(content.contains);
+    }).toList();
   }
 
   Future<List<VideoDetail>> searchAll(List<SiteConfig> sites, String query) async {
@@ -157,10 +165,7 @@ class CmsService {
       })
     );
 
-    // 过滤掉没有任何集数的无效资源
-    final allResults = results.expand((x) => x).where((res) => res.playGroups.isNotEmpty).toList();
-
-    return allResults;
+    return results.expand((items) => items).toList();
   }
 
   /// 并发搜索各站点，返回累积结果。首页搜索会合并短时间内返回的结果。
@@ -240,7 +245,7 @@ class CmsService {
             if (stopped) return;
             final before = allResults.length;
             allResults.addAll(results
-                .where((video) => video.needsSourceDetail || video.playGroups.isNotEmpty)
+                .where((video) => video.cmsSite != null || video.needsSourceDetail || video.playGroups.isNotEmpty)
                 .take(160)
                 .where(seen.add));
             if (before != allResults.length) {
@@ -278,49 +283,20 @@ class CmsService {
   }
 
   Future<VideoDetail?> getDetail(SiteConfig site, String id) async {
-    try {
-      final url = '${site.api}?ac=videolist&ids=$id';
-      final response = await _dio.get(url);
-
-      if (response.data == null) return null;
-
-      // Web 平台兼容：确保 data 是 Map
-      Map<String, dynamic> data;
-      if (response.data is String) {
-        try {
-          data = jsonDecode(response.data);
-        } catch (e) {
-          return null;
-        }
-      } else if (response.data is Map) {
-        data = Map<String, dynamic>.from(response.data);
-      } else {
-        return null;
+    for (final action in const ['videolist', 'detail']) {
+      try {
+        final result = await _requestVideos(site, action, {'ids': id});
+        final video = (await _visibleVideos(site, result.items)).where(
+          (item) => item.id == id && item.playGroups.isNotEmpty,
+        ).firstOrNull;
+        if (video != null) return video;
+      } on FormatException {
+        // Try the alternate detail action.
+      } on DioException catch (error) {
+        if (!_unsupportedAction(error)) return null;
       }
-
-      // 兼容性处理：list 字段可能是数组或字符串
-      final listData = data['list'];
-      if (listData == null) return null;
-
-      List list;
-      if (listData is String) {
-        try {
-          list = jsonDecode(listData) as List;
-        } catch (e) {
-          return null;
-        }
-      } else if (listData is List) {
-        list = listData;
-      } else {
-        return null;
-      }
-
-      if (list.isEmpty) return null;
-
-      return _parseVideoItem(list[0], site);
-    } catch (e) {
-      return null;
     }
+    return null;
   }
 
   VideoDetail _parseVideoItem(Map<String, dynamic> item, SiteConfig site) {
@@ -328,12 +304,11 @@ class CmsService {
     final String playFrom = (item['vod_play_from'] ?? '').toString();
     final String playUrl = (item['vod_play_url'] ?? '').toString();
 
-    if (playFrom.isNotEmpty && playUrl.isNotEmpty) {
+    if (playUrl.isNotEmpty) {
       final froms = playFrom.split('\$\$\$');
       final urlsGroups = playUrl.split('\$\$\$');
 
-      for (int i = 0; i < froms.length; i++) {
-        if (i >= urlsGroups.length) break;
+      for (int i = 0; i < urlsGroups.length; i++) {
         List<String> urls = [];
         List<String> titles = [];
         for (final episode in urlsGroups[i].split('#')) {
@@ -344,7 +319,8 @@ class CmsService {
           urls.add(url);
         }
         if (urls.isNotEmpty) {
-          playGroups.add(PlayGroup(name: froms[i], urls: urls, titles: titles));
+          final name = i < froms.length && froms[i].isNotEmpty ? froms[i] : '线路 ${i + 1}';
+          playGroups.add(PlayGroup(name: name, urls: urls, titles: titles));
         }
       }
     }
@@ -361,15 +337,16 @@ class CmsService {
     }
 
     return VideoDetail(
-      id: item['vod_id'].toString(),
+      id: (item['vod_id'] ?? '').toString().trim(),
       title: (item['vod_name'] ?? '').toString().trim(),
-      poster: item['vod_pic'] ?? '',
+      poster: (item['vod_pic'] ?? '').toString(),
       playGroups: playGroups,
       source: site.key,
       sourceName: site.name,
       year: item['vod_year']?.toString(),
       desc: (item['vod_content'] ?? '').toString().replaceAll(RegExp(r'<[^>]*>'), '').trim(),
-      typeName: item['type_name'],
+      typeName: item['type_name']?.toString(),
+      cmsSite: site,
     );
   }
 }

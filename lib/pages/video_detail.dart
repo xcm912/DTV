@@ -72,6 +72,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Timer? _autoSelectionTimer;
   bool _descending = false;
   bool _isEpisodeSelectorCollapsed = false;
+  bool get _hasSelectedResults =>
+      widget.searchResults.isNotEmpty || widget.preferredSource != null;
 
   final _scoreMap = <VideoDetail, double>{};
   final _qualityInfoMap = <VideoDetail, VideoQualityInfo>{};
@@ -102,7 +104,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     // 1. 尝试从历史记录中恢复状态
     final history = ref.read(historyProvider).value ?? [];
     final record = history.firstWhere(
-      (r) => r.searchTitle == widget.subject.title,
+      (r) => r.searchTitle == widget.subject.title &&
+          (widget.preferredSource == null ||
+              r.sourceName == widget.preferredSource!.sourceName),
       orElse: () => PlayRecord(
         title: '', 
         sourceName: '', 
@@ -133,6 +137,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Future<void> _loadData() async {
+    if (_hasSelectedResults) {
+      await _loadSelectedResults();
+      return;
+    }
     final cmsService = ref.read(cmsServiceProvider);
     final configService = ref.read(configServiceProvider);
     final tvBox = ref.read(tvBoxServiceProvider);
@@ -153,38 +161,20 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     _webSources.addEntries(webSources.map((source) => MapEntry(source.id, source)));
     _hikerSources.addEntries(hikerSources.map((source) => MapEntry(source.id, source)));
 
-    final initial = widget.searchResults.where(
-      (video) => (!video.isTvBox || _tvBoxSources.containsKey(video.source)) &&
-          (!video.isWebSource || _webSources.containsKey(video.source)) &&
-          (!video.isHiker || _hikerSources.containsKey(video.source)),
-    ).toList();
-    _addSources(initial);
-    final preferred = widget.preferredSource;
-    if (preferred != null) {
-      if (initial.contains(preferred)) {
-        unawaited(_switchSource(preferred));
-      } else {
-        _showSourceError(const FormatException('此站源已停用或删除'));
-      }
-    }
-
-    final searched = initial.map((video) => video.source).toSet();
-    final pendingSites = sites.where((site) => !searched.contains(site.key)).toList();
-    final pendingTvBox = tvBoxSources.where((source) => !searched.contains(source.id));
     final title = _normalizeTitle(widget.subject.title);
     await for (final results in cmsService.searchAllStream(
-      pendingSites,
+      sites.toList(),
       widget.subject.title,
       extraSources: [
-        for (final source in pendingTvBox)
+        for (final source in tvBoxSources)
           () => tvBox.search(source, widget.subject.title),
       ],
       miniProgramSources: [
-        for (final source in hikerSources.where((source) => !searched.contains(source.id)))
+        for (final source in hikerSources)
           () => hiker.search(source, widget.subject.title),
       ],
       webSources: [
-        for (final source in webSources.where((source) => !searched.contains(source.id)))
+        for (final source in webSources)
           () => web.search(source, widget.subject.title),
       ],
     )) {
@@ -201,12 +191,55 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (!mounted) return;
     setState(() {
       _isSearching = false;
-      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && _webSources.isEmpty && _hikerSources.isEmpty && initial.isEmpty;
+      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && _webSources.isEmpty && _hikerSources.isEmpty;
       if (_availableSources.isEmpty) {
         _loadingMessage = _noSitesConfigured ? '未配置有效视频源' : '未搜到可用资源';
       }
     });
     _maybeStartAutomaticPlayback();
+  }
+
+  Future<void> _loadSelectedResults() async {
+    final preferred = widget.preferredSource;
+    final candidates = {...widget.searchResults, if (preferred != null) preferred};
+    final (stations, websites, programs) = await (
+      candidates.any((video) => video.isTvBox)
+          ? ref.read(tvBoxServiceProvider).sources().catchError((Object _) => <TvBoxSource>[])
+          : Future.value(<TvBoxSource>[]),
+      candidates.any((video) => video.isWebSource)
+          ? ref.read(webSourceServiceProvider).sources().catchError((Object _) => <WebSource>[])
+          : Future.value(<WebSource>[]),
+      candidates.any((video) => video.isHiker)
+          ? ref.read(hikerServiceProvider).sources().catchError((Object _) => <HikerSource>[])
+          : Future.value(<HikerSource>[]),
+    ).wait;
+    if (!mounted) return;
+    _tvBoxSources.addEntries(stations.where((source) => source.enabled)
+        .map((source) => MapEntry(source.id, source)));
+    _webSources.addEntries(websites.where((source) => source.enabled)
+        .map((source) => MapEntry(source.id, source)));
+    _hikerSources.addEntries(programs.where((source) => source.enabled)
+        .map((source) => MapEntry(source.id, source)));
+
+    final available = candidates.where(
+      (video) => (!video.isTvBox || _tvBoxSources.containsKey(video.source)) &&
+          (!video.isWebSource || _webSources.containsKey(video.source)) &&
+          (!video.isHiker || _hikerSources.containsKey(video.source)),
+    ).toList();
+    setState(() {
+      _isSearching = false;
+      _isDetailLoading = false;
+      _loadingMessage = available.isEmpty ? '此站源已停用或删除' : '正在加载资源...';
+      _availableSources.addAll(available);
+    });
+    if (available.isEmpty) return;
+    if (preferred != null && available.contains(preferred)) {
+      await _switchSource(preferred);
+    } else if (available.length == 1) {
+      await _switchSource(available.single);
+    } else {
+      _queueProbes(available);
+    }
   }
 
   static String _normalizeTitle(String title) =>
@@ -408,6 +441,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   bool _needsPlaybackResolution(VideoDetail video) => video.needsSourceDetail;
 
   Future<VideoDetail> _getSourceDetail(VideoDetail video) {
+    final site = video.cmsSite;
+    if (site != null && video.playGroups.isEmpty) {
+      return _getCmsDetail(site, video);
+    }
     if (video.isHiker) {
       final source = _hikerSources[video.source];
       if (source == null) throw const FormatException('此海阔源已停用或删除');
@@ -437,6 +474,22 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         rethrow;
       }
     });
+  }
+
+  Future<VideoDetail> _getCmsDetail(SiteConfig site, VideoDetail video) async {
+    final pending = _tvBoxDetails.putIfAbsent(video, () async {
+      final detail = await ref.read(cmsServiceProvider).getDetail(site, video.id);
+      if (detail == null) {
+        throw const FormatException('此站源没有返回可播放的线路');
+      }
+      return detail;
+    });
+    try {
+      return await pending;
+    } catch (_) {
+      if (identical(_tvBoxDetails[video], pending)) _tvBoxDetails.remove(video);
+      rethrow;
+    }
   }
 
   Future<VideoDetail> _getTvBoxDetail(VideoDetail video) async {
@@ -536,7 +589,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         _boundEpisodeIndex(detail);
         _prepareTvBoxPlayback(sample: playback);
       });
-      if (!_needsPlaybackResolution(detail)) unawaited(_fetchFullDetail(detail));
+      if (!_needsPlaybackResolution(detail) && identical(detail, source)) {
+        unawaited(_fetchFullDetail(detail));
+      }
       _loadSkipConfig();
       return true;
     } catch (error) {
@@ -582,9 +637,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Future<void> _fetchFullDetail(VideoDetail partial) async {
     try {
       final cmsService = ref.read(cmsServiceProvider);
-      final configService = ref.read(configServiceProvider);
-      final activeSites = await configService.getSites();
-      final site = activeSites.firstWhere((s) => s.key == partial.source);
+      final site = partial.cmsSite ?? (await ref.read(configServiceProvider).getSites())
+          .firstWhere((site) => site.key == partial.source);
       
       final fullDetail = await cmsService.getDetail(site, partial.id);
       if (fullDetail != null && fullDetail.playGroups.isNotEmpty &&
@@ -597,7 +651,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           _currentSource = fullDetail;
           _boundEpisodeIndex(fullDetail);
           // 同步更新缓存列表
-          final idx = _availableSources.indexWhere((s) => s.id == partial.id && s.source == partial.source);
+          final idx = _availableSources.indexOf(partial);
           if (idx != -1) _availableSources[idx] = fullDetail;
         });
       }
@@ -661,11 +715,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(tvBoxSourcesProvider, (previous, next) {
-      if (previous?.hasValue == true && next is AsyncData<List<TvBoxSource>>) {
-        unawaited(_addNewStations(next.value));
-      }
-    });
+    if (!_hasSelectedResults) {
+      ref.listen(tvBoxSourcesProvider, (previous, next) {
+        if (previous?.hasValue == true && next is AsyncData<List<TvBoxSource>>) {
+          unawaited(_addNewStations(next.value));
+        }
+      });
+    }
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final isPC = screenWidth > 960;
@@ -684,7 +740,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
                 pinned: false,
                 leading: IconButton(
                   icon: const Icon(LucideIcons.chevronLeft, size: 24),
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: () => Navigator.maybePop(context),
                 ),
                 title: Text(
                   widget.subject.title,
@@ -966,7 +1022,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Widget _buildDescriptionSection(ThemeData theme) {
-    final String? description = _fullSubject?.description ?? widget.subject.description;
+    final description = _fullSubject?.description ??
+        _currentSource?.desc ?? widget.subject.description;
     
     if (description != null && description.isNotEmpty) {
       return Text(

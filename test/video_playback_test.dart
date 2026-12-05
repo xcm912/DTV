@@ -340,6 +340,59 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('rapid iOS fullscreen back presses preserve the playback route', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+      'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+      (_) async => const StandardMessageCodec().encodeMessage([null]),
+    );
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const PlayPage(
+                  title: '返回测试',
+                  videoUrl: 'https://fixture.test/episode.mp4',
+                  isLive: false,
+                ),
+              )),
+              child: const Text('打开播放'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开播放'));
+    await tester.pump();
+    video.ready(0);
+    await tester.pumpAndSettle();
+
+    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller;
+    controller.enterFullScreen();
+    await tester.pumpAndSettle();
+    final arrow = find.byIcon(LucideIcons.chevronLeft);
+    final back = tester.widget<GestureDetector>(
+      find.ancestor(of: arrow, matching: find.byType(GestureDetector)).first,
+    ).onTap!;
+    back();
+    back();
+    await tester.pumpAndSettle();
+    back();
+    await tester.pumpAndSettle();
+
+    expect(controller.isFullScreen, isFalse);
+    expect(tester.widget<Chewie>(find.byType(Chewie)).controller, same(controller));
+    expect(video.sources, hasLength(1));
+    await tester.tap(find.byIcon(LucideIcons.chevronLeft));
+    await tester.pumpAndSettle();
+    expect(find.text('打开播放'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.windows]) {
     testWidgets('source episodes advance once and respect the switch on $platform', (tester) async {
       debugDefaultTargetPlatformOverride = platform;

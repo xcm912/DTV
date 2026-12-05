@@ -13,6 +13,7 @@ import 'zen_ui.dart';
 class ZenVideoControls extends ConsumerStatefulWidget {
   final bool isAdBlockingEnabled;
   final VoidCallback onRetry;
+  final VoidCallback onExitFullScreen;
   final VoidCallback? onAdBlockingToggle;
   final VoidCallback? onNextEpisode;
   final bool hasNextEpisode;
@@ -25,6 +26,7 @@ class ZenVideoControls extends ConsumerStatefulWidget {
     super.key,
     this.isAdBlockingEnabled = true,
     required this.onRetry,
+    required this.onExitFullScreen,
     this.onAdBlockingToggle,
     this.onNextEpisode,
     this.hasNextEpisode = false,
@@ -534,7 +536,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
         child: Row(
           children: [
-            _buildIconBtn(LucideIcons.chevronLeft, _toggleFullScreen, size: 28),
+            _buildIconBtn(LucideIcons.chevronLeft, widget.onExitFullScreen, size: 28),
           ],
         ),
       ),
@@ -599,7 +601,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     final controller = _chewieController;
     if (controller == null) return;
     if (controller.isFullScreen) {
-      controller.exitFullScreen();
+      widget.onExitFullScreen();
     } else {
       controller.enterFullScreen();
     }
