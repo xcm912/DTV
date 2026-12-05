@@ -557,6 +557,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildEmptyState(ThemeData theme) {
+    final teenageMode = ref.watch(teenageModeProvider);
     return SliverToBoxAdapter(
       child: Padding(
         padding: const EdgeInsets.only(top: 100),
@@ -572,6 +573,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               _noSitesConfigured ? '未配置有效视频源' : '未搜到匹配资源', 
               style: TextStyle(color: theme.colorScheme.secondary)
             ),
+            if (!_noSitesConfigured && teenageMode) ...[
+              const SizedBox(height: 8),
+              const Text('青少年模式已开启，部分结果会被过滤'),
+            ],
           ],
         ),
       ),

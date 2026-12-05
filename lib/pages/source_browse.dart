@@ -24,7 +24,7 @@ class _SourceBrowsePageState extends ConsumerState<SourceBrowsePage> {
   var _page = 1;
   var _hasMore = true;
   var _loading = false;
-  var _failed = false;
+  String? _failure;
 
   @override
   void initState() {
@@ -36,7 +36,7 @@ class _SourceBrowsePageState extends ConsumerState<SourceBrowsePage> {
     if (_loading || !_hasMore) return;
     setState(() {
       _loading = true;
-      _failed = false;
+      _failure = null;
     });
     try {
       final result = await ref.read(cmsServiceProvider).browse(
@@ -51,14 +51,36 @@ class _SourceBrowsePageState extends ConsumerState<SourceBrowsePage> {
         _hasMore = result.hasMore;
         _loading = false;
       });
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(() {
           _loading = false;
-          _failed = true;
+          _failure = _failureMessage(error);
         });
       }
     }
+  }
+
+  String _failureMessage(Object error) {
+    if (error is FormatException) return '站源返回的数据格式无法识别';
+    if (error is DioException) {
+      final status = error.response?.statusCode;
+      return switch (error.type) {
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.sendTimeout ||
+        DioExceptionType.receiveTimeout => '连接站源超时',
+        DioExceptionType.badCertificate => '站源 HTTPS 证书验证失败',
+        DioExceptionType.connectionError => '无法连接站源，请检查域名或网络',
+        DioExceptionType.badResponse when status == 525 || status == 526 =>
+          '代理与上游站源的 HTTPS 连接失败（HTTP $status）',
+        DioExceptionType.badResponse when status == 530 =>
+          '代理无法访问上游站源（HTTP 530）',
+        DioExceptionType.badResponse when status != null =>
+          '站源返回 HTTP $status',
+        _ => '站源加载失败',
+      };
+    }
+    return '站源加载失败';
   }
 
   void _openVideo(VideoDetail video) {
@@ -120,8 +142,13 @@ class _SourceBrowsePageState extends ConsumerState<SourceBrowsePage> {
               child: Center(
                 child: _loading
                     ? const CircularProgressIndicator()
-                    : _failed
-                    ? TextButton(onPressed: _loadPage, child: const Text('加载失败，点击重试'))
+                    : _failure != null
+                    ? Column(
+                        children: [
+                          Text(_failure!, textAlign: TextAlign.center),
+                          TextButton(onPressed: _loadPage, child: const Text('重试')),
+                        ],
+                      )
                     : _hasMore
                     ? TextButton(onPressed: _loadPage, child: const Text('加载更多'))
                     : _items.isEmpty

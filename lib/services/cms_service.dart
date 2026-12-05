@@ -98,18 +98,49 @@ class CmsService {
   bool _unsupportedAction(DioException error) =>
       const {400, 404, 405, 501}.contains(error.response?.statusCode);
 
+  Uri _withCmsQuery(Uri endpoint, Map<String, String> parameters) {
+    final query = Map<String, dynamic>.of(endpoint.queryParametersAll)
+      ..removeWhere((key, _) => const {'ac', 'pg', 'wd', 'ids'}.contains(key))
+      ..addAll(parameters);
+    return endpoint.replace(queryParameters: query);
+  }
+
   Future<({List<VideoDetail> items, int pageCount})> _requestVideos(
     SiteConfig site,
     String action,
     Map<String, String> parameters, {
     CancelToken? cancelToken,
   }) async {
-    final origin = Uri.parse(site.api);
-    final query = Map<String, dynamic>.of(origin.queryParametersAll)
-      ..removeWhere((key, _) => const {'ac', 'pg', 'wd', 'ids'}.contains(key))
-      ..addAll({'ac': action, ...parameters});
+    final origin = Uri.parse(site.api.trim());
+    final query = {'ac': action, ...parameters};
+    final embedded = Uri.tryParse(origin.queryParameters['url'] ?? '');
+    if (embedded != null &&
+        const {'http', 'https'}.contains(embedded.scheme) &&
+        embedded.host.isNotEmpty &&
+        embedded.userInfo.isEmpty) {
+      final upstream = _withCmsQuery(embedded.removeFragment(), query);
+      try {
+        return await _fetchVideos(
+          site, _withCmsQuery(origin, {'url': upstream.toString()}), cancelToken,
+        );
+      } on FormatException {
+        // Some relays read CMS parameters from the outer query.
+      } on DioException catch (error) {
+        if (!_unsupportedAction(error)) rethrow;
+      }
+    }
+    return _fetchVideos(site, _withCmsQuery(origin, query), cancelToken);
+  }
+
+  Future<({List<VideoDetail> items, int pageCount})> _fetchVideos(
+    SiteConfig site,
+    Uri endpoint,
+    CancelToken? cancelToken,
+  ) async {
     final response = await _dio.getUri(
-      origin.replace(queryParameters: query), cancelToken: cancelToken,
+      endpoint,
+      cancelToken: cancelToken,
+      options: Options(responseType: ResponseType.plain),
     );
     final raw = response.data;
     final data = raw is String ? jsonDecode(raw) : raw;

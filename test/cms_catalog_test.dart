@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:echotv/models/site.dart';
 import 'package:echotv/models/subscription.dart';
 import 'package:echotv/pages/search.dart';
+import 'package:echotv/pages/source_browse.dart';
 import 'package:echotv/pages/source_manage.dart';
 import 'package:echotv/pages/video_detail.dart';
 import 'package:echotv/providers/settings_provider.dart';
@@ -73,6 +74,98 @@ void main() {
     expect(await service.getDetail(site, '7'), isNull);
   });
 
+  test('forwards CMS parameters inside the configured relay target', () async {
+    final requests = <Uri>[];
+    final target = Uri.parse('https://source.test/api?token=keep&tag=a&tag=b&wd=old');
+    final proxy = Uri.https('relay.test', '/proxy', {
+      'url': target.toString(),
+      'format': 'passthrough',
+      'pg': 'old',
+    });
+    final site = SiteConfig(key: 'relay', name: '代理站源', api: proxy.toString());
+    final dio = _fixtureDio(requests, (outer) {
+      final inner = Uri.parse(outer['url']!).queryParameters;
+      return {
+        'list': [
+          {..._summary, if (inner.containsKey('ids'))
+            'vod_play_url': 'https://source.test/video.mp4'},
+        ],
+      };
+    });
+    final container = ProviderContainer.test(overrides: [
+      cmsServiceProvider.overrideWith((ref) => CmsService(ref, dio: dio)),
+    ]);
+    final service = container.read(cmsServiceProvider);
+    expect((await service.browse(site, page: 2)).videos.single.id, '7');
+    expect((await service.search(site, '站源 影片&集')).single.id, '7');
+    final detail = await service.getDetail(site, '7');
+    expect(detail?.playGroups.single.urls.single, 'https://source.test/video.mp4');
+
+    expect(requests, hasLength(3));
+    final targets = <Uri>[];
+    for (final request in requests) {
+      expect(request.host, 'relay.test');
+      expect(request.path, '/proxy');
+      expect(request.queryParameters.keys, unorderedEquals(['url', 'format']));
+      expect(request.queryParameters['format'], 'passthrough');
+      final target = Uri.parse(request.queryParameters['url']!);
+      expect(target.host, 'source.test');
+      expect(target.queryParameters['token'], 'keep');
+      expect(target.queryParametersAll['tag'], ['a', 'b']);
+      expect(target.queryParameters['ac'], 'videolist');
+      targets.add(target);
+    }
+    expect(targets[0].queryParameters['pg'], '2');
+    expect(targets[0].queryParameters, isNot(contains('wd')));
+    expect(targets[1].queryParameters['wd'], '站源 影片&集');
+    expect(targets[2].queryParameters['ids'], '7');
+    expect(targets[2].queryParameters, isNot(contains('pg')));
+  });
+
+  test('keeps compatibility with relays that read the outer query', () async {
+    final requests = <Uri>[];
+    final dio = _fixtureDio(requests, (query) => query['wd'] == '站源影片'
+        ? {'list': [_summary]}
+        : {'status': 'missing search'});
+    final container = ProviderContainer.test(overrides: [
+      cmsServiceProvider.overrideWith((ref) => CmsService(ref, dio: dio)),
+    ]);
+    final site = SiteConfig(
+      key: 'old',
+      name: '旧格式代理',
+      api: 'https://relay.test/?url=https://source.test/api',
+    );
+    expect((await container.read(cmsServiceProvider).search(site, '站源影片'))
+        .single.id, '7');
+    expect(requests, hasLength(2));
+    expect(requests.map((uri) => uri.host), everyElement('relay.test'));
+    expect(requests.last.queryParameters['wd'], '站源影片');
+  });
+
+  testWidgets('catalog shows the upstream status and offers retry', (tester) async {
+    final dio = Dio()..interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) {
+        handler.reject(DioException.badResponse(
+          statusCode: 525,
+          requestOptions: options,
+          response: Response(requestOptions: options, statusCode: 525),
+        ));
+      },
+    ));
+    final site = SiteConfig(
+      key: 'relay',
+      name: '代理站源',
+      api: 'https://relay.test/?url=https://source.test/api',
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [cmsServiceProvider.overrideWith((ref) => CmsService(ref, dio: dio))],
+      child: MaterialApp(home: SourceBrowsePage(site: site)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('代理与上游站源的 HTTPS 连接失败（HTTP 525）'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
+  });
+
   testWidgets('subscription source opens its catalog and plays the selected ID', (tester) async {
     final config = ConfigService();
     final site = SiteConfig(
@@ -124,15 +217,24 @@ void main() {
 
   testWidgets('search displays CMS summaries and opens the matched source only', (tester) async {
     await ConfigService().saveSites([
-      SiteConfig(key: 'one', name: '站源甲', api: 'https://one.test/api'),
+      SiteConfig(
+        key: 'one',
+        name: '站源甲',
+        api: 'https://relay.test/?url=https://one.test/api',
+      ),
       SiteConfig(key: 'two', name: '站源乙', api: 'https://two.test/api'),
     ]);
     final requests = <Uri>[];
-    final dio = _fixtureDio(requests, (query) => {
-      'list': query.containsKey('ids') ? [] : [
-        _summary,
-        {'vod_id': 8, 'vod_name': '接口附带的无关结果'},
-      ],
+    final dio = _fixtureDio(requests, (outer) {
+      final query = outer['url'] == null
+          ? outer
+          : Uri.parse(outer['url']!).queryParameters;
+      return {
+        'list': query['wd'] == '站源影片' ? [
+          _summary,
+          {'vod_id': 8, 'vod_name': '接口附带的无关结果'},
+        ] : [],
+      };
     });
     await tester.pumpWidget(ProviderScope(
       overrides: [
@@ -155,9 +257,13 @@ void main() {
     final clicked = tester.widget<VideoDetailPage>(find.byType(VideoDetailPage));
     expect(clicked.searchResults.map((video) => video.id), ['7', '7']);
     expect(requests.skip(searchCount), isNotEmpty);
-    expect(requests.skip(searchCount).every((uri) =>
-        uri.queryParameters['ids'] == '7' &&
-        !uri.queryParameters.containsKey('wd')), isTrue);
+    for (final uri in requests.skip(searchCount)) {
+      final target = uri.host == 'relay.test'
+          ? Uri.parse(uri.queryParameters['url']!)
+          : uri;
+      expect(target.queryParameters['ids'], '7');
+      expect(target.queryParameters, isNot(contains('wd')));
+    }
   });
 }
 
