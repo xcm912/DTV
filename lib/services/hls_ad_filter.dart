@@ -4,6 +4,8 @@ import 'hls_ad_rules.dart';
 
 const _discontinuity = '#EXT-X-DISCONTINUITY';
 const _endList = '#EXT-X-ENDLIST';
+const _cueOut = '#EXT-X-CUE-OUT';
+const _cueIn = '#EXT-X-CUE-IN';
 final _uriAttribute = RegExp(r'\bURI="([^"]+)"');
 final _numberInFilename = RegExp(r'\d+');
 
@@ -79,6 +81,7 @@ String filterHlsAds(
           !line.contains(',IV=')));
 
   final removed = <_Segment>{};
+  final removedCues = <int>{};
   if (canRemove && segments.isNotEmpty) {
     final hostCounts = <String, int>{};
     for (final segment in segments) {
@@ -105,6 +108,28 @@ String filterHlsAds(
               segment.url.contains(entry.key) ||
               (entry.value?.hasMatch(segment.url) ?? false));
     }).toSet();
+
+    if (lines.contains(_endList)) {
+      var cueStart = -1;
+      for (final (index, line) in lines.indexed) {
+        if (line == _cueOut || line.startsWith('$_cueOut:')) {
+          cueStart = index;
+        } else if (line == _cueIn && cueStart >= 0) {
+          final marked = segments.where((segment) =>
+              segment.durationLine > cueStart && segment.uriLine < index).toList();
+          if (marked.isNotEmpty && marked.every(eligible.contains)) {
+            removed.addAll(marked);
+            removedCues.addAll([
+              cueStart,
+              index,
+              for (var i = cueStart + 1; i < index; i++)
+                if (lines[i].startsWith('$_cueOut-CONT')) i,
+            ]);
+          }
+          cueStart = -1;
+        }
+      }
+    }
 
     for (final (index, segment) in segments.indexed) {
       if (!eligible.contains(segment)) continue;
@@ -181,8 +206,12 @@ String filterHlsAds(
     }
   }
 
-  if (removed.length == segments.length) removed.clear();
+  if (removed.length == segments.length) {
+    removed.clear();
+    removedCues.clear();
+  }
   final discardedLines = <int>{
+    ...removedCues,
     for (final segment in removed) ...[segment.durationLine, segment.uriLine],
   };
   final result = <String>[];

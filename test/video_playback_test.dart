@@ -112,6 +112,69 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('a delayed backward seek recovers from a transient decoder error', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/video.mp4');
+    video.ready(0);
+    await tester.pump();
+    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    video.position = const Duration(seconds: 32);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controller.value.position.inSeconds, 32);
+    await controller.seekTo(const Duration(seconds: 12));
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Decoder warning after seek'));
+    await tester.pump();
+    video.position = const Duration(seconds: 12);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(controller.value.position.inSeconds, 12);
+    expect(controller.value.isPlaying, isTrue);
+    expect(controller.value.hasError, isFalse);
+    expect(video.sources, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('dragging the progress bar sends one seek on release', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/video.mp4');
+    video.ready(0);
+    await tester.pump();
+    final slider = tester.widget<Slider>(find.byWidgetPredicate(
+      (widget) => widget is Slider && widget.max == 60000,
+    ));
+    slider.onChangeStart!(5000);
+    slider.onChanged!(10000);
+    slider.onChanged!(16000);
+    expect(video.seeks, isEmpty);
+    slider.onChangeEnd!(16000);
+    await tester.pump();
+    expect(video.seeks, [const Duration(seconds: 16)]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('HLS reopens the filtered stream at the last position after a stall', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/video.m3u8');
+    video.ready(0);
+    await tester.pump();
+    video.position = const Duration(seconds: 12);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 21));
+    expect(video.sources, hasLength(2));
+    expect(video.sources.last.uri, video.sources.first.uri);
+    video.ready(1);
+    await tester.pump();
+    expect(video.seeks, [const Duration(seconds: 12)]);
+    expect(find.text('播放出错'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('resume seeks after the native player has started', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/video.mp4', initialPosition: 21);
+    video.ready(0);
+    await tester.pump();
+    expect(video.played, contains(0));
+    expect(video.seeksWhilePlaying, [const Duration(seconds: 21)]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('silent VOD stalls show retry while a paused player can wait', (tester) async {
     await showPlayer(tester, 'https://fixture.test/video.mp4');
     video.ready(0);
@@ -611,6 +674,9 @@ class _FixtureLiveService extends LiveService {
 
 class _VideoPlatform extends VideoPlayerPlatform {
   final sources = <DataSource>[];
+  final seeks = <Duration>[];
+  final played = <int>{};
+  final seeksWhilePlaying = <Duration>[];
   final events = <int, StreamController<VideoEvent>>{};
   bool failSeek = false;
   Duration position = Duration.zero;
@@ -657,13 +723,17 @@ class _VideoPlatform extends VideoPlayerPlatform {
   Future<void> setVolume(int playerId, double volume) async {}
 
   @override
-  Future<void> play(int playerId) async {}
+  Future<void> play(int playerId) async {
+    played.add(playerId);
+  }
 
   @override
   Future<void> pause(int playerId) async {}
   @override
   Future<void> seekTo(int playerId, Duration position) async {
     if (failSeek) throw PlatformException(code: 'SeekUnavailable');
+    seeks.add(position);
+    if (played.contains(playerId)) seeksWhilePlaying.add(position);
   }
 
   @override

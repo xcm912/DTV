@@ -2,6 +2,24 @@ import 'dart:async';
 
 import 'package:video_player/video_player.dart';
 
+String describePlaybackError(Object? error) {
+  final message = error.toString().toLowerCase();
+  if (message.contains('长时间没有进度')) return '播放长时间没有进度，请重试或切换线路';
+  if (error is TimeoutException || message.contains('timed out') ||
+      message.contains('timeout')) return '视频连接超时，请重试或切换线路';
+  if (RegExp(r'\b(?:401|403)\b').hasMatch(message)) {
+    return '源站拒绝访问（401/403），请重试或切换线路';
+  }
+  if (RegExp(r'\b(?:404|410)\b').hasMatch(message)) return '源站文件不存在或已失效';
+  if (message.contains('decoder') || message.contains('decode')) {
+    return '播放器解码失败，请重试或切换线路';
+  }
+  if (message.contains('network') || message.contains('connection')) {
+    return '与视频源的连接中断，请重试或切换线路';
+  }
+  return '无法读取视频数据，请重试或切换线路';
+}
+
 /// A decoder warning must not erase a stream that is still advancing.
 class ResilientVideoController extends VideoPlayerController {
   ResilientVideoController.networkUrl(
@@ -14,9 +32,32 @@ class ResilientVideoController extends VideoPlayerController {
   final bool watchForStalls;
   Timer? _stallTimer;
   Timer? _recoveryTimer;
+  Timer? _seekTimer;
+  Duration? _seekTarget;
+  Duration? _seekOrigin;
   bool _recovering = false;
   bool _released = false;
   int _recoveryId = 0;
+
+  @override
+  Future<void> seekTo(Duration position) async {
+    if (_released || !value.isInitialized) return;
+    if (_recovering) {
+      _recoveryId++;
+      _recoveryTimer?.cancel();
+      _recovering = false;
+    }
+    _clearStallTimer();
+    _seekOrigin = value.position;
+    _seekTarget = position < Duration.zero ? Duration.zero :
+        position > value.duration ? value.duration : position;
+    _seekTimer?.cancel();
+    _seekTimer = Timer(const Duration(seconds: 8), () {
+      _seekTarget = null;
+      _seekOrigin = null;
+    });
+    await super.seekTo(position);
+  }
 
   @override
   set value(VideoPlayerValue next) {
@@ -78,12 +119,18 @@ class ResilientVideoController extends VideoPlayerController {
       // An unavailable backend is treated as a stall after the grace period.
     }
     if (_released || id != _recoveryId) return;
-    if (position != null && position > before && value.isPlaying) {
+    final target = _seekTarget;
+    final origin = _seekOrigin;
+    final progressed = position != null && (target == null || origin == null
+        ? position > before
+        : position != origin &&
+            (position - target).abs() <= const Duration(seconds: 4));
+    if (position != null && progressed && (value.isPlaying || target != null)) {
       _recovering = false;
       super.value = value.copyWith(position: position, errorDescription: null);
       // Restore video_player's position timer, cancelled by its error handler.
       try {
-        await play();
+        if (value.isPlaying) await play();
       } catch (_) {
         if (!_released && id == _recoveryId) {
           super.value = value.copyWith(isPlaying: false, isBuffering: false, errorDescription: error);
@@ -108,6 +155,7 @@ class ResilientVideoController extends VideoPlayerController {
     ++_recoveryId;
     _clearStallTimer();
     _recoveryTimer?.cancel();
+    _seekTimer?.cancel();
     return super.dispose();
   }
 }

@@ -62,6 +62,32 @@ String _filter(
 );
 
 void main() {
+  test('removes a marked preroll on the same CDN and retains the main stream', () {
+    const manifest = '''
+#EXTM3U
+#EXT-X-CUE-OUT:10
+#EXTINF:5,
+item001.ts
+#EXT-X-CUE-OUT-CONT:5/10
+#EXTINF:5,
+item002.ts
+#EXT-X-CUE-IN
+#EXT-X-DISCONTINUITY
+#EXTINF:5,
+item003.ts
+#EXTINF:5,
+item004.ts
+#EXT-X-ENDLIST
+''';
+    final filtered = _filter(manifest, uri: _otherUri);
+    expect(_segments(filtered), ['item003.ts', 'item004.ts']);
+    expect(filtered, isNot(contains('#EXT-X-CUE')));
+    expect(
+      _segments(_filter(manifest.replaceFirst('#EXT-X-CUE-IN', ''), uri: _otherUri)),
+      ['item001.ts', 'item002.ts', 'item003.ts', 'item004.ts'],
+    );
+  });
+
   test('removes both Feifan signatures on the same host as the feature', () {
     final playlist = _filter(_feifan);
 

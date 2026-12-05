@@ -7,11 +7,13 @@ import 'package:chewie/chewie.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../models/site.dart';
 import '../providers/android_tv_provider.dart';
+import '../services/resilient_video_controller.dart';
 import 'remote_action.dart';
 import 'zen_ui.dart';
 
 class ZenVideoControls extends ConsumerStatefulWidget {
   final bool isAdBlockingEnabled;
+  final String? adBlockingStatus;
   final VoidCallback onRetry;
   final VoidCallback onExitFullScreen;
   final VoidCallback? onAdBlockingToggle;
@@ -25,6 +27,7 @@ class ZenVideoControls extends ConsumerStatefulWidget {
   const ZenVideoControls({
     super.key,
     this.isAdBlockingEnabled = true,
+    this.adBlockingStatus,
     required this.onRetry,
     required this.onExitFullScreen,
     this.onAdBlockingToggle,
@@ -49,6 +52,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   bool _showSettings = false;
   bool _showSpeedSubMenu = false;
   bool _isBarHovered = false;
+  double? _scrubPosition;
   bool _isLocked = false;
   bool _showVolumeSlider = false;
   double _lastVolume = 0.5;
@@ -179,12 +183,12 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       _cancelAndRestartTimer();
     } else if (key == LogicalKeyboardKey.arrowLeft) {
       final newPos = _videoPlayerController!.value.position - const Duration(seconds: 10);
-      _videoPlayerController!.seekTo(newPos < Duration.zero ? Duration.zero : newPos);
+      _seekTo(newPos);
       _showActionHint('-10s', LucideIcons.rewind);
       _cancelAndRestartTimer();
     } else if (key == LogicalKeyboardKey.arrowRight) {
       final newPos = _videoPlayerController!.value.position + const Duration(seconds: 10);
-      _videoPlayerController!.seekTo(newPos);
+      _seekTo(newPos);
       _showActionHint('+10s', LucideIcons.fastForward);
       _cancelAndRestartTimer();
     } else if (key == LogicalKeyboardKey.arrowUp) {
@@ -245,6 +249,14 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             const Icon(LucideIcons.alertCircle, color: Colors.white70, size: 32),
             const SizedBox(height: 12),
             const Text('播放出错', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Text(
+                describePlaybackError(_latestValue?.errorDescription),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 11),
+              ),
+            ),
             TextButton(
               onPressed: widget.onRetry,
               child: const Text('点击重试', style: TextStyle(color: Colors.white, fontSize: 12)),
@@ -419,6 +431,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         ),
         _buildSettingItem(
           title: '去广告',
+          subtitle: widget.adBlockingStatus,
           trailing: Transform.scale(
             scale: 0.7,
             child: ZenSwitch(
@@ -726,7 +739,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     if (!_isDragging || _isLocked) return;
     
     if (_dragHintType == 'seek' && _videoPlayerController != null) {
-      _videoPlayerController!.seekTo(_dragStartPosition);
+      _seekTo(_dragStartPosition);
     }
     
     setState(() {
@@ -816,6 +829,18 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     return "$twoDigitMinutes:$twoDigitSeconds";
   }
 
+  Future<void> _seekTo(Duration position) async {
+    final controller = _videoPlayerController;
+    if (controller == null) return;
+    try {
+      await controller.seekTo(position);
+    } catch (_) {
+      if (mounted && identical(_videoPlayerController, controller)) {
+        _showActionHint('暂时无法跳到该位置', LucideIcons.alertCircle);
+      }
+    }
+  }
+
   Widget _buildProgressBar() {
     if (_videoPlayerController == null) return const SizedBox.shrink();
     
@@ -841,16 +866,27 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             trackShape: const RectangularSliderTrackShape(),
           ),
           child: Slider(
-            value: _videoPlayerController!.value.position.inMilliseconds.toDouble().clamp(
+            value: (_scrubPosition ?? _videoPlayerController!.value.position.inMilliseconds.toDouble()).clamp(
               0.0, 
               _videoPlayerController!.value.duration.inMilliseconds.toDouble()
             ),
             max: _videoPlayerController!.value.duration.inMilliseconds.toDouble(),
             onChanged: _isLocked ? null : (value) {
-              _videoPlayerController!.seekTo(Duration(milliseconds: value.toInt()));
+              if (_scrubPosition == null) {
+                _seekTo(Duration(milliseconds: value.toInt()));
+              } else {
+                setState(() => _scrubPosition = value);
+              }
             },
-            onChangeStart: _isLocked ? null : (_) => _hideTimer?.cancel(),
-            onChangeEnd: _isLocked ? null : (_) => _cancelAndRestartTimer(),
+            onChangeStart: _isLocked ? null : (value) {
+              _hideTimer?.cancel();
+              setState(() => _scrubPosition = value);
+            },
+            onChangeEnd: _isLocked ? null : (value) {
+              setState(() => _scrubPosition = null);
+              _seekTo(Duration(milliseconds: value.toInt()));
+              _cancelAndRestartTimer();
+            },
           ),
         ),
       ),

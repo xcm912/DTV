@@ -68,6 +68,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   int _requestId = 0;
   bool _retryDirectOnError = false;
   bool _retryIosCompatibilityOnError = false;
+  bool _reopenedAfterError = false;
+  bool _playingOrigin = false;
   bool _endNotified = false;
   Timer? _startupWatchdog;
   Duration _playbackStart = Duration.zero;
@@ -95,6 +97,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         oldWidget.referer != widget.referer ||
         !mapEquals(oldWidget.httpHeaders, widget.httpHeaders)) {
       _fallbackPlayback = null;
+      _reopenedAfterError = false;
       _initializePlayer();
     }
   }
@@ -102,6 +105,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Future<void> _initializePlayer({
     bool direct = false,
     bool compatibility = false,
+    bool sameRoute = false,
     Duration? resumeAt,
   }) async {
     if (_isDisposed) return;
@@ -120,6 +124,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _retryDirectOnError = false;
     _retryIosCompatibilityOnError = false;
     _endNotified = false;
+    _playingOrigin = direct;
+    _playbackStart =
+        resumeAt ?? Duration(seconds: (widget.initialPosition ?? 0).toInt());
     _lastProgressSaveTime = null;
     final oldController = _videoController;
     oldController?.removeListener(_videoListener);
@@ -194,8 +201,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           widget.isLive && liveFormat != LiveMediaFormat.progressive &&
               !['.mp4', '.mov', '.mpd', '.mkv', '.webm'].any(path.endsWith);
       final volume = ref.read(playerVolumeProvider);
-      final requestedStart =
-          resumeAt ?? Duration(seconds: (widget.initialPosition ?? 0).toInt());
+      final requestedStart = _playbackStart;
       var usingProxy = proxyUri != uri;
       final canUseCompatibility =
           isIOS && !widget.isLive && IosVideoBackend.isInstalled;
@@ -229,6 +235,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             );
           } catch (_) {
             if (!isCurrent()) return;
+            if (sameRoute) rethrow;
             usingProxy = false;
             controller = await openOrigin();
           }
@@ -261,7 +268,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       }
 
       _videoController = controller;
-      _retryDirectOnError = usingProxy;
+      _playingOrigin = direct || (proxyUri != uri && !usingProxy);
+      _retryDirectOnError = usingProxy && !sameRoute;
       _retryIosCompatibilityOnError =
           canUseCompatibility && !usingProxy && !usingCompatibility;
       _playbackStart = controller.value.position;
@@ -287,8 +295,15 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         isLive: widget.isLive,
         customControls: ZenVideoControls(
           isAdBlockingEnabled: isAdBlockEnabled,
+          adBlockingStatus: !isAdBlockEnabled
+              ? null
+              : usingProxy
+              ? '正在使用 HLS 分片过滤'
+              : isM3u8 && (direct || proxyUri != uri)
+              ? '已回退到原始线路，广告可能保留'
+              : '当前线路未启用分片过滤',
           onExitFullScreen: _popFullScreen,
-          onRetry: widget.onRetry ?? () => _initializePlayer(),
+          onRetry: _retryPlayback,
           onAdBlockingToggle: () {
             final currentEnabled = ref.read(adBlockEnabledProvider);
             ref
@@ -315,7 +330,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       debugPrint('EchoVideoPlayer error: $e');
       final fallback = widget.resolvePlaybackFallback;
       final failedUrl = sourceUrl ?? Uri.tryParse(widget.url);
-      if (isCurrent() && source == null && fallback != null && failedUrl != null) {
+      if (isCurrent() && !sameRoute && source == null && fallback != null && failedUrl != null) {
         TvBoxPlayback? alternate;
         try {
           alternate = await fallback(failedUrl).timeout(const Duration(seconds: 12));
@@ -329,16 +344,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }
       }
       if (isCurrent()) {
-        setState(() {
-          final error = e.toString();
-          _errorMessage = e is TimeoutException
-              ? '视频连接超时，请重试或切换线路'
-              : RegExp(r'\b(?:401|403)\b').hasMatch(error)
-              ? '源站拒绝访问（401/403），请重试或切换线路'
-              : error.contains('404')
-              ? '资源不存在 (404)'
-              : '无法加载视频，请检查网络或更换线路';
-        });
+        setState(() => _errorMessage = describePlaybackError(e));
       }
     } finally {
       if (isCurrent()) {
@@ -370,14 +376,6 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             !identical(_openingController, controller)) {
           throw StateError('Playback request superseded');
         }
-        final duration = controller.value.duration;
-        if (startAt > Duration.zero && startAt < duration) {
-          try {
-            await controller.seekTo(startAt).timeout(const Duration(seconds: 2));
-          } catch (_) {
-            // An unavailable resume position should not prevent startup.
-          }
-        }
         try {
           await controller.setVolume(volume).timeout(const Duration(seconds: 2));
         } catch (_) {
@@ -389,6 +387,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           throw StateError('Playback request superseded');
         }
         await controller.play();
+        final duration = controller.value.duration;
+        if (startAt > Duration.zero && startAt < duration) {
+          try {
+            await controller.seekTo(startAt).timeout(const Duration(seconds: 2));
+          } catch (_) {
+            // Continue from the current position if the resume seek fails.
+          }
+        }
         if (controller.value.hasError) {
           throw StateError(controller.value.errorDescription!);
         }
@@ -447,9 +453,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         : player;
   }
 
-  void _retryStartup() {
+  bool _retryStartup() {
     final compatibility = _retryIosCompatibilityOnError;
-    if (!_retryDirectOnError && !compatibility) return;
+    if (!_retryDirectOnError && !compatibility) return false;
     _retryDirectOnError = false;
     _retryIosCompatibilityOnError = false;
     _startupWatchdog?.cancel();
@@ -461,6 +467,20 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         );
       }
     });
+    return true;
+  }
+
+  void _retryPlayback() {
+    final retry = widget.onRetry;
+    if (retry != null) {
+      retry();
+      return;
+    }
+    _reopenedAfterError = false;
+    unawaited(_initializePlayer(
+      resumeAt: _videoController?.value.position ?? _playbackStart,
+      direct: _playingOrigin,
+    ));
   }
 
   void _videoListener() {
@@ -475,7 +495,21 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _startupWatchdog?.cancel();
     }
     if (value.hasError) {
-      _retryStartup();
+      if (_retryStartup()) return;
+      if (!widget.isLive && !_reopenedAfterError &&
+          value.position > Duration.zero && value.position < value.duration) {
+        _reopenedAfterError = true;
+        final request = _requestId;
+        scheduleMicrotask(() {
+          if (!_isDisposed && _requestId == request) {
+            unawaited(_initializePlayer(
+              resumeAt: value.position,
+              direct: _playingOrigin,
+              sameRoute: true,
+            ));
+          }
+        });
+      }
       return;
     }
 
@@ -584,6 +618,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     // 核心修正：监听去广告开关，变化时重新初始化播放器
     ref.listen(adBlockEnabledProvider, (previous, next) {
       if (!widget.isLive && previous != next) {
+        _reopenedAfterError = false;
         _initializePlayer(resumeAt: _videoController?.value.position);
       }
     });
@@ -602,7 +637,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             ),
             const SizedBox(height: 8),
             TextButton(
-              onPressed: widget.onRetry ?? _initializePlayer,
+              onPressed: _retryPlayback,
               child: const Text('重试', style: TextStyle(color: Colors.white)),
             ),
           ],
