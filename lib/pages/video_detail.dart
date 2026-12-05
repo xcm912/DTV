@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -59,6 +60,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Future<TvBoxPlayback>? _tvBoxPlayback;
   PlayGroup? get _selectedLine => _currentSource?.playGroups[_lineIndex];
   int _currentEpisodeIndex = 0;
+  Size? _videoSize;
+  final _failedPlaybackUrls = <String>{};
   double? _initialResumePosition;
   bool _autoPlayNext = true;
   SkipConfig _skipConfig = SkipConfig();
@@ -70,6 +73,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   bool _isOptimizing = false;
   bool _autoSelecting = false;
   Timer? _autoSelectionTimer;
+  Timer? _readySourceTimer;
   bool _descending = false;
   bool _isEpisodeSelectorCollapsed = false;
   bool get _hasSelectedResults =>
@@ -311,6 +315,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       return;
     }
     if (_isSearching || _isOptimizing) {
+      if (_availableSources.any((source) => !_autoAttempted.contains(source) &&
+          !_needsPlaybackResolution(source) && source.playGroups.isNotEmpty)) {
+        _readySourceTimer ??= Timer(const Duration(milliseconds: 850), () {
+          unawaited(_startAutomaticPlayback());
+        });
+      }
       _autoSelectionTimer ??= Timer(const Duration(seconds: 5), () {
         unawaited(_startAutomaticPlayback());
       });
@@ -330,6 +340,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Future<void> _startAutomaticPlayback() async {
+    _readySourceTimer?.cancel();
+    _readySourceTimer = null;
     _autoSelectionTimer?.cancel();
     _autoSelectionTimer = null;
     if (!_canAutoSelect || _autoSelecting) return;
@@ -338,6 +350,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         .where((entry) => !_autoAttempted.contains(entry.$2))
         .toList()
       ..sort((a, b) {
+        int readiness(VideoDetail source) {
+          if (_samples.containsKey(source)) return 2;
+          return !_needsPlaybackResolution(source) && source.playGroups.isNotEmpty ? 1 : 0;
+        }
+        final available = readiness(b.$2).compareTo(readiness(a.$2));
+        if (available != 0) return available;
         final speed = _compareSpeed(a.$2, b.$2);
         if (speed != 0) return speed;
         final ready = (b.$2.playGroups.isNotEmpty ? 1 : 0)
@@ -546,8 +564,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final group = _selectedLine;
     if (group == null || group.urls.isEmpty) return;
     setState(() {
+      final episode = index >= 0 && index < group.urls.length ? index : 0;
+      if (group.urls[_currentEpisodeIndex] != group.urls[episode]) _videoSize = null;
+      _failedPlaybackUrls.clear();
       if (index != _currentEpisodeIndex || resumePosition != null) _initialResumePosition = resumePosition;
-      _currentEpisodeIndex = index >= 0 && index < group.urls.length ? index : 0;
+      _currentEpisodeIndex = episode;
       _prepareTvBoxPlayback();
     });
   }
@@ -562,6 +583,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Future<bool> _switchSource(VideoDetail source, {bool automatic = false}) async {
     final request = automatic ? _sourceRequest : ++_sourceRequest;
     if (!automatic) {
+      _readySourceTimer?.cancel();
+      _readySourceTimer = null;
       _autoSelectionTimer?.cancel();
       _autoSelectionTimer = null;
       _tabController.animateTo(0);
@@ -584,6 +607,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         if (!mounted || request != _sourceRequest) return false;
       }
       setState(() {
+        if (_selectedLine?.urls[_currentEpisodeIndex] != group.urls[episode]) _videoSize = null;
+        _failedPlaybackUrls.clear();
         _currentSource = detail;
         _lineIndex = line;
         _boundEpisodeIndex(detail);
@@ -644,10 +669,15 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       if (fullDetail != null && fullDetail.playGroups.isNotEmpty &&
           fullDetail.playGroups.first.urls.isNotEmpty && mounted &&
           identical(_currentSource, partial)) {
+        final active = _selectedLine!;
+        final episode = _currentEpisodeIndex;
+        final url = active.urls[episode];
+        final selectedIndex = fullDetail.playGroups.indexWhere((group) =>
+            group.name == active.name && group.urls.length > episode &&
+            group.urls[episode] == url);
+        if (selectedIndex < 0) return;
         setState(() {
-          final selectedName = _selectedLine?.name;
-          final selectedIndex = fullDetail.playGroups.indexWhere((group) => group.name == selectedName);
-          _lineIndex = selectedIndex < 0 ? 0 : selectedIndex;
+          _lineIndex = selectedIndex;
           _currentSource = fullDetail;
           _boundEpisodeIndex(fullDetail);
           // 同步更新缓存列表
@@ -664,6 +694,38 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (nextIndex < _selectedLine!.urls.length) {
       _handlePlayAction(nextIndex);
     }
+  }
+
+  bool _tryNextCmsLine(VideoDetail source, PlayGroup failed, int episode) {
+    if (_currentSource != source || _pendingSource != null ||
+        _currentEpisodeIndex != episode ||
+        _selectedLine?.name != failed.name ||
+        _selectedLine?.urls[episode] != failed.urls[episode]) {
+      return false;
+    }
+    _failedPlaybackUrls.add(failed.urls[episode]);
+    if (_failedPlaybackUrls.length >= 2) return false;
+
+    String label(String value) => _normalizeTitle(value).replaceAllMapped(
+      RegExp(r'\d+'), (match) => int.tryParse(match.group(0)!)?.toString() ?? match.group(0)!,
+    );
+    final title = label(failed.titles[episode]);
+    for (final (index, line) in _currentSource!.playGroups.indexed) {
+      if (index == _lineIndex) continue;
+      final next = failed.urls.length == 1 && line.urls.length == 1
+          ? 0
+          : line.titles.indexWhere((value) => label(value) == title);
+      if (next < 0 || next >= line.urls.length || _failedPlaybackUrls.contains(line.urls[next])) continue;
+      final uri = Uri.tryParse(line.urls[next]);
+      if (uri == null || !const {'http', 'https'}.contains(uri.scheme) || uri.host.isEmpty) continue;
+      setState(() {
+        _videoSize = null;
+        _lineIndex = index;
+        _currentEpisodeIndex = next;
+      });
+      return true;
+    }
+    return false;
   }
 
   Future<void> _savePlayRecord(Duration position, Duration duration, {bool isFinal = false}) async {
@@ -689,9 +751,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       doubanId: _doubanId,
     );
     try {
-      Future.microtask(() {
-        _historyNotifier.saveRecord(record);
-      });
+      await Future.microtask(() => _historyNotifier.saveRecord(record));
     } catch (e) {
       debugPrint('保存历史记录失败: $e');
     }
@@ -700,6 +760,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   @override
   void dispose() {
     _autoSelectionTimer?.cancel();
+    _readySourceTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     super.dispose();
@@ -854,8 +915,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       final resolution = _tvBoxPlayback;
       final hasNext = episode < group.urls.length - 1;
       void next() {
-        if (_currentSource == source && _selectedLine == group &&
-            _currentEpisodeIndex == episode && _tvBoxPlayback == resolution) {
+        if (_currentSource == source && _selectedLine?.name == group.name &&
+            _currentEpisodeIndex == episode && _tvBoxPlayback == resolution &&
+            _selectedLine?.urls[episode] == group.urls[episode]) {
           _playNextEpisode();
         }
       }
@@ -864,6 +926,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         url: url,
         httpHeaders: headers,
         probeTvBoxMedia: _needsPlaybackResolution(source),
+        onVideoSizeChanged: (size) {
+          if (_videoSize != size) setState(() => _videoSize = size);
+        },
+        onStartupFailure: !_needsPlaybackResolution(source) && source.playGroups.length > 1
+            ? () => _tryNextCmsLine(source, group, episode)
+            : null,
         onRetry: _needsPlaybackResolution(source) ? () => _handlePlayAction(episode) : null,
         resolvePlaybackFallback: source.isTvBox ? (url) async {
           final station = _tvBoxSources[source.source];
@@ -933,26 +1001,38 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       );
     }
 
-    final screenWidth = MediaQuery.of(context).size.width;
-    final horizontalPadding = isPC ? 48.0 : 24.0;
-    final playerHeight = isPC ? _calculatePlayerHeight(screenWidth) : ((screenWidth - 2 * horizontalPadding) / (16 / 9));
-
-    return Container(
-      height: playerHeight,
-      decoration: BoxDecoration(
-        color: Colors.black, 
-        borderRadius: BorderRadius.circular(20), 
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.3), 
-            blurRadius: 40, 
-            offset: const Offset(0, 20)
-          )
-        ]
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: content,
-    );
+    final viewport = MediaQuery.sizeOf(context);
+    final size = _videoSize;
+    final portraitRatio = size != null && size.height > size.width
+        ? size.width / size.height : null;
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      final landscapeHeight = isPC ? _calculatePlayerHeight(viewport.width) : width / (16 / 9);
+      final height = portraitRatio == null ? landscapeHeight : math.min(
+        width / portraitRatio,
+        isPC ? landscapeHeight : math.max(landscapeHeight, viewport.height * .68),
+      );
+      return Align(
+        alignment: Alignment.topCenter,
+        child: Container(
+          width: portraitRatio == null ? width : height * portraitRatio,
+          height: height,
+          decoration: BoxDecoration(
+            color: Colors.black,
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.3),
+                blurRadius: 40,
+                offset: const Offset(0, 20),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: content,
+        ),
+      );
+    });
   }
 
   Widget _buildEpisodePanel(ThemeData theme, double height) {
@@ -1116,8 +1196,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               lines: source.playGroups,
               selected: _lineIndex,
               onSelected: (index) => setState(() {
+                _failedPlaybackUrls.clear();
+                final previousUrl = _selectedLine!.urls[_currentEpisodeIndex];
                 _lineIndex = index;
                 _boundEpisodeIndex(source);
+                if (_selectedLine?.urls[_currentEpisodeIndex] != previousUrl) _videoSize = null;
                 _prepareTvBoxPlayback();
               }),
             ),

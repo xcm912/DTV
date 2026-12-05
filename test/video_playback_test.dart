@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:chewie/chewie.dart';
 import 'package:echotv/models/live.dart';
+import 'package:echotv/models/movie.dart';
+import 'package:echotv/models/site.dart';
 import 'package:echotv/pages/live.dart';
 import 'package:echotv/pages/play.dart';
+import 'package:echotv/pages/video_detail.dart';
 import 'package:echotv/providers/android_tv_provider.dart';
 import 'package:echotv/services/ad_block_service.dart';
 import 'package:echotv/services/config_service.dart';
@@ -20,6 +23,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 // ignore: depend_on_referenced_packages
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
@@ -77,6 +81,82 @@ void main() {
     );
     await tester.pump();
   }
+
+  for (final inline in [true, false]) {
+    testWidgets('portrait video keeps its display ratio (detail page: $inline)', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 820);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+        'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+        (_) async => const StandardMessageCodec().encodeMessage([null]),
+      );
+      const url = 'https://fixture.test/portrait.mp4';
+      final source = _cmsFixture([PlayGroup(name: '主线', urls: [url], titles: ['正片'])]);
+      await tester.pumpWidget(ProviderScope(
+        child: MaterialApp(home: inline
+            ? _cmsDetail(source)
+            : const PlayPage(title: '竖屏视频', videoUrl: url, isLive: false)),
+      ));
+      await tester.pump();
+      video.ready(0, size: const Size(360, 640));
+      await tester.pumpAndSettle();
+      final frame = tester.getSize(find.byType(VideoPlayer));
+      expect(frame.aspectRatio, closeTo(9 / 16, .01));
+      expect(frame.height, greaterThan(500));
+      final controller = tester.widget<Chewie>(find.byType(Chewie)).controller;
+      expect(controller.deviceOrientationsOnEnterFullScreen, [DeviceOrientation.portraitUp]);
+      controller.enterFullScreen();
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(VideoPlayer)).aspectRatio, closeTo(9 / 16, .01));
+      expect(video.sources, hasLength(1));
+      controller.exitFullScreen();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('a stalled Windows HLS proxy falls back before the long origin timeout', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const url = 'https://fixture.test/start.m3u8';
+    await showPlayer(tester, url);
+    expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+    await tester.pump(const Duration(seconds: 5));
+    expect(video.sources.last.uri, url);
+    video.ready(1);
+    await tester.pump();
+    expect(find.byType(Chewie), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a stalled CMS start tries the same episode on the standby line', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+      'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+      (_) async => const StandardMessageCodec().encodeMessage([null]),
+    );
+    const stalled = 'https://fixture.test/slow-1.mp4';
+    const standby = 'https://fixture.test/standby-1.mp4';
+    final source = _cmsFixture([
+      PlayGroup(name: '主线路', urls: [stalled, 'https://fixture.test/slow-2.mp4'], titles: ['第1集', '第2集']),
+      PlayGroup(name: '备用线路', urls: ['https://fixture.test/standby-2.mp4', standby], titles: ['第2集', '第1集']),
+    ]);
+    await tester.pumpWidget(ProviderScope(child: MaterialApp(home: _cmsDetail(source))));
+    await tester.pump();
+    expect(video.sources.single.uri, stalled);
+    video.ready(0);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pump();
+    expect(video.sources.map((source) => source.uri), [stalled, standby]);
+    video.ready(1);
+    await tester.pumpAndSettle();
+    expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url, standby);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('a decoder warning preserves metadata when native playback advances', (tester) async {
     await showPlayer(tester, 'https://fixture.test/video.mp4');
@@ -635,6 +715,17 @@ void main() {
   );
 }
 
+VideoDetail _cmsFixture(List<PlayGroup> lines) => VideoDetail(
+  id: 'fixture', title: '测试影片', poster: '', playGroups: lines,
+  source: 'cms', sourceName: 'CMS 测试',
+);
+
+VideoDetailPage _cmsDetail(VideoDetail source) => VideoDetailPage(
+  subject: DoubanSubject(id: '', title: source.title, rate: '', cover: ''),
+  preferredSource: source,
+  searchResults: [source],
+);
+
 class _TestAdBlockService extends AdBlockService {
   _TestAdBlockService(super.ref);
 
@@ -681,10 +772,10 @@ class _VideoPlatform extends VideoPlayerPlatform {
   bool failSeek = false;
   Duration position = Duration.zero;
 
-  void ready(int id) => events[id]!.add(
+  void ready(int id, {Size size = const Size(640, 360)}) => events[id]!.add(
     VideoEvent(
       eventType: VideoEventType.initialized,
-      size: const Size(640, 360),
+      size: size,
       duration: const Duration(minutes: 1),
     ),
   );

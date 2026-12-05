@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
@@ -32,6 +33,8 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   onProgress;
   final VoidCallback? onEnded;
   final VoidCallback? onRetry;
+  final ValueChanged<Size>? onVideoSizeChanged;
+  final bool Function()? onStartupFailure;
   final Future<TvBoxPlayback?> Function(Uri)? resolvePlaybackFallback;
 
   const EchoVideoPlayer({
@@ -50,6 +53,8 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.onProgress,
     this.onEnded,
     this.onRetry,
+    this.onVideoSizeChanged,
+    this.onStartupFailure,
     this.resolvePlaybackFallback,
   });
 
@@ -68,12 +73,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   int _requestId = 0;
   bool _retryDirectOnError = false;
   bool _retryIosCompatibilityOnError = false;
+  bool _canSwitchStartupLine = false;
   bool _reopenedAfterError = false;
   bool _playingOrigin = false;
   bool _endNotified = false;
   Timer? _startupWatchdog;
   Duration _playbackStart = Duration.zero;
   String? _errorMessage;
+  Size? _reportedVideoSize;
   TvBoxPlayback? _fallbackPlayback;
   ({Uri url, Map<String, String> headers})? _iosFlv;
 
@@ -123,6 +130,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _startupWatchdog?.cancel();
     _retryDirectOnError = false;
     _retryIosCompatibilityOnError = false;
+    _canSwitchStartupLine = false;
     _endNotified = false;
     _playingOrigin = direct;
     _playbackStart =
@@ -135,6 +143,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     if (openingController != null) unawaited(_releaseVideo(openingController));
     _openingController = null;
     _videoController = null;
+    _reportedVideoSize = null;
     _chewieController?.dispose();
     _chewieController = null;
     setState(() {
@@ -211,7 +220,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           try {
             return await _openVideo(
               uri, headers, useHlsHint, volume, requestedStart, requestId,
-              timeout: Duration(seconds: canUseCompatibility ? 9 : 20),
+              timeout: Duration(
+                seconds: canUseCompatibility ? 9 : widget.onStartupFailure != null ? 12 : 20,
+              ),
             );
           } catch (_) {
             if (!isCurrent() || !canUseCompatibility) rethrow;
@@ -231,7 +242,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           try {
             controller = await _openVideo(
               proxyUri, headers, useHlsHint, volume, requestedStart, requestId,
-              timeout: Duration(seconds: isIOS || widget.probeTvBoxMedia ? 3 : 20),
+              timeout: Duration(seconds: isIOS || widget.probeTvBoxMedia ? 3 : 5),
             );
           } catch (_) {
             if (!isCurrent()) return;
@@ -268,13 +279,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       }
 
       _videoController = controller;
+      _reportVideoSize(controller.value.size);
       _playingOrigin = direct || (proxyUri != uri && !usingProxy);
       _retryDirectOnError = usingProxy && !sameRoute;
       _retryIosCompatibilityOnError =
           canUseCompatibility && !usingProxy && !usingCompatibility;
+      _canSwitchStartupLine = !sameRoute && widget.onStartupFailure != null;
       _playbackStart = controller.value.position;
-      if (_retryDirectOnError || _retryIosCompatibilityOnError) {
-        _startupWatchdog = Timer(Duration(seconds: _retryDirectOnError ? 4 : 7), () {
+      if (_retryDirectOnError || _retryIosCompatibilityOnError || _canSwitchStartupLine) {
+        final wait = _retryDirectOnError ? 4 : _retryIosCompatibilityOnError ? 7 : 8;
+        _startupWatchdog = Timer(Duration(seconds: wait), () {
           final value = controller.value;
           if (isCurrent() &&
               (value.isPlaying || value.isBuffering) &&
@@ -291,6 +305,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         videoPlayerController: controller,
         looping: false,
         allowFullScreen: true,
+        deviceOrientationsOnEnterFullScreen:
+            controller.value.size.height > controller.value.size.width
+            ? const [DeviceOrientation.portraitUp]
+            : null,
         routePageBuilder: _buildFullScreen,
         isLive: widget.isLive,
         customControls: ZenVideoControls(
@@ -344,6 +362,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }
       }
       if (isCurrent()) {
+        if (!sameRoute && widget.onStartupFailure != null) {
+          // The parent may be building the player when a URL is rejected.
+          await Future<void>.value();
+          if (!isCurrent() || widget.onStartupFailure?.call() == true) return;
+        }
         setState(() => _errorMessage = describePlaybackError(e));
       }
     } finally {
@@ -455,19 +478,38 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   bool _retryStartup() {
     final compatibility = _retryIosCompatibilityOnError;
-    if (!_retryDirectOnError && !compatibility) return false;
+    final reopen = _retryDirectOnError || compatibility;
+    if (!reopen && !_canSwitchStartupLine) return false;
     _retryDirectOnError = false;
     _retryIosCompatibilityOnError = false;
+    _canSwitchStartupLine = false;
     _startupWatchdog?.cancel();
     final requestId = _requestId;
     scheduleMicrotask(() {
       if (!_isDisposed && requestId == _requestId) {
-        _initializePlayer(
-          direct: true, compatibility: compatibility, resumeAt: _playbackStart,
-        );
+        if (reopen) {
+          _initializePlayer(
+            direct: true, compatibility: compatibility, resumeAt: _playbackStart,
+          );
+        } else if (widget.onStartupFailure?.call() != true &&
+            _videoController?.value.hasError != true) {
+          setState(() => _errorMessage = '线路未能开始播放，请重试或切换线路');
+        }
       }
     });
     return true;
+  }
+
+  void _reportVideoSize(Size size) {
+    if (size.isEmpty || !size.isFinite || _reportedVideoSize == size) return;
+    _reportedVideoSize = size;
+    final controller = _videoController;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && identical(controller, _videoController) &&
+          _reportedVideoSize == size) {
+        widget.onVideoSizeChanged?.call(size);
+      }
+    });
   }
 
   void _retryPlayback() {
@@ -487,11 +529,13 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     if (_videoController == null || _isDisposed) return;
 
     final value = _videoController!.value;
+    _reportVideoSize(value.size);
 
-    if ((_retryDirectOnError || _retryIosCompatibilityOnError) &&
+    if ((_retryDirectOnError || _retryIosCompatibilityOnError || _canSwitchStartupLine) &&
         value.position > _playbackStart) {
       _retryDirectOnError = false;
       _retryIosCompatibilityOnError = false;
+      _canSwitchStartupLine = false;
       _startupWatchdog?.cancel();
     }
     if (value.hasError) {

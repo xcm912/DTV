@@ -575,18 +575,17 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           children: [
             _buildProgressBar(),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                if (!_isLocked) ...[
+            if (!_isLocked)
+              LayoutBuilder(builder: (context, constraints) {
+                final compact = constraints.maxWidth < 280;
+                final actions = [
                   if (_videoPlayerController != null) _buildPlayPause(_videoPlayerController!),
                   if (widget.hasNextEpisode && widget.onNextEpisode != null)
                     _buildIconBtn(LucideIcons.stepForward, widget.onNextEpisode!),
                   if (_videoPlayerController != null) _buildVolumeButton(context),
                   const SizedBox(width: 8),
                   _buildPosition(context),
-                  
-                  const Spacer(),
-                  
+                  if (!compact) const Spacer(),
                   if (!isLive)
                     _buildIconBtn(LucideIcons.settings, () {
                       setState(() {
@@ -594,16 +593,17 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                         _displayToggles = true;
                       });
                     }),
-
                   _buildIconBtn(
                     _chewieController?.isFullScreen == true
                         ? LucideIcons.shrink
                         : LucideIcons.expand,
                     _toggleFullScreen,
                   ),
-                ],
-              ],
-            ),
+                ];
+                return compact
+                    ? Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: actions)
+                    : Row(children: actions);
+              }),
           ],
         ),
       ),

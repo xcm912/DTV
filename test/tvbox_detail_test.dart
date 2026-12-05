@@ -196,6 +196,32 @@ void main() {
     });
   }
 
+  testWidgets('CMS with a ready playable URL starts while another measurement is pending', (tester) async {
+    final gate = Completer<void>();
+    final quality = _FixtureQuality(waitForTvBox: gate.future);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, onResolve: () => 1)),
+        configServiceProvider.overrideWithValue(_FixtureConfig()),
+        cmsServiceProvider.overrideWith(_FixtureCms.new),
+        doubanServiceProvider.overrideWith(_FixtureDouban.new),
+        videoQualityServiceProvider.overrideWithValue(quality),
+      ],
+      child: MaterialApp(home: VideoDetailPage(
+        subject: DoubanSubject(id: '', title: '测试影片', rate: '', cover: ''),
+      )),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
+      'https://fixture.test/cms.mp4');
+    expect(gate.isCompleted, isFalse);
+    gate.complete();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('manual source selection wins while automatic probes are pending', (tester) async {
     final gate = Completer<void>();
     final quality = _FixtureQuality(waitForTvBox: gate.future);

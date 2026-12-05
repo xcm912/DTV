@@ -314,20 +314,26 @@ class CmsService {
   }
 
   Future<VideoDetail?> getDetail(SiteConfig site, String id) async {
-    for (final action in const ['videolist', 'detail']) {
-      try {
-        final result = await _requestVideos(site, action, {'ids': id});
-        final video = (await _visibleVideos(site, result.items)).where(
-          (item) => item.id == id && item.playGroups.isNotEmpty,
-        ).firstOrNull;
-        if (video != null) return video;
-      } on FormatException {
-        // Try the alternate detail action.
-      } on DioException catch (error) {
-        if (!_unsupportedAction(error)) return null;
+    final token = CancelToken();
+    final deadline = Timer(const Duration(seconds: 9), token.cancel);
+    try {
+      for (final action in const ['videolist', 'detail']) {
+        try {
+          final result = await _requestVideos(site, action, {'ids': id}, cancelToken: token);
+          final video = (await _visibleVideos(site, result.items)).where(
+            (item) => item.id == id && item.playGroups.isNotEmpty,
+          ).firstOrNull;
+          if (video != null) return video;
+        } on FormatException {
+          // Try the alternate detail action.
+        } on DioException catch (error) {
+          if (!_unsupportedAction(error)) return null;
+        }
       }
+      return null;
+    } finally {
+      deadline.cancel();
     }
-    return null;
   }
 
   VideoDetail _parseVideoItem(Map<String, dynamic> item, SiteConfig site) {

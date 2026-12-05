@@ -22,6 +22,7 @@ class HistoryNotifier extends Notifier<AsyncValue<List<PlayRecord>>> {
   }
 
   Future<void> saveRecord(PlayRecord record) async {
+    if (!ref.mounted) return;
     final service = ref.read(configServiceProvider);
     
     // 获取当前列表并更新

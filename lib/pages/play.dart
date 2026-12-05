@@ -93,10 +93,8 @@ class _PlayPageState extends ConsumerState<PlayPage> {
         backgroundColor: Colors.black,
         body: Stack(
           children: [
-            Center(
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: _reloading
+            Positioned.fill(
+              child: _reloading
                     ? const Center(child: CircularProgressIndicator())
                     : _reloadError != null
                     ? Center(
@@ -126,7 +124,6 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                             ? Uri.parse(widget.videoUrl).origin
                             : '',
                       ),
-              ),
             ),
             if (widget.episodeTitles.length > 1)
               Positioned(
