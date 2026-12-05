@@ -24,11 +24,13 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
   Map<String, String> multiLevelFilters = {};
 
   List<DoubanSubject> movies = [];
-  bool isLoading = false;
-  bool isLoadingMore = false;
-  bool hasMore = true;
-  int currentPage = 0;
+  bool _loading = false;
+  bool _loadFailed = false;
+  int? _nextStart = 0;
   int _loadGeneration = 0;
+  bool get isLoading => _loading && movies.isEmpty;
+  bool get isLoadingMore => _loading && movies.isNotEmpty;
+  bool get hasMore => _nextStart != null;
 
 
   final ScrollController _scrollController = ScrollController();
@@ -65,144 +67,102 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
   }
 
   void _onScroll() {
-    if (_scrollController.position.extentAfter < 900) {
-      if (!isLoading && !isLoadingMore && hasMore) {
-        _loadMoreData();
-      }
+    if (_scrollController.hasClients &&
+        _scrollController.position.extentAfter < 650 &&
+        !_loadFailed) {
+      _loadMoreData();
     }
   }
 
   Future<void> _loadData() async {
     final generation = ++_loadGeneration;
-
     setState(() {
-      isLoading = true;
-      isLoadingMore = false;
+      _loading = false;
+      _loadFailed = false;
       movies = [];
-      currentPage = 0;
-      hasMore = true;
+      _nextStart = 0;
     });
 
-    final service = ref.read(doubanServiceProvider);
-    final data = await _fetchData(service, 0);
-
-    if (mounted && generation == _loadGeneration) {
-      setState(() {
-        movies = data;
-        isLoading = false;
-        hasMore = data.isNotEmpty;
-      });
-      if (hasMore) _loadMoreData();
+    await _loadMoreData();
+    if (mounted && generation == _loadGeneration && movies.isNotEmpty && !_loadFailed) {
+      _loadMoreData();
     }
   }
 
   Future<void> _loadMoreData() async {
-    if (isLoading || isLoadingMore || !hasMore) return;
+    final start = _nextStart;
+    if (_loading || start == null) return;
     final generation = _loadGeneration;
-
     setState(() {
-      isLoadingMore = true;
+      _loading = true;
+      _loadFailed = false;
     });
 
     final service = ref.read(doubanServiceProvider);
-    final nextPage = currentPage + 1;
-    final data = await _fetchData(service, nextPage);
-
-    if (mounted && generation == _loadGeneration) {
-      setState(() {
-        if (data.isNotEmpty) {
-          final known = movies.map((item) => item.id.isEmpty ? item.title : item.id).toSet();
-          final added = data.where((item) => known.add(item.id.isEmpty ? item.title : item.id));
-          final unique = added.toList();
-          movies.addAll(unique);
-          currentPage = nextPage;
-          hasMore = unique.isNotEmpty;
-        } else {
-          hasMore = false;
+    final existing = movies.map((item) => item.id.isEmpty ? item.title : item.id).toSet();
+    var offset = start;
+    try {
+      for (var skipped = 0; skipped < 3; skipped++) {
+        final page = await _fetchData(service, offset);
+        if (!mounted || generation != _loadGeneration) return;
+        final next = page.nextStart;
+        if (next != null && next <= offset) {
+          throw StateError('豆瓣没有推进分页位置');
         }
-        isLoadingMore = false;
-      });
+        final unique = page.items.where((item) =>
+            existing.add(item.id.isEmpty ? item.title : item.id)).toList();
+        if (unique.isNotEmpty || next == null) {
+          setState(() {
+            movies.addAll(unique);
+            _nextStart = next;
+            _loading = false;
+          });
+          return;
+        }
+        // Overlapping or non-movie rows can leave a page with no new posters.
+        _nextStart = next;
+        offset = next;
+      }
+      throw StateError('豆瓣连续返回重复内容');
+    } catch (_) {
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+        });
+      }
     }
   }
 
-  Future<List<DoubanSubject>> _fetchData(DoubanService service, int page) async {
-    final pageStart = page * 24;
-    final multiLevel = _encodeMultiLevelFilters();
-
-    // 电影
-    if (widget.type == 'movie') {
-      if (primarySelection == '全部') {
-        final filters = <String, String>{};
-        if (multiLevel.isNotEmpty) {
-          final filterParts = multiLevel.split(',');
-          for (var part in filterParts) {
-            final kv = part.split('=');
-            if (kv.length == 2 && kv[1] != 'all' && kv[1] != 'T') {
-              filters[kv[0]] = kv[1];
-            }
-          }
-        }
-        return service.getRecommendList('movie', filters, pageStart: pageStart);
-      } else {
-        return service.getRexxarList('movie', primarySelection, secondarySelection, pageStart: pageStart);
-      }
+  Future<DoubanCatalogPage> _fetchData(DoubanService service, int pageStart) {
+    final type = widget.type;
+    if (type == 'anime') {
+      final isSeries = primarySelection == '番剧';
+      return service.getRecommendPage(
+        isSeries ? 'tv' : 'movie',
+        {'category': '动画', if (isSeries) 'format': '电视剧'},
+        pageStart: pageStart,
+      );
     }
-
-    // 剧集
-    else if (widget.type == 'tv') {
-      if (primarySelection == '全部') {
-        final filters = <String, String>{'format': '电视剧'};
-        if (multiLevel.isNotEmpty) {
-          final filterParts = multiLevel.split(',');
-          for (var part in filterParts) {
-            final kv = part.split('=');
-            if (kv.length == 2 && kv[1] != 'all' && kv[1] != 'T') {
-              filters[kv[0]] = kv[1];
-            }
-          }
-        }
-        return service.getRecommendList('tv', filters, pageStart: pageStart);
-      } else {
-        return service.getRexxarList('tv', secondarySelection, secondarySelection, pageStart: pageStart);
-      }
+    final kind = type == 'movie' ? 'movie' : 'tv';
+    if (primarySelection == '全部') {
+      final format = switch (type) { 'tv' => '电视剧', 'show' => '综艺', _ => null };
+      return service.getRecommendPage(
+        kind,
+        {
+          if (format != null) 'format': format,
+          for (final filter in multiLevelFilters.entries)
+            if (filter.value != 'all') filter.key: filter.value,
+        },
+        pageStart: pageStart,
+      );
     }
-
-    // 综艺
-    else if (widget.type == 'show') {
-      if (primarySelection == '全部') {
-        final filters = <String, String>{'format': '综艺'};
-        if (multiLevel.isNotEmpty) {
-          final filterParts = multiLevel.split(',');
-          for (var part in filterParts) {
-            final kv = part.split('=');
-            if (kv.length == 2 && kv[1] != 'all' && kv[1] != 'T') {
-              filters[kv[0]] = kv[1];
-            }
-          }
-        }
-        return service.getRecommendList('tv', filters, pageStart: pageStart);
-      } else {
-        return service.getRexxarList('tv', secondarySelection, secondarySelection, pageStart: pageStart);
-      }
-    }
-
-    // 动漫
-    else if (widget.type == 'anime') {
-      final filters = <String, String>{'category': '动画'};
-      if (primarySelection == '番剧') {
-        filters['format'] = '电视剧';
-        return service.getRecommendList('tv', filters, pageStart: pageStart);
-      } else {
-        return service.getRecommendList('movie', filters, pageStart: pageStart);
-      }
-    }
-
-    return service.getRexxarList('movie', '热门', '全部', pageStart: pageStart);
-  }
-
-  String _encodeMultiLevelFilters() {
-    if (multiLevelFilters.isEmpty) return '';
-    return multiLevelFilters.entries.map((e) => '${e.key}=${e.value}').join(',');
+    return service.getRexxarPage(
+      kind,
+      type == 'movie' ? primarySelection : secondarySelection,
+      secondarySelection,
+      pageStart: pageStart,
+    );
   }
 
   void _handleMovieTap(BuildContext context, DoubanSubject movie) {
@@ -268,7 +228,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                 },
                 onMultiLevelChange: (values) {
                   setState(() {
-                    multiLevelFilters = values;
+                    multiLevelFilters = Map.of(values);
                   });
                   _loadData();
                 },
@@ -278,7 +238,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
 
           if (isLoading || movies.isNotEmpty)
             _buildPosterGrid(context, horizontalPadding)
-          else
+          else if (!_loadFailed)
             SliverToBoxAdapter(
               child: Center(
                 child: Padding(
@@ -300,7 +260,17 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                 ),
               ),
             ),
-          if (!isLoading && !isLoadingMore && hasMore && movies.isNotEmpty)
+          if (_loadFailed)
+            SliverToBoxAdapter(
+              child: Center(
+                child: TextButton.icon(
+                  onPressed: _loadMoreData,
+                  icon: const Icon(LucideIcons.refreshCw, size: 16),
+                  label: Text(movies.isEmpty ? '加载失败，点击重试' : '加载下一页失败，点击重试'),
+                ),
+              ),
+            )
+          else if (!_loading && hasMore && movies.isNotEmpty)
             SliverToBoxAdapter(
               child: Center(child: TextButton(onPressed: _loadMoreData, child: const Text('加载更多'))),
             ),

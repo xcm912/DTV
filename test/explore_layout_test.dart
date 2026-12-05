@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:echotv/models/movie.dart';
 import 'package:echotv/pages/explore.dart';
 import 'package:echotv/services/douban_service.dart';
@@ -8,6 +9,50 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final (type, title) in [
+    ('movie', '电影'), ('tv', '剧集'), ('anime', '动漫'), ('show', '综艺'),
+  ]) {
+    testWidgets('$title loads each page at the actual returned offset', (tester) async {
+      final requests = <int>[];
+      final dio = _catalogTransport(requests);
+      await _showCatalog(tester, type, title, dio);
+      expect(requests, [0, 20]);
+
+      _scrollToEnd(tester);
+      await tester.pumpAndSettle();
+      expect(requests, [0, 20, 40]);
+
+      _scrollToEnd(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('影片 46'), findsOneWidget);
+      expect(find.text('已加载全部内容'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(requests, [0, 20, 40]);
+    });
+  }
+
+  testWidgets('a failed page leaves the existing list and retries the same offset', (tester) async {
+    final requests = <int>[];
+    await _showCatalog(tester, 'movie', '电影', _catalogTransport(requests, failNext: true));
+    expect(find.text('影片 0'), findsOneWidget);
+    _scrollToEnd(tester);
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.tap(find.text('加载下一页失败，点击重试'));
+    await tester.pumpAndSettle();
+    expect(requests, [0, 20, 20]);
+  });
+
+  testWidgets('one repeated page does not stop later unique results', (tester) async {
+    final requests = <int>[];
+    await _showCatalog(tester, 'tv', '剧集', _catalogTransport(requests, repeatSecond: true));
+    expect(requests, [0, 20, 40]);
+    _scrollToEnd(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('影片 46'), findsOneWidget);
+    expect(find.text('已加载全部内容'), findsOneWidget);
+  });
+
   testWidgets('all category grids use homepage poster sizes in the content pane', (tester) async {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -67,12 +112,60 @@ class _FixtureCatalog extends DoubanService {
   ];
 
   @override
-  Future<List<DoubanSubject>> getRexxarList(
+  Future<DoubanCatalogPage> getRexxarPage(
     String kind, String category, String type, {int pageStart = 0, int count = 24}
-  ) async => _page(pageStart);
+  ) async => (items: _page(pageStart), nextStart: null);
 
   @override
-  Future<List<DoubanSubject>> getRecommendList(
+  Future<DoubanCatalogPage> getRecommendPage(
     String kind, Map<String, String> filters, {int pageStart = 0}
-  ) async => _page(pageStart);
+  ) async => (items: _page(pageStart), nextStart: null);
+}
+
+class _DirectCatalog extends DoubanService {
+  _DirectCatalog(super.ref, {required super.dio});
+
+  @override
+  Future<String> getDoubanBase(String subdomain) async => 'https://m.douban.com';
+}
+
+Future<void> _showCatalog(WidgetTester tester, String type, String title, Dio dio) async {
+  await tester.pumpWidget(ProviderScope(
+    overrides: [doubanServiceProvider.overrideWith((ref) => _DirectCatalog(ref, dio: dio))],
+    child: MaterialApp(home: ExplorePage(title: title, type: type)),
+  ));
+  await tester.pumpAndSettle();
+}
+
+void _scrollToEnd(WidgetTester tester) {
+  final scroll = tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!;
+  scroll.jumpTo(scroll.position.maxScrollExtent);
+}
+
+Dio _catalogTransport(List<int> requested, {
+  bool failNext = false,
+  bool repeatSecond = false,
+}) {
+  return Dio()..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+    final start = options.queryParameters['start'] as int;
+    requested.add(start);
+    if (start == 20 && failNext) {
+      failNext = false;
+      handler.reject(DioException.connectionError(
+        requestOptions: options, reason: 'Temporary connection failure',
+      ));
+      return;
+    }
+    final first = start == 20 && repeatSecond ? 0 : start;
+    handler.resolve(Response(
+      requestOptions: options,
+      data: {
+        'total': 47,
+        'items': [
+          for (var i = first; i < first + 20 && i < 47; i++)
+            {'id': '$i', 'title': '影片 $i', 'type': 'movie'},
+        ],
+      },
+    ));
+  }));
 }
