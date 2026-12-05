@@ -48,6 +48,7 @@ void main() {
     LivePlaybackService? mediaProbe,
     Future<TvBoxPlayback?> Function(Uri)? playbackFallback,
     double? initialPosition,
+    bool cms = false,
   }) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMessageHandler(
@@ -72,6 +73,7 @@ void main() {
               url: url,
               httpHeaders: sourceHeaders ?? (extensionlessTvBoxHls ? const {} : const {'Referer': 'https://example.test/player'}),
               probeTvBoxMedia: extensionlessTvBoxHls,
+              isCms: cms,
               resolvePlaybackFallback: playbackFallback,
               initialPosition: initialPosition,
             ),
@@ -132,6 +134,29 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
+
+  for (final proxyWins in [true, false]) {
+    testWidgets('CMS HLS starts only the first ready route (proxy: $proxyWins)', (tester) async {
+      const url = 'https://fixture.test/start.m3u8';
+      await showPlayer(tester, url, cms: true);
+      expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+      await tester.pump(const Duration(seconds: 4));
+      expect(video.sources.last.uri, url);
+      expect(video.played, isEmpty);
+
+      await tester.pump(const Duration(seconds: 5));
+      final winner = proxyWins ? 0 : 1;
+      final loser = proxyWins ? 1 : 0;
+      video.ready(winner);
+      await tester.pump();
+      expect(video.played, {winner});
+      await tester.runAsync(() async => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(video.disposed, contains(loser));
+      expect(find.byType(Chewie), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('a stalled CMS start tries the same episode on the standby line', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMessageHandler(
@@ -767,6 +792,7 @@ class _VideoPlatform extends VideoPlayerPlatform {
   final sources = <DataSource>[];
   final seeks = <Duration>[];
   final played = <int>{};
+  final disposed = <int>{};
   final seeksWhilePlaying = <Duration>[];
   final events = <int, StreamController<VideoEvent>>{};
   bool failSeek = false;
@@ -800,6 +826,7 @@ class _VideoPlatform extends VideoPlayerPlatform {
 
   @override
   Future<void> dispose(int playerId) async {
+    disposed.add(playerId);
     await events[playerId]!.close();
   }
 

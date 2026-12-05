@@ -75,6 +75,30 @@ void main() {
     expect(await service.getDetail(site, '7'), isNull);
   });
 
+  test('only combines Feifan share pages covered by direct episode links', () async {
+    var extraShareEpisode = false;
+    final dio = _fixtureDio([], (_) => {
+      'list': [{
+        ..._summary,
+        'vod_play_from': r'feifan$$$ffm3u8',
+        'vod_play_url': '第01集\$https://fixture.test/share/one'
+            '${extraShareEpisode ? '#第02集\$https://fixture.test/share/two' : ''}'
+            '\$\$\$第01集\$https://fixture.test/stream/index.m3u8',
+      }],
+    });
+    final container = ProviderContainer.test(overrides: [
+      cmsServiceProvider.overrideWith((ref) => CmsService(ref, dio: dio)),
+    ]);
+    final service = container.read(cmsServiceProvider);
+    final site = SiteConfig(key: 'source', name: '测试源', api: 'https://fixture.test/api');
+    final video = await service.getDetail(site, '7');
+    expect(video?.playGroups.single.name, 'ffm3u8');
+
+    extraShareEpisode = true;
+    final partial = await service.getDetail(site, '7');
+    expect(partial?.playGroups.map((line) => line.name), ['ffm3u8', 'feifan']);
+  });
+
   test('forwards CMS parameters inside the configured relay target', () async {
     final requests = <Uri>[];
     final target = Uri.parse('https://source.test/api?token=keep&tag=a&tag=b&wd=old');

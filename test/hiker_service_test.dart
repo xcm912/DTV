@@ -81,6 +81,54 @@ void main() {
     expect((result['items'] as List).single['title'], '首页查询');
   }, skip: !_hasNode());
 
+  for (final explicitPage in [false, true]) {
+    test('bundled search with no searchFind (separate page: $explicitPage)', () async {
+      final program = HikerSource('library', {
+      'title': '测试小程序',
+      'url': 'hiker://empty',
+      'search_url': 'hiker://empty?kw=**',
+      'find_rule': r'js:$.require("catalog").home()',
+      'col_type': 'movie_3',
+      'pages': [{
+        'path': 'catalog',
+        'rule': r'''$.exports = {
+          home: () => setResult([{title:'首页', url:'https://fixture.test/home'}]),
+          search: () => setResult([{title:getParam('kw') + ':' + MY_PAGE,
+            url:'https://fixture.test/result'}]),
+        };''',
+      }, if (explicitPage) {
+        'path': 'hiker://empty',
+        'rule': r'''js:$.require("catalog").search();''',
+      }],
+      });
+      final service = HikerService(runtime: HikerRuntime(evaluate: _evaluate));
+      expect((await service.browse(program)).videos.single.title, '首页');
+      expect((await service.searchPage(program, '绘画 课', page: 2)).videos.single.title, '绘画 课:2');
+    }, skip: !_hasNode());
+  }
+
+  test('batch requests keep shared headers and honor a per-entry override', () async {
+    final requests = <String, Map<String, String>>{};
+    final runtime = HikerRuntime(evaluate: _evaluate, read: (
+      url, {method = 'GET', headers = const {}, body,
+      timeout = const Duration(seconds: 12), maxBytes = 1000}
+    ) async {
+      requests[url.path] = headers;
+      return url.path;
+    });
+    final result = await runtime.run(
+      rule: const {}, url: 'https://fixture.test/', action: 'lazy', state: const {},
+      code: '''JSON.stringify(batchFetch([
+        '/one', {url: '/two', options: {headers: {'X-Line': 'second'}}}
+      ], {headers: {'Referer': 'https://fixture.test/', 'X-Line': 'first'}}))''',
+    );
+    expect(jsonDecode(result['result'] as String), ['/one', '/two']);
+    expect(requests, {
+      '/one': {'referer': 'https://fixture.test/', 'x-line': 'first'},
+      '/two': {'referer': 'https://fixture.test/', 'x-line': 'second'},
+    });
+  }, skip: !_hasNode());
+
   test('HTTP bridge sends fixed-length POST bodies and preserves binary replies', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final client = _LoopbackClient(_FixtureHttpOverrides().createHttpClient(null));

@@ -716,6 +716,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           ? 0
           : line.titles.indexWhere((value) => label(value) == title);
       if (next < 0 || next >= line.urls.length || _failedPlaybackUrls.contains(line.urls[next])) continue;
+      if (CmsService.isFeifanShare(line.name, line.urls[next])) continue;
       final uri = Uri.tryParse(line.urls[next]);
       if (uri == null || !const {'http', 'https'}.contains(uri.scheme) || uri.host.isEmpty) continue;
       setState(() {
@@ -925,6 +926,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         key: _needsPlaybackResolution(source) ? ValueKey(resolution) : _playerKey,
         url: url,
         httpHeaders: headers,
+        isCms: !_needsPlaybackResolution(source),
         probeTvBoxMedia: _needsPlaybackResolution(source),
         onVideoSizeChanged: (size) {
           if (_videoSize != size) setState(() => _videoSize = size);

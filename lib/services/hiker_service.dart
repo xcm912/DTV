@@ -219,6 +219,9 @@ class HikerService {
       .replaceAll('**', Uri.encodeComponent(keyword));
   static final _rule = RegExp(r'@rule=(?:js:)?');
   static final _lazy = RegExp(r'@lazyRule=(?:\.?js:)?');
+  static final _moduleHome = RegExp(
+    r'''^\s*(?:@?js:\s*)?\$\.require\(\s*(["'])([^"']+)\1\s*\)\.home\s*\(\s*\)\s*;?\s*$''',
+  );
   static final _flags = RegExp(
     r'#(?:no[A-Za-z]+|immersiveTheme|autoCache|isVideo=true|isMusic=true|\.m3u8|\.mp4|\.mp3|\.m4a)#',
     caseSensitive: false,
@@ -288,14 +291,27 @@ class HikerService {
   }) async {
     final url = _substitute(_field(source, 'search_url'), page, keyword);
     final pages = source.rule['pages'];
-    final bundled = pages is List
-        ? pages.whereType<Map>().where((item) =>
-            const {'search', '搜索'}.contains(item['path']) && item['rule'] is String).firstOrNull
-        : null;
-    final search = _field(source, 'searchFind');
+    final searchPath = url.split(RegExp(r'[?#]')).first;
+    final bundled = pages is List ? pages.whereType<Map>() : const <Map>[];
+    var search = _field(source, 'searchFind');
+    if (search.trim().isEmpty) {
+      for (final path in ['search', '搜索', if (searchPath.isNotEmpty) searchPath]) {
+        final entry = bundled.where((item) => item['path'] == path && item['rule'] is String).firstOrNull;
+        search = entry?['rule'] as String? ?? '';
+        if (search.trim().isNotEmpty) break;
+      }
+    }
+    if (search.trim().isEmpty && url.isNotEmpty && pages is List) {
+      final module = _moduleHome.firstMatch(_field(source, 'find_rule'))?.group(2);
+      final name = module?.replaceFirst('hiker://page/', '').split(RegExp(r'[?#]')).first;
+      if (module != null && pages.whereType<Map>().any((item) => item['path'] == name)) {
+        search = 'const engine = \$.require(${jsonEncode(module)}); '
+            'if (typeof engine?.search === "function") engine.search();';
+      }
+    }
     final result = await _evaluate(
       source,
-      search.trim().isNotEmpty ? search : (bundled?['rule'] as String? ?? ''),
+      search,
       url,
       'search',
       keyword: keyword,

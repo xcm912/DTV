@@ -23,6 +23,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final String? referer;
   final Map<String, String> httpHeaders;
   final bool isLive;
+  final bool isCms;
   final bool probeTvBoxMedia;
   final double? initialPosition;
   final SkipConfig? skipConfig;
@@ -44,6 +45,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.referer,
     this.httpHeaders = const {},
     this.isLive = false,
+    this.isCms = false,
     this.probeTvBoxMedia = false,
     this.initialPosition,
     this.skipConfig,
@@ -65,7 +67,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
 class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
   VideoPlayerController? _videoController;
-  VideoPlayerController? _openingController;
+  final _openingControllers = <VideoPlayerController, Completer<void>>{};
   ChewieController? _chewieController;
   ModalRoute<void>? _fullScreenRoute;
   bool _isInitializing = false;
@@ -100,6 +102,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url ||
         oldWidget.isLive != widget.isLive ||
+        oldWidget.isCms != widget.isCms ||
         oldWidget.probeTvBoxMedia != widget.probeTvBoxMedia ||
         oldWidget.referer != widget.referer ||
         !mapEquals(oldWidget.httpHeaders, widget.httpHeaders)) {
@@ -139,9 +142,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final oldController = _videoController;
     oldController?.removeListener(_videoListener);
     if (oldController != null) unawaited(_releaseVideo(oldController));
-    final openingController = _openingController;
-    if (openingController != null) unawaited(_releaseVideo(openingController));
-    _openingController = null;
+    _cancelOpening();
     _videoController = null;
     _reportedVideoSize = null;
     _chewieController?.dispose();
@@ -209,23 +210,28 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           isM3u8 ||
           widget.isLive && liveFormat != LiveMediaFormat.progressive &&
               !['.mp4', '.mov', '.mpd', '.mkv', '.webm'].any(path.endsWith);
+      final cmsHls = widget.isCms && isM3u8;
       final volume = ref.read(playerVolumeProvider);
       final requestedStart = _playbackStart;
       var usingProxy = proxyUri != uri;
       final canUseCompatibility =
           isIOS && !widget.isLive && IosVideoBackend.isInstalled;
       var usingCompatibility = compatibility && canUseCompatibility;
-      Future<VideoPlayerController> openOrigin() async {
+      Future<VideoPlayerController> openOrigin({
+        bool prepareOnly = false,
+        bool Function()? stillNeeded,
+      }) async {
         if (!usingCompatibility) {
           try {
             return await _openVideo(
               uri, headers, useHlsHint, volume, requestedStart, requestId,
               timeout: Duration(
-                seconds: canUseCompatibility ? 9 : widget.onStartupFailure != null ? 12 : 20,
+                seconds: cmsHls ? 20 : canUseCompatibility ? 9 : widget.onStartupFailure != null ? 12 : 20,
               ),
+              prepareOnly: prepareOnly,
             );
           } catch (_) {
-            if (!isCurrent() || !canUseCompatibility) rethrow;
+            if (!isCurrent() || !canUseCompatibility || stillNeeded?.call() == false) rethrow;
             usingCompatibility = true;
           }
         }
@@ -233,12 +239,42 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           IosVideoBackend.compatibilityUrl(uri),
           headers, useHlsHint, volume, requestedStart, requestId,
           timeout: const Duration(seconds: 15),
+          prepareOnly: prepareOnly,
         );
       }
 
       VideoPlayerController controller;
       try {
-        if (usingProxy) {
+        if (usingProxy && cmsHls && !sameRoute) {
+          final opened = await _raceCmsHls(
+            () => _openVideo(
+              proxyUri, headers, true, volume, requestedStart, requestId,
+              timeout: const Duration(seconds: 20),
+              prepareOnly: true,
+            ),
+            (stillNeeded) => openOrigin(prepareOnly: true, stillNeeded: stillNeeded),
+            isCurrent,
+          );
+          controller = opened.controller;
+          if (!isCurrent()) {
+            unawaited(_releaseVideo(controller));
+            return;
+          }
+          usingProxy = opened.proxy;
+          _openingControllers[controller] = Completer<void>();
+          try {
+            await _startVideo(controller, volume, requestedStart, requestId)
+                .timeout(const Duration(seconds: 6));
+          } catch (_) {
+            if (_openingControllers.remove(controller) != null) unawaited(_releaseVideo(controller));
+            if (!isCurrent() || !usingProxy) rethrow;
+            usingProxy = false;
+            usingCompatibility = false;
+            controller = await openOrigin();
+          } finally {
+            _openingControllers.remove(opened.controller);
+          }
+        } else if (usingProxy) {
           try {
             controller = await _openVideo(
               proxyUri, headers, useHlsHint, volume, requestedStart, requestId,
@@ -287,7 +323,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _canSwitchStartupLine = !sameRoute && widget.onStartupFailure != null;
       _playbackStart = controller.value.position;
       if (_retryDirectOnError || _retryIosCompatibilityOnError || _canSwitchStartupLine) {
-        final wait = _retryDirectOnError ? 4 : _retryIosCompatibilityOnError ? 7 : 8;
+        final wait = cmsHls ? 12 : _retryDirectOnError ? 4 : _retryIosCompatibilityOnError ? 7 : 8;
         _startupWatchdog = Timer(Duration(seconds: wait), () {
           final value = controller.value;
           if (isCurrent() &&
@@ -376,6 +412,57 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
   }
 
+  Future<({VideoPlayerController controller, bool proxy})> _raceCmsHls(
+    Future<VideoPlayerController> Function() openProxy,
+    Future<VideoPlayerController> Function(bool Function()) openOrigin,
+    bool Function() isCurrent,
+  ) {
+    final ready = Completer<({VideoPlayerController controller, bool proxy})>();
+    var originStarted = false;
+    var proxyFailed = false;
+    AsyncError? originFailure;
+    bool stillNeeded() => isCurrent() && !ready.isCompleted;
+
+    void select(VideoPlayerController controller, {required bool proxy}) {
+      if (!stillNeeded()) {
+        unawaited(_releaseVideo(controller));
+        if (!ready.isCompleted) ready.completeError(StateError('Playback request superseded'));
+        return;
+      }
+      _cancelOpening();
+      ready.complete((controller: controller, proxy: proxy));
+    }
+
+    void startOrigin() {
+      if (originStarted || ready.isCompleted) return;
+      if (!isCurrent()) {
+        ready.completeError(StateError('Playback request superseded'));
+        return;
+      }
+      originStarted = true;
+      unawaited(openOrigin(stillNeeded).then((controller) {
+        select(controller, proxy: false);
+      }, onError: (Object error, StackTrace stack) {
+        originFailure = AsyncError(error, stack);
+        if (proxyFailed && !ready.isCompleted) ready.completeError(error, stack);
+      }));
+    }
+
+    final grace = Timer(const Duration(seconds: 4), startOrigin);
+    unawaited(openProxy().then((controller) {
+      select(controller, proxy: true);
+    }, onError: (Object _, StackTrace _) {
+      proxyFailed = true;
+      final failure = originFailure;
+      if (failure != null && !ready.isCompleted) {
+        ready.completeError(failure.error, failure.stackTrace);
+      } else {
+        startOrigin();
+      }
+    }));
+    return ready.future.whenComplete(grace.cancel);
+  }
+
   Future<VideoPlayerController> _openVideo(
     Uri uri,
     Map<String, String> headers,
@@ -384,6 +471,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     Duration startAt,
     int requestId, {
     required Duration timeout,
+    bool prepareOnly = false,
   }) async {
     final controller = ResilientVideoController.networkUrl(
       uri,
@@ -391,43 +479,65 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       formatHint: useHlsHint ? VideoFormat.hls : null,
       watchForStalls: !widget.isLive,
     );
-    _openingController = controller;
+    final cancelled = Completer<void>();
+    _openingControllers[controller] = cancelled;
     try {
-      await (() async {
-        await controller.initialize();
-        if (_isDisposed || requestId != _requestId ||
-            !identical(_openingController, controller)) {
-          throw StateError('Playback request superseded');
-        }
-        try {
-          await controller.setVolume(volume).timeout(const Duration(seconds: 2));
-        } catch (_) {
-          // The player can still start at its current volume.
-        }
-        if (_isDisposed ||
-            requestId != _requestId ||
-            !identical(_openingController, controller)) {
-          throw StateError('Playback request superseded');
-        }
-        await controller.play();
-        final duration = controller.value.duration;
-        if (startAt > Duration.zero && startAt < duration) {
-          try {
-            await controller.seekTo(startAt).timeout(const Duration(seconds: 2));
-          } catch (_) {
-            // Continue from the current position if the resume seek fails.
+      await Future.any<void>([
+        (() async {
+          await controller.initialize();
+          _checkOpening(controller, requestId);
+          if (!prepareOnly) {
+            await _startVideo(controller, volume, startAt, requestId);
           }
-        }
-        if (controller.value.hasError) {
-          throw StateError(controller.value.errorDescription!);
-        }
-      })().timeout(timeout);
+        })(),
+        cancelled.future.then((_) => throw StateError('Playback request superseded')),
+      ]).timeout(timeout);
       return controller;
     } catch (_) {
-      unawaited(_releaseVideo(controller));
+      if (_openingControllers.remove(controller) != null) unawaited(_releaseVideo(controller));
       rethrow;
     } finally {
-      if (identical(_openingController, controller)) _openingController = null;
+      _openingControllers.remove(controller);
+    }
+  }
+
+  void _checkOpening(VideoPlayerController controller, int requestId) {
+    if (_isDisposed || requestId != _requestId || !_openingControllers.containsKey(controller)) {
+      throw StateError('Playback request superseded');
+    }
+  }
+
+  Future<void> _startVideo(
+    VideoPlayerController controller,
+    double volume,
+    Duration startAt,
+    int requestId,
+  ) async {
+    _checkOpening(controller, requestId);
+    try {
+      await controller.setVolume(volume).timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // The player can still start at its current volume.
+    }
+    _checkOpening(controller, requestId);
+    await controller.play();
+    _checkOpening(controller, requestId);
+    if (startAt > Duration.zero && startAt < controller.value.duration) {
+      try {
+        await controller.seekTo(startAt).timeout(const Duration(seconds: 2));
+      } catch (_) {
+        // Continue from the current position if the resume seek fails.
+      }
+    }
+    if (controller.value.hasError) throw StateError(controller.value.errorDescription!);
+  }
+
+  void _cancelOpening() {
+    final opening = _openingControllers.entries.toList();
+    _openingControllers.clear();
+    for (final entry in opening) {
+      entry.value.complete();
+      unawaited(_releaseVideo(entry.key));
     }
   }
 
@@ -629,10 +739,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     final video = _videoController;
     final chewie = _chewieController;
-    final opening = _openingController;
     final route = _fullScreenRoute;
     video?.removeListener(_videoListener);
-    if (opening != null) unawaited(_releaseVideo(opening));
+    _cancelOpening();
     scheduleMicrotask(() async {
       if (route != null) {
         _closeFullScreen(route);

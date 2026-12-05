@@ -407,6 +407,10 @@ class CmsService {
     }
   }
 
+  static bool isFeifanShare(String line, String url) =>
+      line.trim().toLowerCase() == 'feifan' &&
+      Uri.tryParse(url)?.path.startsWith('/share/') == true;
+
   VideoDetail _parseVideoItem(Map<String, dynamic> item, SiteConfig site) {
     List<PlayGroup> playGroups = [];
     final String playFrom = (item['vod_play_from'] ?? '').toString();
@@ -433,12 +437,30 @@ class CmsService {
       }
     }
 
+    // 非凡同时发布网页分享和 HLS。只有 HLS 覆盖全部同集时，才合并重复线路。
+    bool isHls(String url) {
+      final uri = Uri.tryParse(url);
+      return uri != null && const {'http', 'https'}.contains(uri.scheme) &&
+          uri.host.isNotEmpty && uri.path.toLowerCase().endsWith('.m3u8');
+    }
+
+    final directEpisodes = {
+      for (final line in playGroups.where((line) => line.name.trim().toLowerCase() == 'ffm3u8'))
+        for (final (index, url) in line.urls.indexed)
+          if (isHls(url)) line.titles[index],
+    };
+    bool isShareLine(PlayGroup line) => line.urls.every((url) => isFeifanShare(line.name, url));
+    if (directEpisodes.isNotEmpty) {
+      playGroups.removeWhere((line) => isShareLine(line) && line.titles.every(directEpisodes.contains));
+    }
+
     // 线路集数一样时，优先使用播放器能直接打开的 HLS 地址。
     if (playGroups.isNotEmpty) {
-      int hlsCount(PlayGroup group) => group.urls.where(
-        (url) => Uri.tryParse(url)?.path.toLowerCase().endsWith('.m3u8') ?? false,
-      ).length;
+      int hlsCount(PlayGroup group) => group.urls.where(isHls).length;
       playGroups.sort((a, b) {
+        if (directEpisodes.isNotEmpty && isShareLine(a) != isShareLine(b)) {
+          return isShareLine(a) ? 1 : -1;
+        }
         final byLength = b.urls.length.compareTo(a.urls.length);
         return byLength == 0 ? hlsCount(b).compareTo(hlsCount(a)) : byLength;
       });

@@ -260,10 +260,12 @@ function hikerRun(spec) {
   const request = fetch, fetchPC = fetch;
   const getResCode = () => /^https?:\/\//i.test(MY_URL) ? fetch(MY_URL) : '';
   const post = (url, options) => fetch(url, { ...options, method: 'POST' });
-  function batchFetch(requests) {
+  function batchFetch(requests, options) {
     if (pending.length) throw pause;
     const results = requests.slice(0, 24).map(r => {
-      try { return fetchOne(r.url || r, r.options || r, true); }
+      const entry = typeof r === 'string' ? undefined : r.options || r;
+      const merged = { ...options, ...entry, headers: { ...options?.headers, ...entry?.headers } };
+      try { return fetchOne(r.url || r, merged, true); }
       catch (error) { if (error !== pause) throw error; return ''; }
     });
     if (pending.length) throw pause;
