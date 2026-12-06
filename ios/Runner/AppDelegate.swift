@@ -47,9 +47,6 @@ final class HikerWebEvaluator: NSObject, WKNavigationDelegate {
     }
     self.reply = result
     self.source = source
-    timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
-      self?.fail("规则运行组件响应超时")
-    }
     if let view = webView, loadedRunner == runner {
       run(in: view)
       return
@@ -57,11 +54,16 @@ final class HikerWebEvaluator: NSObject, WKNavigationDelegate {
     discardView()
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
+    if #available(iOS 17.0, *) {
+      // This WebView evaluates rules while detached from the UI.
+      configuration.preferences.inactiveSchedulingPolicy = .none
+    }
     let view = WKWebView(frame: .zero, configuration: configuration)
     view.navigationDelegate = self
     self.webView = view
     self.loadedRunner = runner
     self.starting = true
+    setDeadline(11, message: "规则运行组件加载超时")
     view.loadHTMLString(runner, baseURL: nil)
   }
 
@@ -82,25 +84,35 @@ final class HikerWebEvaluator: NSObject, WKNavigationDelegate {
   }
 
   private func run(in webView: WKWebView) {
+    setDeadline(10, message: "规则进程未返回结果")
     Task { @MainActor [weak self, weak webView, source = self.source] in
       guard let webView = webView else { return }
       do {
         let value = try await webView.callAsyncJavaScript(
-          "return await globalThis.dtvEvaluate(source);",
+          "return await globalThis.dtvEvaluate(source, 7000);",
           arguments: ["source": source], in: nil, contentWorld: .page
         )
         guard let self = self, webView === self.webView else { return }
-        if let text = value as? String, text.utf8.count <= 8 * 1024 * 1024 {
-          self.finish(text)
-        } else {
+        guard let text = value as? String, text.utf8.count <= 8 * 1024 * 1024 else {
           self.fail("规则结果格式无效或过大")
+          return
         }
+        self.finish(text)
       } catch {
         guard let self = self, webView === self.webView else { return }
         let details = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
-        self.fail(details.map { String($0.prefix(500)) } ?? "规则运行失败")
+        self.fail(String((details ?? error.localizedDescription).prefix(500)))
       }
     }
+  }
+
+  private func setDeadline(_ seconds: TimeInterval, message: String) {
+    timer?.invalidate()
+    let deadline = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+      self?.fail(message)
+    }
+    timer = deadline
+    RunLoop.main.add(deadline, forMode: .common)
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

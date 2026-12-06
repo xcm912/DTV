@@ -4,13 +4,13 @@
       content="default-src 'none'; connect-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; base-uri 'none'; form-action 'none'">
 <script>
   // A rule runs in a disposable worker. HTTP still goes through the Dart bridge.
-  globalThis.dtvEvaluate = (source) => new Promise((resolve, reject) => {
+  globalThis.dtvEvaluate = (source, startupTimeout = 1500) => new Promise((resolve, reject) => {
     const workerScript = `
+      for (const name of ['Worker', 'SharedWorker', 'WebSocket', 'fetch', 'XMLHttpRequest', 'importScripts']) {
+        Object.defineProperty(self, name, { value: undefined });
+      }
       self.onmessage = ({ data }) => {
         const send = self.postMessage.bind(self);
-        for (const name of ['Worker', 'SharedWorker', 'WebSocket', 'fetch', 'XMLHttpRequest', 'importScripts']) {
-          Object.defineProperty(self, name, { value: undefined });
-        }
         try {
           const value = (0, eval)(data);
           if (typeof value !== 'string' || value.length > 4 * 1024 * 1024) {
@@ -21,30 +21,45 @@
           send({ error: String(error).slice(0, 500) });
         }
       };
+      self.postMessage({ ready: true });
     `;
     const url = URL.createObjectURL(new Blob([workerScript], { type: 'text/javascript' }));
-    const worker = new Worker(url);
-    const finish = () => {
+    let worker;
+    try {
+      worker = new Worker(url);
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      reject(error);
+      return;
+    }
+
+    let started = false;
+    let finished = false;
+    let timer = setTimeout(() => finish(new Error('规则进程启动超时')), startupTimeout);
+    function finish(error, value) {
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
       worker.terminate();
       URL.revokeObjectURL(url);
-    };
-    const timer = setTimeout(() => {
-      finish();
-      reject(new Error('规则脚本执行超时'));
-    }, 1500);
+      if (error) reject(error);
+      else resolve(value);
+    }
     worker.onmessage = ({ data }) => {
-      finish();
+      if (finished) return;
+      if (!started && data?.ready === true) {
+        started = true;
+        clearTimeout(timer);
+        timer = setTimeout(() => finish(new Error('规则脚本执行超时')), 1500);
+        worker.postMessage(source);
+        return;
+      }
       if (typeof data?.value === 'string' && data.value.length <= 4 * 1024 * 1024) {
-        resolve(data.value);
+        finish(null, data.value);
       } else {
-        reject(new Error(typeof data?.error === 'string' ? data.error.slice(0, 500) : '规则返回格式无效'));
+        finish(new Error(typeof data?.error === 'string' ? data.error.slice(0, 500) : '规则返回格式无效'));
       }
     };
-    worker.onerror = () => {
-      finish();
-      reject(new Error('规则运行进程异常'));
-    };
-    worker.postMessage(source);
+    worker.onerror = () => finish(new Error('规则运行进程异常'));
   });
 </script>
