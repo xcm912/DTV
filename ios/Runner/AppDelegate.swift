@@ -1,16 +1,28 @@
 import Flutter
 import UIKit
 import WebKit
+import AVKit
+import AVFoundation
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private let hikerEvaluator = HikerWebEvaluator()
+  private let iduanjuDevice = IduanJuDevice()
 
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
+    if let registrar = registrar(forPlugin: "DTVIduanJuDevice") {
+      let channel = FlutterMethodChannel(name: "dtv/iduanju_device", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard let self = self else { result(FlutterMethodNotImplemented); return }
+        let plugin = self.valuePublished(byPlugin: "FVPVideoPlayerPlugin") as? NSObject
+        self.iduanjuDevice.handle(call, result: result, plugin: plugin,
+          view: self.window?.rootViewController?.view)
+      }
+    }
     if let registrar = registrar(forPlugin: "DTVHikerEvaluator") {
       let channel = FlutterMethodChannel(name: "dtv/hiker", binaryMessenger: registrar.messenger())
       channel.setMethodCallHandler { [weak self] call, result in
@@ -29,6 +41,190 @@ import WebKit
       }
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+}
+
+final class IduanJuDevice: NSObject, AVPictureInPictureControllerDelegate, AVPlayerItemLegibleOutputPushDelegate {
+  private let synthesizer = AVSpeechSynthesizer()
+  private var pip: AVPictureInPictureController?
+  private var layer: AVPlayerLayer?
+  private var availability: NSKeyValueObservation?
+  private var pending = false
+  private weak var captionItem: AVPlayerItem?
+  private var captionOutput: AVPlayerItemLegibleOutput?
+  private var caption = ""
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult, plugin: NSObject?, view: UIView?) {
+    if call.method == "stopSpeech" {
+      synthesizer.stopSpeaking(at: .immediate)
+      result(nil)
+      return
+    }
+    if call.method == "speak", let text = call.arguments as? String, !text.isEmpty {
+      try? AVAudioSession.sharedInstance().setCategory(.playback)
+      synthesizer.stopSpeaking(at: .immediate)
+      let utterance = AVSpeechUtterance(string: String(text.prefix(24000)))
+      utterance.voice = AVSpeechSynthesisVoice(language: Locale.preferredLanguages.first ?? "zh-CN")
+      synthesizer.speak(utterance)
+      result(nil)
+      return
+    }
+    if call.method == "inPictureInPicture" {
+      result(pending || pip?.isPictureInPictureActive == true)
+      return
+    }
+    if call.method == "stopPictureInPicture" {
+      if let pip = pip, pip.isPictureInPictureActive {
+        pip.stopPictureInPicture()
+      } else {
+        clear()
+      }
+      result(nil)
+      return
+    }
+
+    let args = call.arguments as? [String: Any] ?? [:]
+    guard let id = args["player"] as? NSNumber, let player = player(id, in: plugin) else {
+      result(call.method == "tracks" ? [] as [[String: Any]] : nil)
+      return
+    }
+    switch call.method {
+    case "subtitle":
+      result(player.currentItem === captionItem ? caption : "")
+    case "pictureInPicture":
+      guard AVPictureInPictureController.isPictureInPictureSupported(), let view = view else {
+        result(false)
+        return
+      }
+      result(start(player, in: view))
+    case "tracks", "selectTrack":
+      let kind = args["kind"] as? String == "audio" ? AVMediaCharacteristic.audible : .legible
+      guard let item = player.currentItem else {
+        result(call.method == "tracks" ? [] as [[String: Any]] : nil)
+        return
+      }
+      item.asset.loadMediaSelectionGroup(for: kind) { group, _ in
+        DispatchQueue.main.async {
+          guard let group = group else {
+            result(call.method == "tracks" ? [] as [[String: Any]] : nil)
+            return
+          }
+          if call.method == "selectTrack" {
+            let index = Int(args["id"] as? String ?? "") ?? -1
+            if group.options.indices.contains(index) {
+              if kind == .legible { self.observeCaptions(in: item) }
+              item.select(group.options[index], in: group)
+            } else if kind == .legible {
+              item.select(nil, in: group)
+              self.clearCaptions()
+            } else {
+              item.selectMediaOptionAutomatically(in: group)
+            }
+            result(nil)
+          } else {
+            let selected = item.currentMediaSelection.selectedMediaOption(in: group)
+            let options = group.options.enumerated().map { index, option -> [String: Any] in
+              ["id": String(index), "label": option.displayName, "selected": option == selected]
+            }
+            result(options)
+          }
+        }
+      }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func observeCaptions(in item: AVPlayerItem) {
+    clearCaptions()
+    let output = AVPlayerItemLegibleOutput()
+    output.suppressesPlayerRendering = true
+    output.setDelegate(self, queue: .main)
+    item.add(output)
+    captionItem = item
+    captionOutput = output
+  }
+
+  private func clearCaptions() {
+    if let output = captionOutput { captionItem?.remove(output) }
+    captionOutput = nil
+    captionItem = nil
+    caption = ""
+  }
+
+  func legibleOutput(_ output: AVPlayerItemLegibleOutput,
+    didOutputAttributedStrings strings: [NSAttributedString],
+    nativeSampleBuffers: [Any], forItemTime itemTime: CMTime) {
+    guard output === captionOutput else { return }
+    caption = strings.map(\.string).joined(separator: "\n")
+  }
+
+  func outputSequenceWasFlushed(_ output: AVPlayerItemOutput) {
+    if output === captionOutput { caption = "" }
+  }
+
+  private func player(_ id: NSNumber, in plugin: NSObject?) -> AVPlayer? {
+    // The pinned video_player_avfoundation version publishes its registrar instance.
+    let lookup = NSSelectorFromString("playersByIdentifier")
+    let getter = NSSelectorFromString("player")
+    guard let plugin = plugin, plugin.responds(to: lookup),
+          let players = plugin.perform(lookup)?.takeUnretainedValue() as? NSDictionary,
+          let entry = players[id] as? NSObject, entry.responds(to: getter) else { return nil }
+    return entry.perform(getter)?.takeUnretainedValue() as? AVPlayer
+  }
+
+  private func start(_ player: AVPlayer, in view: UIView) -> Bool {
+    if pending || pip?.isPictureInPictureActive == true { return true }
+    try? AVAudioSession.sharedInstance().setCategory(.playback)
+    try? AVAudioSession.sharedInstance().setActive(true)
+    let layer = AVPlayerLayer(player: player)
+    // Attach a small layer behind the Flutter presentation while PiP uses it.
+    layer.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
+    view.layer.insertSublayer(layer, at: 0)
+    guard let controller = AVPictureInPictureController(playerLayer: layer) else {
+      layer.removeFromSuperlayer()
+      return false
+    }
+    self.layer = layer
+    pip = controller
+    pending = true
+    controller.delegate = self
+    availability = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) {
+      [weak self, weak controller] value, _ in
+      DispatchQueue.main.async {
+        guard let self = self, let controller = controller,
+              self.pip === controller, self.pending, value.isPictureInPicturePossible else { return }
+        self.availability?.invalidate()
+        controller.startPictureInPicture()
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak controller] in
+      guard let self = self, let controller = controller, self.pip === controller,
+            self.pending, !controller.isPictureInPictureActive else { return }
+      self.clear()
+    }
+    return true
+  }
+
+  func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+    pending = false
+  }
+
+  func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+    clear()
+  }
+
+  func pictureInPictureController(_ controller: AVPictureInPictureController,
+    failedToStartPictureInPictureWithError error: Error) {
+    clear()
+  }
+
+  private func clear() {
+    pending = false
+    availability = nil
+    pip = nil
+    layer?.removeFromSuperlayer()
+    layer = nil
   }
 }
 

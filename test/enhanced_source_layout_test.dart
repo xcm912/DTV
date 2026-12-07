@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:echotv/pages/tvbox.dart';
 import 'package:echotv/pages/hiker.dart';
+import 'package:echotv/pages/iduanju.dart';
 import 'package:echotv/pages/web_sources.dart';
 import 'package:echotv/services/tvbox_service.dart';
 import 'package:echotv/services/hiker_service.dart';
@@ -34,6 +35,7 @@ void main() {
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
     final pages=<String,Widget>{'enhanced':const EnhancedSourcesPage(),
       'tvbox':const TvBoxSourcesPage(),'hiker':const HikerSourcesPage(),
+      'iduanju':const IduanJuSourcesPage(),
       'web':const WebSourcesPage(),'web-manage':const WebSourcesPage(manage:true)};
     for (final size in [const Size(320,640),const Size(1280,800),const Size(640,360)]) {
       tester.view.physicalSize=size; tester.view.devicePixelRatio=1;

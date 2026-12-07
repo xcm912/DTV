@@ -62,6 +62,28 @@ String _filter(
 );
 
 void main() {
+  test('removes an SCTE-35 range only at its declared program time', () {
+    const playlist = '''
+#EXTM3U
+#EXT-X-PROGRAM-DATE-TIME:2026-12-05T04:00:00Z
+#EXT-X-DATERANGE:ID="ad-1",START-DATE="2026-12-05T04:00:06Z",DURATION=4.0,SCTE35-OUT=0x01
+#EXTINF:6.0,
+feature1.ts
+#EXTINF:4.0,
+insertion.ts
+#EXTINF:6.0,
+feature2.ts
+#EXT-X-ENDLIST
+''';
+    String filter(String input) => filterHlsAds(input, Uri.parse('https://cdn.test/index.m3u8'),
+      adKeywords: const [], whitelist: const []);
+    final output = filter(playlist);
+    expect(output, contains('feature1.ts'));
+    expect(output, isNot(contains('insertion.ts')));
+    expect(output, contains('feature2.ts'));
+    expect(filter(playlist.replaceFirst('04:00:06Z', '04:00:08Z')), contains('insertion.ts'));
+  });
+
   test('removes a marked preroll on the same CDN and retains the main stream', () {
     const manifest = '''
 #EXTM3U

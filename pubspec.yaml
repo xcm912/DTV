@@ -2,7 +2,7 @@ name: echotv
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.28+29
+version: 1.1.0+30
 
 environment:
   sdk: ^3.8.1
@@ -51,6 +51,7 @@ dependencies:
   xml: ^6.6.1
   html: ^0.15.6
   ffi: ^2.1.5
+  archive: 4.0.7
 
 dev_dependencies:
   flutter_test:
@@ -60,10 +61,13 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/iduanju_sharpness.frag
 
   assets:
     - assets/icon/
     - assets/hiker_runtime.js
+    - assets/iduanju_runtime.js
     - assets/hiker_evaluator.html
     - assets/web_source_sdk.js
     - assets/web_source_discovery.js

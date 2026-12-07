@@ -15,6 +15,7 @@ import 'package:echotv/services/live_service.dart';
 import 'package:echotv/services/live_playback_service.dart';
 import 'package:echotv/services/tvbox_service.dart' show TvBoxPlayback;
 import 'package:echotv/widgets/video_player.dart';
+import 'package:echotv/widgets/iduanju_video.dart';
 import 'package:echotv/widgets/windows_fullscreen.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -49,6 +50,7 @@ void main() {
     Future<TvBoxPlayback?> Function(Uri)? playbackFallback,
     double? initialPosition,
     bool cms = false,
+    IduanJuVideoSettings? enhanced,
   }) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMessageHandler(
@@ -74,6 +76,8 @@ void main() {
               httpHeaders: sourceHeaders ?? (extensionlessTvBoxHls ? const {} : const {'Referer': 'https://example.test/player'}),
               probeTvBoxMedia: extensionlessTvBoxHls,
               isCms: cms,
+              enhancedSettings: enhanced,
+              enhancedGestures: enhanced != null,
               resolvePlaybackFallback: playbackFallback,
               initialPosition: initialPosition,
             ),
@@ -83,6 +87,37 @@ void main() {
     );
     await tester.pump();
   }
+
+  testWidgets('iDuanJu pinch switches fit and fullscreen retains one player', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    final settings = IduanJuVideoSettings(prefs);
+    await showPlayer(tester, 'https://fixture.test/iduanju.mp4', enhanced: settings);
+    video.ready(0);
+    await tester.pumpAndSettle();
+    final surface = find.byType(IduanJuVideoSurface);
+    final center = tester.getCenter(surface);
+    final left = await tester.startGesture(center - const Offset(30, 0), pointer: 1);
+    final right = await tester.startGesture(center + const Offset(30, 0), pointer: 2);
+    await right.moveBy(const Offset(34, 0));
+    await left.up();
+    await right.up();
+    await tester.pump();
+    expect(settings.fill, isTrue);
+    expect(prefs.getBool('iduanju_fill'), isTrue);
+    expect(tester.widget<FittedBox>(find.descendant(of: surface, matching: find.byType(FittedBox))).fit,
+      BoxFit.cover);
+    final controller = tester.widget<ChewieControllerProvider>(find.byType(ChewieControllerProvider)).controller;
+    controller.enterFullScreen();
+    await tester.pumpAndSettle();
+    expect(surface, findsOneWidget);
+    expect(controller.isFullScreen, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(controller.isFullScreen, isFalse);
+    expect(video.sources, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    settings.dispose();
+  });
 
   for (final inline in [true, false]) {
     testWidgets('portrait video keeps its display ratio (detail page: $inline)', (tester) async {
@@ -135,28 +170,17 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  for (final proxyWins in [true, false]) {
-    testWidgets('CMS HLS starts only the first ready route (proxy: $proxyWins)', (tester) async {
-      const url = 'https://fixture.test/start.m3u8';
-      await showPlayer(tester, url, cms: true);
-      expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
-      await tester.pump(const Duration(seconds: 4));
-      expect(video.sources.last.uri, url);
-      expect(video.played, isEmpty);
-
-      await tester.pump(const Duration(seconds: 5));
-      final winner = proxyWins ? 0 : 1;
-      final loser = proxyWins ? 1 : 0;
-      video.ready(winner);
-      await tester.pump();
-      expect(video.played, {winner});
-      await tester.runAsync(() async => Future<void>.delayed(Duration.zero));
-      await tester.pump();
-      expect(video.disposed, contains(loser));
-      expect(find.byType(Chewie), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  }
+  testWidgets('slow CMS filtering keeps the filtered route through startup', (tester) async {
+    const url = 'https://fixture.test/start.m3u8';
+    await showPlayer(tester, url, cms: true);
+    await tester.pump(const Duration(seconds: 9));
+    expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+    video.ready(0);
+    await tester.pump();
+    expect(video.played, {0});
+    expect(find.byType(Chewie), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('a stalled CMS start tries the same episode on the standby line', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMessageHandler(
@@ -792,7 +816,6 @@ class _VideoPlatform extends VideoPlayerPlatform {
   final sources = <DataSource>[];
   final seeks = <Duration>[];
   final played = <int>{};
-  final disposed = <int>{};
   final seeksWhilePlaying = <Duration>[];
   final events = <int, StreamController<VideoEvent>>{};
   bool failSeek = false;
@@ -814,6 +837,9 @@ class _VideoPlatform extends VideoPlayerPlatform {
   Future<void> init() async {}
 
   @override
+  Future<void> setMixWithOthers(bool mixWithOthers) async {}
+
+  @override
   Future<int> createWithOptions(VideoCreationOptions options) async {
     final id = sources.length;
     sources.add(options.dataSource);
@@ -826,7 +852,6 @@ class _VideoPlatform extends VideoPlayerPlatform {
 
   @override
   Future<void> dispose(int playerId) async {
-    disposed.add(playerId);
     await events[playerId]!.close();
   }
 

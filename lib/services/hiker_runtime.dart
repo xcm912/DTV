@@ -253,6 +253,10 @@ class HikerRuntime {
   static Future<String> _loadWebRunner() =>
       _webRunner ??= rootBundle.loadString('assets/hiker_evaluator.html');
 
+  static Future<String> evaluateQuickJs(String source) => Platform.isWindows
+      ? _runWorker(source)
+      : Isolate.run(() => _runNative(source));
+
   static Future<String> _evaluateNative(String source) {
     final hasModules = source.contains('"pages":[{');
     if (Platform.isWindows) return _windows(source, preferWebView: hasModules);
@@ -452,6 +456,7 @@ class HikerRuntime {
   static String _runNative(String source) {
     final library = switch (Platform.operatingSystem) {
       'android' => DynamicLibrary.open('libdtv_hiker_js.so'),
+      'ios' => DynamicLibrary.process(),
       _ => throw UnsupportedError('当前平台不支持海阔小程序'),
     };
     final evaluate = library

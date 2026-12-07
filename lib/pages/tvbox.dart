@@ -11,6 +11,7 @@ import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/enhanced_source_ui.dart';
 import 'hiker.dart';
+import 'iduanju.dart';
 import 'play.dart';
 import 'web_sources.dart';
 
@@ -40,6 +41,13 @@ class EnhancedSourcesPage extends StatelessWidget {
           subtitle: const Text('影视、短剧与电台，随时探索'),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, const HikerSourcesPage()),
+        )),
+        Card(child: ListTile(
+          leading: const SourceIcon(icon: LucideIcons.package, palette: SourcePalette.iduanju),
+          title: const Text('iDuanJu 源'),
+          subtitle: const Text('安装插件、订阅目录与阅读'),
+          trailing: const Icon(LucideIcons.chevronRight),
+          onTap: () => _open(context, const IduanJuSourcesPage()),
         )),
         Card(child: ListTile(
           leading: const SourceIcon(icon: LucideIcons.globe, palette: SourcePalette.web),

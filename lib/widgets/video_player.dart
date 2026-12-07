@@ -9,11 +9,13 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
 import '../services/ios_video_backend.dart';
+import '../services/iduanju_device.dart';
 import '../services/resilient_video_controller.dart';
 import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../providers/settings_provider.dart';
 import 'video_controls.dart';
+import 'iduanju_video.dart';
 import 'windows_fullscreen.dart';
 import 'ios_flv_player.dart';
 
@@ -26,6 +28,12 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final bool isCms;
   final bool probeTvBoxMedia;
   final double? initialPosition;
+  final bool enhancedGestures;
+  final IduanJuVideoSettings? enhancedSettings;
+  final Future<List<Danmaku>> Function()? loadDanmaku;
+  final List<IduanJuSubtitle> externalSubtitles;
+  final double? initialPlaybackSpeed;
+  final ValueChanged<double>? onPlaybackSpeedChanged;
   final SkipConfig? skipConfig;
   final Function(SkipConfig)? onSkipConfigChange;
   final VoidCallback? onNextEpisode;
@@ -48,6 +56,12 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.isCms = false,
     this.probeTvBoxMedia = false,
     this.initialPosition,
+    this.enhancedGestures = false,
+    this.enhancedSettings,
+    this.loadDanmaku,
+    this.externalSubtitles = const [],
+    this.initialPlaybackSpeed,
+    this.onPlaybackSpeedChanged,
     this.skipConfig,
     this.onSkipConfigChange,
     this.onNextEpisode,
@@ -85,6 +99,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Size? _reportedVideoSize;
   TvBoxPlayback? _fallbackPlayback;
   ({Uri url, Map<String, String> headers})? _iosFlv;
+  final _danmaku = ValueNotifier<List<Danmaku>>([]);
+  final _caption = ValueNotifier('');
+  Timer? _captionTimer, _pipTimer;
+  bool _resumeAfterBackground = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -95,6 +113,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     WidgetsBinding.instance.addObserver(this);
     WakelockPlus.enable();
     _initializePlayer();
+    unawaited(_loadDanmaku());
+  }
+
+  Future<void> _loadDanmaku() async {
+    try {
+      final rows = await widget.loadDanmaku?.call();
+      if (mounted && rows != null && _danmaku.value.isEmpty) _danmaku.value = rows;
+    } catch (error) {
+      debugPrint('DTV 弹幕加载失败：$error');
+    }
   }
 
   @override
@@ -180,8 +208,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           setState(() => _iosFlv = (url: uri, headers: headers));
           return;
         }
-      } else if (!isIOS && widget.probeTvBoxMedia &&
-          !isWindows &&
+      } else if ((widget.isCms && isAdBlockEnabled ||
+              !isIOS && widget.probeTvBoxMedia && !isWindows) &&
           !RegExp(r'\.(m3u8?|mp4|m4v|mov|mpd|mkv|webm|flv|ts|avi)$', caseSensitive: false).hasMatch(uri.path)) {
         final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
         if (!isCurrent()) return;
@@ -211,16 +239,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           widget.isLive && liveFormat != LiveMediaFormat.progressive &&
               !['.mp4', '.mov', '.mpd', '.mkv', '.webm'].any(path.endsWith);
       final cmsHls = widget.isCms && isM3u8;
+      if (cmsHls && isAdBlockEnabled && proxyUri == uri) {
+        throw const FormatException('采集源去广告代理未就绪');
+      }
       final volume = ref.read(playerVolumeProvider);
       final requestedStart = _playbackStart;
       var usingProxy = proxyUri != uri;
       final canUseCompatibility =
           isIOS && !widget.isLive && IosVideoBackend.isInstalled;
       var usingCompatibility = compatibility && canUseCompatibility;
-      Future<VideoPlayerController> openOrigin({
-        bool prepareOnly = false,
-        bool Function()? stillNeeded,
-      }) async {
+      Future<VideoPlayerController> openOrigin() async {
         if (!usingCompatibility) {
           try {
             return await _openVideo(
@@ -228,10 +256,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               timeout: Duration(
                 seconds: cmsHls ? 20 : canUseCompatibility ? 9 : widget.onStartupFailure != null ? 12 : 20,
               ),
-              prepareOnly: prepareOnly,
             );
           } catch (_) {
-            if (!isCurrent() || !canUseCompatibility || stillNeeded?.call() == false) rethrow;
+            if (!isCurrent() || !canUseCompatibility) rethrow;
             usingCompatibility = true;
           }
         }
@@ -239,41 +266,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           IosVideoBackend.compatibilityUrl(uri),
           headers, useHlsHint, volume, requestedStart, requestId,
           timeout: const Duration(seconds: 15),
-          prepareOnly: prepareOnly,
         );
       }
 
       VideoPlayerController controller;
       try {
-        if (usingProxy && cmsHls && !sameRoute) {
-          final opened = await _raceCmsHls(
-            () => _openVideo(
-              proxyUri, headers, true, volume, requestedStart, requestId,
-              timeout: const Duration(seconds: 20),
-              prepareOnly: true,
-            ),
-            (stillNeeded) => openOrigin(prepareOnly: true, stillNeeded: stillNeeded),
-            isCurrent,
+        if (usingProxy && cmsHls) {
+          controller = await _openVideo(
+            proxyUri, headers, true, volume, requestedStart, requestId,
+            timeout: const Duration(seconds: 20),
           );
-          controller = opened.controller;
-          if (!isCurrent()) {
-            unawaited(_releaseVideo(controller));
-            return;
-          }
-          usingProxy = opened.proxy;
-          _openingControllers[controller] = Completer<void>();
-          try {
-            await _startVideo(controller, volume, requestedStart, requestId)
-                .timeout(const Duration(seconds: 6));
-          } catch (_) {
-            if (_openingControllers.remove(controller) != null) unawaited(_releaseVideo(controller));
-            if (!isCurrent() || !usingProxy) rethrow;
-            usingProxy = false;
-            usingCompatibility = false;
-            controller = await openOrigin();
-          } finally {
-            _openingControllers.remove(opened.controller);
-          }
         } else if (usingProxy) {
           try {
             controller = await _openVideo(
@@ -317,7 +319,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _videoController = controller;
       _reportVideoSize(controller.value.size);
       _playingOrigin = direct || (proxyUri != uri && !usingProxy);
-      _retryDirectOnError = usingProxy && !sameRoute;
+      _retryDirectOnError = usingProxy && !sameRoute && !cmsHls;
       _retryIosCompatibilityOnError =
           canUseCompatibility && !usingProxy && !usingCompatibility;
       _canSwitchStartupLine = !sameRoute && widget.onStartupFailure != null;
@@ -372,6 +374,13 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           },
           hasNextEpisode: widget.hasNextEpisode,
           onNextEpisode: widget.onNextEpisode,
+          enhancedGestures: widget.enhancedGestures,
+          enhancedSettings: widget.enhancedSettings,
+          onPictureInPicture: () => _startPictureInPicture(controller),
+          onTrackSelected: (kind, id) => _selectTrack(controller, kind, id),
+          onDanmakuLoaded: (comments) => _danmaku.value = comments,
+          externalSubtitles: widget.externalSubtitles,
+          onPlaybackSpeedChanged: widget.onPlaybackSpeedChanged,
         ),
         materialProgressColors: ChewieProgressColors(
           playedColor: widget.isLive ? Colors.white : const Color(0xFF0A84FF),
@@ -403,64 +412,13 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           await Future<void>.value();
           if (!isCurrent() || widget.onStartupFailure?.call() == true) return;
         }
-        setState(() => _errorMessage = describePlaybackError(e));
+        setState(() => _errorMessage = e is FormatException ? e.message : describePlaybackError(e));
       }
     } finally {
       if (isCurrent()) {
         setState(() => _isInitializing = false);
       }
     }
-  }
-
-  Future<({VideoPlayerController controller, bool proxy})> _raceCmsHls(
-    Future<VideoPlayerController> Function() openProxy,
-    Future<VideoPlayerController> Function(bool Function()) openOrigin,
-    bool Function() isCurrent,
-  ) {
-    final ready = Completer<({VideoPlayerController controller, bool proxy})>();
-    var originStarted = false;
-    var proxyFailed = false;
-    AsyncError? originFailure;
-    bool stillNeeded() => isCurrent() && !ready.isCompleted;
-
-    void select(VideoPlayerController controller, {required bool proxy}) {
-      if (!stillNeeded()) {
-        unawaited(_releaseVideo(controller));
-        if (!ready.isCompleted) ready.completeError(StateError('Playback request superseded'));
-        return;
-      }
-      _cancelOpening();
-      ready.complete((controller: controller, proxy: proxy));
-    }
-
-    void startOrigin() {
-      if (originStarted || ready.isCompleted) return;
-      if (!isCurrent()) {
-        ready.completeError(StateError('Playback request superseded'));
-        return;
-      }
-      originStarted = true;
-      unawaited(openOrigin(stillNeeded).then((controller) {
-        select(controller, proxy: false);
-      }, onError: (Object error, StackTrace stack) {
-        originFailure = AsyncError(error, stack);
-        if (proxyFailed && !ready.isCompleted) ready.completeError(error, stack);
-      }));
-    }
-
-    final grace = Timer(const Duration(seconds: 4), startOrigin);
-    unawaited(openProxy().then((controller) {
-      select(controller, proxy: true);
-    }, onError: (Object _, StackTrace _) {
-      proxyFailed = true;
-      final failure = originFailure;
-      if (failure != null && !ready.isCompleted) {
-        ready.completeError(failure.error, failure.stackTrace);
-      } else {
-        startOrigin();
-      }
-    }));
-    return ready.future.whenComplete(grace.cancel);
   }
 
   Future<VideoPlayerController> _openVideo(
@@ -471,12 +429,13 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     Duration startAt,
     int requestId, {
     required Duration timeout,
-    bool prepareOnly = false,
   }) async {
     final controller = ResilientVideoController.networkUrl(
       uri,
       httpHeaders: headers,
       formatHint: useHlsHint ? VideoFormat.hls : null,
+      videoPlayerOptions: widget.enhancedSettings == null ? null :
+          VideoPlayerOptions(allowBackgroundPlayback: true),
       watchForStalls: !widget.isLive,
     );
     final cancelled = Completer<void>();
@@ -486,9 +445,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         (() async {
           await controller.initialize();
           _checkOpening(controller, requestId);
-          if (!prepareOnly) {
-            await _startVideo(controller, volume, startAt, requestId);
-          }
+          await _startVideo(controller, volume, startAt, requestId);
         })(),
         cancelled.future.then((_) => throw StateError('Playback request superseded')),
       ]).timeout(timeout);
@@ -522,6 +479,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _checkOpening(controller, requestId);
     await controller.play();
     _checkOpening(controller, requestId);
+    if (widget.initialPlaybackSpeed case final double speed when speed > 0 && speed != 1) {
+      try {
+        await controller.setPlaybackSpeed(speed);
+      } catch (_) {
+        // Some backends cannot change the rate for this stream.
+      }
+      _checkOpening(controller, requestId);
+    }
     if (startAt > Duration.zero && startAt < controller.value.duration) {
       try {
         await controller.seekTo(startAt).timeout(const Duration(seconds: 2));
@@ -573,10 +538,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }),
       );
     }
+    final body = widget.enhancedSettings == null ? controls : ChewieControllerProvider(
+      controller: controls.controller,
+      child: _enhancedBody(controls.controller, fullscreen: true),
+    );
     final player = Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: false,
-      body: Center(child: controls),
+      body: Center(child: body),
     );
     return defaultTargetPlatform == TargetPlatform.windows
         ? WindowsFullscreenVideo(
@@ -584,6 +553,77 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             child: player,
           )
         : player;
+  }
+
+  Widget _enhancedBody(ChewieController chewie, {bool fullscreen = false}) {
+    final settings = widget.enhancedSettings!;
+    return ListenableBuilder(listenable: settings, builder: (context, _) {
+      final controls = chewie.customControls!;
+      return Stack(fit: StackFit.expand, children: [
+        IduanJuVideoSurface(key: ObjectKey(chewie.videoPlayerController),
+          video: chewie.videoPlayerController, settings: settings,
+          danmaku: _danmaku, nativeCaption: _caption),
+        if (!settings.inPictureInPicture)
+          fullscreen ? SafeArea(bottom: false, child: controls) : controls,
+      ]);
+    });
+  }
+
+  Future<bool> _startPictureInPicture(VideoPlayerController video) async {
+    final id = IduanJuDevice.playerId(video);
+    if (_videoController != video || !IduanJuDevice.supportsPip || id < 0) return false;
+    final settings = widget.enhancedSettings!;
+    final size = video.value.size;
+    settings.setPictureInPicture(true);
+    try {
+      // Android captures the activity after the Flutter controls have been hidden.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || _videoController != video) {
+        if (mounted) settings.setPictureInPicture(false);
+        return false;
+      }
+      if (!await IduanJuDevice.pictureInPicture(id, size.width.round(), size.height.round())) {
+        if (mounted) settings.setPictureInPicture(false);
+        return false;
+      }
+      _pipTimer?.cancel();
+      _pipTimer = Timer(const Duration(milliseconds: 700), _checkPictureInPicture);
+      return true;
+    } catch (_) {
+      if (mounted) settings.setPictureInPicture(false);
+      return false;
+    }
+  }
+
+  Future<void> _checkPictureInPicture() async {
+    var active = false;
+    try { active = await IduanJuDevice.inPictureInPicture(); } catch (_) {}
+    if (!mounted) return;
+    if (active) {
+      _pipTimer = Timer(const Duration(milliseconds: 700), _checkPictureInPicture);
+    } else {
+      widget.enhancedSettings?.setPictureInPicture(false);
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+        _videoController?.pause();
+      }
+    }
+  }
+
+  Future<void> _selectTrack(VideoPlayerController video, String kind, String id) async {
+    final playerId = IduanJuDevice.playerId(video);
+    await IduanJuDevice.selectTrack(playerId, kind, id);
+    if (!mounted || video != _videoController || kind != 'subtitle') return;
+    _captionTimer?.cancel();
+    _caption.value = '';
+    await video.setClosedCaptionFile(null);
+    if (id == 'off' || IduanJuDevice.mediaPlayer(playerId) != null) return;
+    _captionTimer = Timer.periodic(const Duration(milliseconds: 240), (_) async {
+      if (!mounted || video != _videoController) return;
+      try {
+        final text = await IduanJuDevice.subtitle(playerId);
+        if (mounted && video == _videoController && video.closedCaptionFile == null) _caption.value = text;
+      } catch (_) {}
+    });
   }
 
   bool _retryStartup() {
@@ -727,6 +767,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   void dispose() {
     _isDisposed = true;
     _startupWatchdog?.cancel();
+    _pipTimer?.cancel();
+    _captionTimer?.cancel();
+    if (widget.enhancedSettings?.inPictureInPicture == true) {
+      unawaited(IduanJuDevice.stopPictureInPicture().catchError((Object _) {}));
+    }
     WidgetsBinding.instance.removeObserver(this);
 
     // 销毁前保存最后进度
@@ -749,6 +794,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       }
       chewie?.dispose();
       if (video != null) await _releaseVideo(video);
+      _caption.dispose();
+      _danmaku.dispose();
     });
     WakelockPlus.disable();
     super.dispose();
@@ -756,6 +803,18 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final settings = widget.enhancedSettings;
+    if (settings != null) {
+      final video = _videoController;
+      if (state == AppLifecycleState.paused && !settings.inPictureInPicture) {
+        _resumeAfterBackground = video?.value.isPlaying == true;
+        video?.pause();
+      } else if (state == AppLifecycleState.resumed && _resumeAfterBackground) {
+        _resumeAfterBackground = false;
+        video?.play();
+      }
+      return;
+    }
     if (widget.isLive && defaultTargetPlatform == TargetPlatform.iOS) {
       // The controller owns pause/resume and remembers whether it was playing.
       return;
@@ -817,6 +876,28 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       );
     }
 
-    return Chewie(key: ObjectKey(_chewieController), controller: _chewieController!);
+    final chewie = _chewieController!;
+    if (widget.enhancedSettings != null) {
+      return _IduanJuChewie(key: ObjectKey(chewie), controller: chewie,
+        child: _enhancedBody(chewie));
+    }
+    return Chewie(key: ObjectKey(chewie), controller: chewie);
   }
+}
+
+// Chewie still owns the fullscreen route, orientation and platform chrome.
+class _IduanJuChewie extends Chewie {
+  const _IduanJuChewie({super.key, required super.controller, required this.child});
+  final Widget child;
+
+  @override
+  ChewieState createState() => _IduanJuChewieState();
+}
+
+class _IduanJuChewieState extends ChewieState {
+  @override
+  Widget build(BuildContext context) => ChewieControllerProvider(
+    controller: widget.controller,
+    child: (widget as _IduanJuChewie).child,
+  );
 }

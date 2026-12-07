@@ -36,6 +36,16 @@ DTV_EXPORT char *dtv_hiker_eval(const char *source, size_t length) {
     char *copy = NULL;
     if (context) {
         JSValue value = JS_Eval(context, source, length, "hiker.js", JS_EVAL_TYPE_GLOBAL);
+        if (JS_IsPromise(value)) {
+            JSContext *job_context;
+            while (JS_PromiseState(context, value) == JS_PROMISE_PENDING &&
+                   monotonic_ms() < deadline && JS_ExecutePendingJob(runtime, &job_context) > 0) {}
+            if (JS_PromiseState(context, value) == JS_PROMISE_FULFILLED) {
+                JSValue result = JS_PromiseResult(context, value);
+                JS_FreeValue(context, value);
+                value = result;
+            }
+        }
         if (JS_IsString(value)) {
             size_t size;
             const char *data = JS_ToCStringLen(context, &size, value);

@@ -7,6 +7,7 @@ Pod::Spec.new do |s|
   s.author = 'DTV'
   s.source = { :path => '.' }
   s.platform = :ios, '15.0'
+  s.static_framework = true
   s.source_files = 'hiker_js.c', 'quickjs-0.12.1/*.{c,h}'
   s.private_header_files = 'quickjs-0.12.1/*.h'
   s.pod_target_xcconfig = {

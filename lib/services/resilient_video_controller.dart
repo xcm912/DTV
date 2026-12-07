@@ -26,6 +26,7 @@ class ResilientVideoController extends VideoPlayerController {
     super.url, {
     super.httpHeaders,
     super.formatHint,
+    super.videoPlayerOptions,
     this.watchForStalls = true,
   }) : super.networkUrl();
 

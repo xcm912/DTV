@@ -58,7 +58,7 @@ String filterHlsAds(
         durationLine,
         i,
         Uri.tryParse(resolveHlsUrl(baseUri, line)),
-        double.tryParse(seconds) ?? 0,
+        _positiveSeconds(seconds),
         math.min(precision, 9),
       );
       segments.add(segment);
@@ -127,6 +127,55 @@ String filterHlsAds(
             ]);
           }
           cueStart = -1;
+        }
+      }
+      final programTimes = <_Segment, int>{};
+      var position = 0;
+      int? programTime;
+      for (final segment in segments) {
+        for (; position < segment.durationLine; position++) {
+          final line = lines[position];
+          if (line == _discontinuity) programTime = null;
+          const tag = '#EXT-X-PROGRAM-DATE-TIME:';
+          if (line.startsWith(tag)) {
+            programTime = DateTime.tryParse(line.substring(tag.length))?.millisecondsSinceEpoch;
+          }
+        }
+        if (programTime != null) {
+          programTimes[segment] = programTime;
+          programTime += (segment.duration * 1000).round();
+        }
+      }
+      for (final (index, line) in lines.indexed) {
+        if (!line.startsWith('#EXT-X-DATERANGE:') ||
+            !RegExp(r'(?:[:,])SCTE35-OUT=').hasMatch(line)) {
+          continue;
+        }
+        final duration = double.tryParse(
+          RegExp(r'(?:[:,])DURATION=(\d+(?:\.\d+)?)(?:,|$)')
+              .firstMatch(line)?.group(1) ?? '',
+        );
+        final dateText = RegExp(r'(?:[:,])START-DATE="([^"]+)"').firstMatch(line)?.group(1);
+        final start = dateText == null ? null : DateTime.tryParse(dateText)?.millisecondsSinceEpoch;
+        if (duration == null || !duration.isFinite || duration <= 0 || start == null) continue;
+        final startIndex = segments.indexWhere((segment) {
+          final time = programTimes[segment];
+          return time != null && (time - start).abs() <= 50;
+        });
+        if (startIndex < 0) continue;
+        final marked = <_Segment>[];
+        var total = 0.0;
+        for (final segment in segments.skip(startIndex)) {
+          final time = programTimes[segment];
+          if (time == null || (time - start - total * 1000).abs() > 50) break;
+          marked.add(segment);
+          total += segment.duration;
+          if (total >= duration - .05) break;
+        }
+        if (marked.isNotEmpty && (total - duration).abs() <= .05 &&
+            marked.every(eligible.contains)) {
+          removed.addAll(marked);
+          removedCues.add(index);
         }
       }
     }
@@ -235,6 +284,11 @@ String filterHlsAds(
 
 Set<String> _normalizedKeywords(Iterable<String> words) =>
     words.map((word) => word.trim().toLowerCase()).where((word) => word.isNotEmpty).toSet();
+
+double _positiveSeconds(String raw) {
+  final seconds = double.tryParse(raw);
+  return seconds != null && seconds.isFinite && seconds > 0 ? seconds : 0;
+}
 
 double _duration(List<_Segment> segments) =>
     segments.fold(0.0, (total, segment) => total + segment.duration);

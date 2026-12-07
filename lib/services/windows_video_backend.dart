@@ -5,6 +5,11 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:video_player_media_kit/src/media_kit_video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
+Player? mediaKitPlayer(MediaKitVideoPlayer backend, int id) {
+  final view = backend.buildView(id);
+  return view is Video ? view.controller.player : null;
+}
+
 class WindowsVideoBackend extends MediaKitVideoPlayer {
   static void initialize() {
     MediaKit.ensureInitialized();
@@ -15,8 +20,7 @@ class WindowsVideoBackend extends MediaKitVideoPlayer {
   Future<int?> createWithOptions(VideoCreationOptions options) async {
     final id = await super.createWithOptions(options);
     if (id == null) return null;
-    final view = buildView(id);
-    final player = view is Video ? view.controller.player.platform : null;
+    final player = mediaKitPlayer(this, id)?.platform;
     if (player is NativePlayer) {
       // Keep audio as the clock and let video catch up under decode/render load.
       await player.setProperty('video-sync', 'audio');

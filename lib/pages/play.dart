@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/iduanju_video.dart';
 import '../widgets/video_player.dart';
 import '../services/tvbox_service.dart';
 
@@ -14,6 +18,14 @@ class PlayPage extends ConsumerStatefulWidget {
   final int initialEpisode;
   final Future<TvBoxPlayback> Function(int)? resolveEpisode;
   final Future<TvBoxPlayback?> Function(int, Uri)? resolveEpisodeFallback;
+  final double? Function(int)? resumeEpisode;
+  final void Function(int, double)? onEpisodeProgress;
+  final bool enhancedGestures;
+  final SharedPreferences? enhancedPreferences;
+  final Future<List<Danmaku>> Function(int)? episodeDanmaku;
+  final List<IduanJuSubtitle> Function(int)? episodeSubtitles;
+  final double? playbackSpeed;
+  final ValueChanged<double>? onPlaybackSpeedChanged;
 
   const PlayPage({
     super.key,
@@ -26,6 +38,14 @@ class PlayPage extends ConsumerStatefulWidget {
     this.initialEpisode = 0,
     this.resolveEpisode,
     this.resolveEpisodeFallback,
+    this.resumeEpisode,
+    this.onEpisodeProgress,
+    this.enhancedGestures = false,
+    this.enhancedPreferences,
+    this.episodeDanmaku,
+    this.episodeSubtitles,
+    this.playbackSpeed,
+    this.onPlaybackSpeedChanged,
   });
 
   @override
@@ -39,6 +59,32 @@ class _PlayPageState extends ConsumerState<PlayPage> {
   bool _autoPlay = true;
   bool _reloading = false;
   String? _reloadError;
+  Timer? _sleepTimer;
+  int _sleepMinutes = 0;
+  late final IduanJuVideoSettings? _enhanced = switch (widget.enhancedPreferences) {
+    final prefs? => IduanJuVideoSettings(prefs),
+    null => null,
+  };
+  late double? _speed = widget.playbackSpeed;
+
+  void _setSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    setState(() => _sleepMinutes = minutes);
+    if (minutes == 0) return;
+    final route = ModalRoute.of(context);
+    _sleepTimer = Timer(Duration(minutes:minutes), () {
+      if (mounted && route != null && route.isActive) {
+        route.navigator?.removeRoute(route);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _sleepTimer?.cancel();
+    _enhanced?.dispose();
+    super.dispose();
+  }
 
   bool get _hasNext => widget.resolveEpisode != null && _episode + 1 < widget.episodeTitles.length;
 
@@ -110,6 +156,23 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                         isLive: widget.isLive,
                         httpHeaders: _playback?.headers ?? widget.httpHeaders,
                         probeTvBoxMedia: widget.probeTvBoxMedia,
+                        enhancedGestures: widget.enhancedGestures && !widget.isLive,
+                        enhancedSettings: _enhanced,
+                        loadDanmaku: widget.episodeDanmaku == null ? null : () => widget.episodeDanmaku!(current),
+                        externalSubtitles: widget.episodeSubtitles?.call(current) ?? const [],
+                        initialPlaybackSpeed: _speed,
+                        onPlaybackSpeedChanged: (speed) {
+                          _speed = speed;
+                          widget.onPlaybackSpeedChanged?.call(speed);
+                        },
+                        initialPosition: widget.resumeEpisode?.call(current),
+                        onProgress: widget.onEpisodeProgress == null || widget.isLive
+                            ? null : (position, duration, {isFinal = false}) {
+                          if (position.inSeconds > 0 &&
+                              (isFinal || position.inSeconds % 10 == 0)) {
+                            widget.onEpisodeProgress!(current, position.inSeconds.toDouble());
+                          }
+                        },
                         onRetry: widget.resolveEpisode == null ? null : _retry,
                         resolvePlaybackFallback: widget.resolveEpisodeFallback == null
                             ? null
@@ -125,33 +188,33 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                             : '',
                       ),
             ),
-            if (widget.episodeTitles.length > 1)
-              Positioned(
-                top: 40,
-                right: 20,
-                child: FilterChip(
-                  label: const Text('自动连播'),
-                  selected: _autoPlay,
-                  onSelected: (value) => setState(() => _autoPlay = value),
-                ),
-              ),
-
-            // Back button - 采用与点播页一致的简洁风格
-            Positioned(
-              top: 40,
-              left: 20,
-              child: IconButton(
-                icon: const Icon(
-                  LucideIcons.chevronLeft,
-                  size: 28,
-                  color: Colors.white,
-                ),
-                onPressed: () => Navigator.maybePop(context),
-              ),
-            ),
+            Positioned(top: 40, left: 20, right: 20,
+              child: _enhanced == null ? _pageActions(context) :
+                ListenableBuilder(listenable: _enhanced, builder: (context, _) =>
+                  _enhanced.inPictureInPicture ? const SizedBox.shrink() : _pageActions(context))),
           ],
         ),
       ),
     );
   }
+
+  Widget _pageActions(BuildContext context) => Row(children: [
+    IconButton(icon: const Icon(LucideIcons.chevronLeft, size: 28, color: Colors.white),
+      onPressed: () => Navigator.maybePop(context)),
+    const Spacer(),
+    if (widget.enhancedGestures && !widget.isLive)
+      PopupMenuButton<int>(
+        tooltip: '定时关闭',
+        icon: Icon(Icons.timer_outlined, color: _sleepMinutes == 0 ? Colors.white : Colors.amber),
+        onSelected: _setSleepTimer,
+        itemBuilder: (_) => [
+          for (final minutes in [0, 15, 30, 60])
+            CheckedPopupMenuItem(value: minutes, checked: _sleepMinutes == minutes,
+              child: Text(minutes == 0 ? '关闭定时' : '$minutes 分钟后关闭')),
+        ],
+      ),
+    if (widget.episodeTitles.length > 1)
+      FilterChip(label: const Text('自动连播'), selected: _autoPlay,
+        onSelected: (value) => setState(() => _autoPlay = value)),
+  ]);
 }

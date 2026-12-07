@@ -5,7 +5,10 @@ import 'dart:typed_data';
 
 import 'hiker_rule_import.dart';
 
-typedef _Response = ({Uint8List bytes, ContentType? contentType, int status, int total, String? contentRange});
+typedef _Response = ({
+  Uint8List bytes, ContentType? contentType, int status, int total,
+  String? contentRange, Map<String, String> headers, Uri uri,
+});
 
 class HikerHttp {
   static Uri? url(Object? value, [Uri? base]) {
@@ -75,6 +78,7 @@ class HikerHttp {
     Duration timeout = const Duration(seconds: 12),
     int maxBytes = HikerRuleImport.maxBytes,
     Uri? localOrigin,
+    bool Function(Uri)? allowUri,
   }) async {
     final response = await _load(
       uri,
@@ -84,6 +88,7 @@ class HikerHttp {
       timeout,
       maxBytes,
       localOrigin,
+      allowUri: allowUri,
     );
     final contentType = response.contentType;
     final charset = contentType?.charset?.toLowerCase();
@@ -101,6 +106,27 @@ class HikerHttp {
     }
   }
 
+  static Future<Map<String, dynamic>> request(
+    Uri uri, {
+    required bool Function(Uri) allowUri,
+    String method = 'GET',
+    Map<String, String> headers = const {},
+    String? body,
+  }) async {
+    final response = await _load(uri, method, headers, body,
+        const Duration(seconds: 9), 2 * 1024 * 1024, null,
+        allowUri: allowUri, acceptErrors: true);
+    return {
+      'status': response.status,
+      'statusCode': response.status,
+      'body': utf8.decode(response.bytes, allowMalformed: true),
+      'bodyBase64': base64Encode(response.bytes),
+      'headers': response.headers,
+      'url': response.uri.toString(),
+      'finalUrl': response.uri.toString(),
+    };
+  }
+
   static Future<Uint8List> readBytes(
     Uri uri, {
     String method = 'GET',
@@ -109,7 +135,9 @@ class HikerHttp {
     Duration timeout = const Duration(seconds: 12),
     int maxBytes = HikerRuleImport.maxBytes,
     Uri? localOrigin,
-  }) async => (await _load(uri, method, headers, body, timeout, maxBytes, localOrigin)).bytes;
+    bool Function(Uri)? allowUri,
+  }) async => (await _load(uri, method, headers, body, timeout, maxBytes,
+    localOrigin, allowUri: allowUri)).bytes;
 
   static Future<({Uint8List bytes, int total})> readRange(Uri uri, int start, int end,
       {Map<String, String> requestHeaders = const {}}) async {
@@ -144,8 +172,10 @@ class HikerHttp {
     String? body,
     Duration timeout,
     int maxBytes,
-    Uri? localOrigin,
-  ) async {
+    Uri? localOrigin, {
+    bool Function(Uri)? allowUri,
+    bool acceptErrors = false,
+  }) async {
     final client = HttpClient()..connectionTimeout = timeout;
     client.findProxy = (_) => 'DIRECT';
     client.connectionFactory = (target, _, _) async {
@@ -165,6 +195,8 @@ class HikerHttp {
         headers,
         body,
         maxBytes,
+        allowUri: allowUri,
+        acceptErrors: acceptErrors,
       ).timeout(timeout);
     } finally {
       client.close(force: true);
@@ -266,11 +298,14 @@ class HikerHttp {
     String method,
     Map<String, String> headers,
     String? body,
-    int maxBytes,
-  ) async {
+    int maxBytes, {
+    bool Function(Uri)? allowUri,
+    bool acceptErrors = false,
+  }) async {
     var uri = target;
     for (var hop = 0; hop <= 4; hop++) {
       if (url(uri.toString()) == null) throw const FormatException('规则跳转地址无效');
+      if (allowUri?.call(uri) == false) throw const FormatException('插件未声明该网络域名');
       final request = await client.openUrl(method, uri);
       request.followRedirects = false;
       headers.forEach(request.headers.set);
@@ -300,7 +335,7 @@ class HikerHttp {
         uri = next;
         continue;
       }
-      if (response.statusCode >= 400) {
+      if (response.statusCode >= 400 && !acceptErrors) {
         throw HttpException('HTTP ${response.statusCode}');
       }
       final bytes = BytesBuilder(copy: false);
@@ -312,8 +347,13 @@ class HikerHttp {
       }
       final range = response.headers.value(HttpHeaders.contentRangeHeader);
       final total = int.tryParse(range?.split('/').last ?? '') ?? response.contentLength;
+      final responseHeaders = <String, String>{};
+      response.headers.forEach((key, values) {
+        if (key != 'set-cookie') responseHeaders[key] = values.join(', ');
+      });
       return (bytes: bytes.takeBytes(), contentType: response.headers.contentType,
-        status: response.statusCode, total: total, contentRange: range);
+        status: response.statusCode, total: total, contentRange: range,
+        headers: responseHeaders, uri: uri);
     }
     throw const FormatException('规则地址跳转次数过多');
   }

@@ -39,11 +39,17 @@ android {
 
     buildTypes {
         release {
+            proguardFiles("proguard-rules.pro")
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+dependencies {
+    // Match video_player_android 2.8.15 from pubspec.lock.
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
 }
 
 flutter {
