@@ -585,6 +585,58 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('episode picker changes episode inline and restores fullscreen', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+      'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+      (_) async => const StandardMessageCodec().encodeMessage([null]),
+    );
+    final requested = <int>[];
+    await tester.pumpWidget(ProviderScope(child: MaterialApp(home: PlayPage(
+      title: '选集测试', videoUrl: 'https://fixture.test/episode.mp4', isLive: false,
+      episodeTitles: const ['第 1 集', '第 2 集', '第 3 集'],
+      resolveEpisode: (index) async {
+        requested.add(index);
+        return (url: Uri.parse('https://fixture.test/episode.mp4'), headers: const <String, String>{});
+      },
+    ))));
+    await tester.pump();
+    video.ready(0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选集'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第 3 集'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    video.ready(1);
+    await tester.pumpAndSettle();
+    expect(requested, [2]);
+    final inline = tester.widget<Chewie>(find.byType(Chewie)).controller;
+    inline.enterFullScreen();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选集'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第 1 集'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    video.ready(2);
+    await tester.pumpAndSettle();
+    final fullscreen = tester.widget<ChewieControllerProvider>(find.byType(ChewieControllerProvider)).controller;
+    expect(fullscreen.isFullScreen, isTrue);
+    expect(requested, [2, 0]);
+    video.complete(2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    video.ready(3);
+    await tester.pumpAndSettle();
+    expect(requested, [2, 0, 1]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.windows]) {
     testWidgets('source episodes advance once and respect the switch on $platform', (tester) async {
       debugDefaultTargetPlatformOverride = platform;

@@ -20,6 +20,7 @@ class ZenVideoControls extends ConsumerStatefulWidget {
   final VoidCallback onExitFullScreen;
   final VoidCallback? onAdBlockingToggle;
   final VoidCallback? onNextEpisode;
+  final VoidCallback? onChooseEpisode;
   final bool hasNextEpisode;
   final SkipConfig skipConfig;
   final Function(SkipConfig)? onSkipConfigChange;
@@ -41,6 +42,7 @@ class ZenVideoControls extends ConsumerStatefulWidget {
     required this.onExitFullScreen,
     this.onAdBlockingToggle,
     this.onNextEpisode,
+    this.onChooseEpisode,
     this.hasNextEpisode = false,
     required this.skipConfig,
     this.onSkipConfigChange,
@@ -99,6 +101,10 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   @override
   void initState() {
     super.initState();
+    if (widget.onChooseEpisode != null) {
+      _displayToggles = true;
+      _startHideTimer();
+    }
     _localSkipConfig = widget.skipConfig;
     _lastVolume = widget.initialVolume;
     if (ref.read(androidTvProvider).value == true) {
@@ -704,7 +710,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             const SizedBox(height: 8),
             if (!_isLocked)
               LayoutBuilder(builder: (context, constraints) {
-                final compact = constraints.maxWidth < 280;
+                final compact = constraints.maxWidth < (widget.onChooseEpisode == null ? 280 : 360);
                 final actions = [
                   if (_videoPlayerController != null) _buildPlayPause(_videoPlayerController!),
                   if (widget.hasNextEpisode && widget.onNextEpisode != null)
@@ -720,6 +726,16 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                         _displayToggles = true;
                       });
                     }),
+                  if (widget.onChooseEpisode case final choose?)
+                    TextButton(
+                      onPressed: choose,
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(48, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                      ),
+                      child: const Text('选集'),
+                    ),
                   _buildIconBtn(
                     _chewieController?.isFullScreen == true
                         ? LucideIcons.shrink

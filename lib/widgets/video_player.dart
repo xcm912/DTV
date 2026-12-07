@@ -39,6 +39,11 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final Function(SkipConfig)? onSkipConfigChange;
   final VoidCallback? onNextEpisode;
   final bool hasNextEpisode;
+  final List<String> episodeTitles;
+  final int episodeIndex;
+  final ValueChanged<int>? onEpisodeSelected;
+  final bool startFullscreen;
+  final ValueChanged<bool>? onFullscreenChanged;
   final Function(Duration position, Duration duration, {bool isFinal})?
   onProgress;
   final VoidCallback? onEnded;
@@ -68,6 +73,11 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.onSkipConfigChange,
     this.onNextEpisode,
     this.hasNextEpisode = false,
+    this.episodeTitles = const [],
+    this.episodeIndex = 0,
+    this.onEpisodeSelected,
+    this.startFullscreen = false,
+    this.onFullscreenChanged,
     this.onProgress,
     this.onEnded,
     this.onRetry,
@@ -86,6 +96,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   final _openingControllers = <VideoPlayerController, Completer<void>>{};
   ChewieController? _chewieController;
   ModalRoute<void>? _fullScreenRoute;
+  bool _restoreFullscreen = false;
   bool _isInitializing = false;
   bool _isDisposed = false;
   int _requestId = 0;
@@ -112,6 +123,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   @override
   void initState() {
     super.initState();
+    _restoreFullscreen = widget.startFullscreen;
     WidgetsBinding.instance.addObserver(this);
     WakelockPlus.enable();
     _initializePlayer();
@@ -131,6 +143,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   void didUpdateWidget(EchoVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url ||
+        oldWidget.episodeIndex != widget.episodeIndex ||
         oldWidget.isLive != widget.isLive ||
         oldWidget.isCms != widget.isCms ||
         oldWidget.probeTvBoxMedia != widget.probeTvBoxMedia ||
@@ -154,6 +167,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     // Let Chewie finish closing its own route before disposing its controllers.
     final route = _fullScreenRoute;
+    _restoreFullscreen = _restoreFullscreen || route?.isCurrent == true;
     if (route != null) {
       _closeFullScreen(route);
       await route.completed;
@@ -378,7 +392,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             ref.read(playerVolumeProvider.notifier).setVolume(vol);
           },
           hasNextEpisode: widget.hasNextEpisode,
-          onNextEpisode: widget.onNextEpisode,
+          onNextEpisode: widget.onNextEpisode == null ? null : () => widget.onNextEpisode?.call(),
+          onChooseEpisode: widget.episodeTitles.length > 1 && widget.onEpisodeSelected != null
+              ? () => _chooseEpisode() : null,
           enhancedGestures: widget.enhancedGestures,
           enhancedSettings: widget.enhancedSettings,
           onPictureInPicture: () => _startPictureInPicture(controller),
@@ -394,6 +410,15 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           backgroundColor: Colors.white.withValues(alpha: 0.1),
         ),
       );
+      if (_restoreFullscreen) {
+        final chewie = _chewieController!;
+        _restoreFullscreen = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (isCurrent() && _chewieController == chewie && ModalRoute.of(context)?.isCurrent == true) {
+            chewie.enterFullScreen();
+          }
+        });
+      }
     } catch (e) {
       debugPrint('EchoVideoPlayer error: $e');
       final fallback = widget.resolvePlaybackFallback;
@@ -537,9 +562,13 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final route = ModalRoute.of<void>(context)!;
     if (!identical(_fullScreenRoute, route)) {
       _fullScreenRoute = route;
+      widget.onFullscreenChanged?.call(true);
       unawaited(
         route.completed.then((_) {
-          if (identical(_fullScreenRoute, route)) _fullScreenRoute = null;
+          if (identical(_fullScreenRoute, route)) {
+            _fullScreenRoute = null;
+            if (mounted) widget.onFullscreenChanged?.call(false);
+          }
         }),
       );
     }
@@ -558,6 +587,47 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             child: player,
           )
         : player;
+  }
+
+  Future<void> _chooseEpisode() async {
+    if (!mounted || widget.episodeTitles.length < 2) return;
+    final player = _videoController;
+    final host = _fullScreenRoute?.subtreeContext ?? context;
+    final titles = widget.episodeTitles;
+    final current = widget.episodeIndex;
+    final selected = await showModalBottomSheet<int>(
+      context: host,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: .72,
+        child: Column(
+          children: [
+            const Padding(padding: EdgeInsets.all(16), child: Text('选集')),
+            Expanded(child: GridView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 145, mainAxisExtent: 48,
+                mainAxisSpacing: 8, crossAxisSpacing: 8,
+              ),
+              itemCount: titles.length,
+              itemBuilder: (context, index) => OutlinedButton(
+                autofocus: index == current,
+                onPressed: () => Navigator.pop(context, index),
+                style: index == current ? OutlinedButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+                ) : null,
+                child: Text(titles[index].trim().isEmpty ? '第 ${index + 1} 集' : titles[index],
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            )),
+          ],
+        ),
+      ),
+    );
+    if (mounted && player == _videoController && selected != null && selected != current) {
+      widget.onEpisodeSelected?.call(selected);
+    }
   }
 
   Widget _enhancedBody(ChewieController chewie, {bool fullscreen = false}) {

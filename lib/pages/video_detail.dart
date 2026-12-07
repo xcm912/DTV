@@ -60,6 +60,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Future<TvBoxPlayback>? _tvBoxPlayback;
   PlayGroup? get _selectedLine => _currentSource?.playGroups[_lineIndex];
   int _currentEpisodeIndex = 0;
+  bool _playerFullscreen = false, _restoreEpisodeFullscreen = false;
   Size? _videoSize;
   final _failedPlaybackUrls = <String>{};
   double? _initialResumePosition;
@@ -564,6 +565,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final group = _selectedLine;
     if (group == null || group.urls.isEmpty) return;
     setState(() {
+      _restoreEpisodeFullscreen = _playerFullscreen;
+      _playerFullscreen = false;
       final episode = index >= 0 && index < group.urls.length ? index : 0;
       if (group.urls[_currentEpisodeIndex] != group.urls[episode]) _videoSize = null;
       _failedPlaybackUrls.clear();
@@ -959,6 +962,21 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         },
         hasNextEpisode: hasNext,
         onNextEpisode: hasNext ? next : null,
+        episodeTitles: group.titles,
+        episodeIndex: episode,
+        onEpisodeSelected: (index) {
+          if (_currentSource == source && _selectedLine?.name == group.name &&
+              _currentEpisodeIndex == episode && _tvBoxPlayback == resolution) {
+            _handlePlayAction(index);
+          }
+        },
+        startFullscreen: _restoreEpisodeFullscreen,
+        onFullscreenChanged: (value) {
+          if (_currentEpisodeIndex == episode && _tvBoxPlayback == resolution) {
+            _playerFullscreen = value;
+            if (value) _restoreEpisodeFullscreen = false;
+          }
+        },
         onProgress: (pos, dur, {isFinal = false}) {
           if (_currentSource == source && _selectedLine?.name == group.name && _currentEpisodeIndex == episode) {
             _savePlayRecord(pos, dur, isFinal: isFinal);

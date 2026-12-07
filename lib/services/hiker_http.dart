@@ -44,6 +44,11 @@ class HikerHttp {
         !(b[0] == 203 && b[1] == 0 && b[2] == 113);
   }
 
+  static bool _fakeDnsAddress(InternetAddress address) {
+    final bytes = address.rawAddress;
+    return bytes.length == 4 && bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19);
+  }
+
   static final _headerName = RegExp(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
   static final _invalidValue = RegExp(r'[\x00-\x1F\x7F]');
   static const _transportHeaders = {
@@ -211,12 +216,20 @@ class HikerHttp {
     final client = HttpClient()..connectionTimeout = timeout;
     client.findProxy = (_) => 'DIRECT';
     client.connectionFactory = (target, _, _) async {
-      final addresses = await InternetAddress.lookup(
-        target.host,
-      ).timeout(timeout);
+      final List<InternetAddress> addresses;
+      try {
+        addresses = await InternetAddress.lookup(target.host).timeout(timeout);
+      } on SocketException {
+        throw const FormatException('站点域名解析失败，请检查当前网络或代理的 DNS 设置');
+      }
       final allowed = addresses.where((address) => _publicAddress(address) ||
           localOrigin != null && target.origin == localOrigin.origin).toList();
-      if (allowed.isEmpty) throw const FormatException('规则地址须为公网 HTTP(S) 地址');
+      if (allowed.isEmpty) {
+        if (InternetAddress.tryParse(target.host) == null && addresses.any(_fakeDnsAddress)) {
+          throw const FormatException('站点被代理 DNS 解析成虚拟 IP，请对该站启用真实 IP DNS（Real-IP）后重试');
+        }
+        throw const FormatException('规则地址须为公网 HTTP(S) 地址');
+      }
       return _connect(target, allowed, timeout);
     };
     try {
@@ -247,81 +260,70 @@ class HikerHttp {
     );
     if (alternate > 1) addresses.insert(1, addresses.removeAt(alternate));
 
-    ConnectionTask<Socket>? pending;
-    Socket? socket;
-    var cancelled = false;
+    final result = Completer<Socket>();
+    final tasks = <int, ConnectionTask<Socket>>{};
+    final sockets = <int, Socket>{};
+    var next = 0;
+    var active = 0;
+    Timer? stagger;
+    late final Timer deadline;
 
-    Future<Socket> open(InternetAddress address, Duration limit) async {
-      final clock = Stopwatch()..start();
-      final task = await Socket.startConnect(address, target.port);
-      pending = task;
-      if (cancelled) task.cancel();
-      var expired = false;
-      socket = await task.socket
-          .then((connected) {
-            if (cancelled || expired) {
-              connected.destroy();
-              throw const SocketException('连接已关闭');
-            }
-            return connected;
-          })
-          .timeout(
-            limit - clock.elapsed,
-            onTimeout: () {
-              expired = true;
-              task.cancel();
-              throw TimeoutException('连接超时', limit);
-            },
-          );
-      if (target.scheme == 'https') {
-        // Keep SNI and certificate validation bound to the original hostname.
-        socket = await SecureSocket.secure(socket!, host: target.host)
-            .then((secured) {
-              if (cancelled || expired) {
-                secured.destroy();
-                throw const SocketException('连接已关闭');
-              }
-              return secured;
-            })
-            .timeout(
-              limit - clock.elapsed,
-              onTimeout: () {
-                expired = true;
-                throw TimeoutException('HTTPS 握手超时', limit);
-              },
-            );
+    void stop({int? winner}) {
+      deadline.cancel();
+      stagger?.cancel();
+      for (final entry in tasks.entries) {
+        if (entry.key != winner) entry.value.cancel();
       }
-      return socket!;
+      for (final entry in sockets.entries) {
+        if (entry.key != winner) entry.value.destroy();
+      }
     }
 
-    Future<Socket> connect() async {
-      final clock = Stopwatch()..start();
-      for (final (index, address) in addresses.indexed) {
-        final remaining = timeout - clock.elapsed;
-        if (cancelled || remaining <= Duration.zero) break;
-        final limit = index == addresses.length - 1
-            ? remaining
-            : remaining ~/ 2;
-        try {
-          return await open(address, limit);
-        } catch (error) {
-          socket?.destroy();
-          socket = null;
-          if (index == addresses.length - 1 ||
-              error is! SocketException &&
-                  error is! TlsException &&
-                  error is! TimeoutException) {
-            rethrow;
-          }
+    Future<void> attempt() async {
+      if (result.isCompleted || active >= 2 || next == addresses.length) return;
+      final index = next++;
+      active++;
+      try {
+        final task = await Socket.startConnect(addresses[index], target.port);
+        tasks[index] = task;
+        if (result.isCompleted) task.cancel();
+        final plain = await task.socket;
+        sockets[index] = plain;
+        if (result.isCompleted) return;
+        // TLS still validates the original hostname on every candidate.
+        final connected = target.scheme == 'https'
+            ? await SecureSocket.secure(plain, host: target.host) : plain;
+        sockets[index] = connected;
+        if (result.isCompleted) return;
+        result.complete(connected);
+        stop(winner: index);
+        sockets.remove(index);
+      } catch (error, stack) {
+        if (!result.isCompleted && active == 1 && next == addresses.length) {
+          result.completeError(error, stack);
+          stop();
         }
+      } finally {
+        tasks.remove(index);
+        sockets.remove(index)?.destroy();
+        active--;
+        if (!result.isCompleted) unawaited(attempt());
       }
-      throw TimeoutException('连接超时', timeout);
     }
 
-    return ConnectionTask.fromSocket(connect(), () {
-      cancelled = true;
-      pending?.cancel();
-      socket?.destroy();
+    deadline = Timer(timeout, () {
+      if (result.isCompleted) return;
+      result.completeError(TimeoutException('连接超时', timeout));
+      stop();
+    });
+    unawaited(attempt());
+    if (addresses.length > 1) {
+      stagger = Timer(const Duration(milliseconds: 250), () => unawaited(attempt()));
+    }
+    return ConnectionTask.fromSocket(result.future, () {
+      if (result.isCompleted) return;
+      result.completeError(const SocketException('连接已关闭'));
+      stop();
     });
   }
 

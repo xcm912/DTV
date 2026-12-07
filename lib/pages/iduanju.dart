@@ -388,6 +388,8 @@ class _SubscriptionPageState extends ConsumerState<_SubscriptionPage> {
   }
 }
 
+typedef _CatalogRequest = ({String action, String id, int page, String? cursor});
+
 class _PluginPage extends ConsumerStatefulWidget {
   const _PluginPage({required this.plugin, this.detailId, this.detailTitle, this.musicGroup});
   final IduanJuPlugin plugin;
@@ -408,6 +410,10 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
   int _generation = 0;
   int _chapterPage = 1;
   String? _chapterCursor;
+  String? _musicCursor;
+  List<_CatalogRequest> _catalogQueue = [];
+  bool _retryCatalogPage = false;
+  static const _catalogPageSize = 30;
   bool _moreChapters = false, _loadingChapters = false;
   bool get _music => _plugin.type == 'music';
   Map<String, String> get _musicSections => {
@@ -437,36 +443,18 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
         await _loadMusic(generation, page, next, refresh);
         return;
       }
-      final action = widget.detailId != null ? 'detail'
-          : _keyword.isNotEmpty ? 'search' : _category.isNotEmpty ? 'category' : 'home';
+      if (widget.detailId == null) {
+        await _loadCatalog(generation, next: next, refresh: refresh);
+        return;
+      }
       IduanJuObject result = {};
-      if (_plugin.supports(action) || action == 'detail') {
-        if (action == 'detail' && !_plugin.supports('detail') &&
-            const {'live','music'}.contains(_plugin.type)) {
+      if (!_plugin.supports('detail') && _plugin.type == 'live') {
           final title = widget.detailTitle ?? _plugin.name;
           result = {'title':title,'lines':[{'name':title,'episodes':[
             {'id':widget.detailId,'name':title},
           ]}]};
-        } else {
-          final args = {
-            'id': widget.detailId ?? _category, 'keyword': _keyword, 'page': page,
-            'filters': const <String, String>{},
-          };
-          result = const {'home', 'category'}.contains(action)
-              ? await _service.browse(_plugin, action, args, refresh: refresh)
-              : await _service.call(_plugin, action, args);
-        }
-      }
-      final categories = idjRows(result['categories']);
-      var items = idjRows(result['items']);
-      if (action == 'home' && items.isEmpty && categories.isNotEmpty && _plugin.supports('category')) {
-        final category = idjText(categories.first['id']);
-        final first = await _service.browse(_plugin, 'category',
-          {'id':category,'keyword':'','page':1,'filters':const <String, String>{}}, refresh: refresh);
-        if (!mounted || generation != _generation) return;
-        _category = category;
-        result = {...result, 'items':first['items'], 'hasMore':first['hasMore']};
-        items = idjRows(result['items']);
+      } else {
+        result = await _service.call(_plugin, 'detail', {'id': widget.detailId});
       }
       var favorite = false;
       if (widget.detailId != null) {
@@ -483,17 +471,91 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
       }
       if (!mounted || generation != _generation) return;
       setState(() {
-        if (categories.isNotEmpty) _categories = categories;
         _result = result;
-        _items = next ? [..._items, ...items] : items;
-        _page = page;
-        _more = result['hasMore'] == true;
         _favorite = favorite;
       });
     } catch (error) {
       if (mounted && generation == _generation) setState(() => _error = _failure(error));
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);
+    }
+  }
+
+  List<IduanJuObject> _uniqueCatalogItems(List<IduanJuObject> existing, Object? rows) {
+    final seen = existing.map((item) => idjText(item['id'])).toSet();
+    return [
+      for (final row in idjRows(rows))
+        if (idjText(row['id']) case final id when id.isNotEmpty && seen.add(id)) row,
+    ];
+  }
+
+  _CatalogRequest? _nextCatalogRequest(_CatalogRequest used, IduanJuObject result, int added,
+      {bool infer = true}) {
+    if (added == 0 || result['hasMore'] == false) return null;
+    final cursor = idjText(result['nextCursor'] ?? result['next_cursor']);
+    if (cursor.isNotEmpty && cursor != used.cursor) {
+      return (action: used.action, id: used.id, page: used.page + 1, cursor: cursor);
+    }
+    final page = int.tryParse(idjText(result['nextPage'] ?? result['next_page']));
+    if (page != null && page > used.page) {
+      return (action: used.action, id: used.id, page: page, cursor: null);
+    }
+    final pages = int.tryParse(idjText(result['totalPages'] ?? result['pageCount']));
+    if (pages != null && used.page >= pages) return null;
+    if (result['hasMore'] == true || pages != null || infer && used.cursor == null) {
+      return (action: used.action, id: used.id, page: used.page + 1, cursor: null);
+    }
+    return null;
+  }
+
+  Future<void> _loadCatalog(int generation, {required bool next, required bool refresh}) async {
+    if (!next) {
+      final action = _keyword.isNotEmpty ? 'search' : _category.isNotEmpty ? 'category' : 'home';
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _items = [];
+        _catalogQueue = _plugin.supports(action) ? [(action: action, id: _category, page: 1, cursor: null)] : [];
+        _more = false;
+        _retryCatalogPage = false;
+      });
+    }
+    final keyword = _keyword;
+    final target = next ? _items.length + 1 : _catalogPageSize;
+    for (var count = 0; count < 3 && _items.length < target && _catalogQueue.isNotEmpty; count++) {
+      if (!mounted || generation != _generation) return;
+      final request = _catalogQueue.first;
+      final args = {
+        'id': request.id, 'keyword': keyword, 'page': request.page,
+        'limit': _catalogPageSize, 'pageSize': _catalogPageSize,
+        'filters': const <String, String>{},
+        if (request.cursor != null) 'cursor': request.cursor,
+      };
+      _retryCatalogPage = true;
+      final result = request.action == 'search'
+          ? await _service.call(_plugin, request.action, args)
+          : await _service.browse(_plugin, request.action, args, refresh: refresh);
+      if (!mounted || generation != _generation) return;
+      final categories = idjRows(result['categories']);
+      final added = _uniqueCatalogItems(_items, result['items']);
+      final initialHome = request.action == 'home' && request.page == 1;
+      final following = _nextCatalogRequest(request, result, added.length,
+        infer: request.action != 'home' || categories.isEmpty && _categories.isEmpty);
+      setState(() {
+        _retryCatalogPage = false;
+        _catalogQueue.removeAt(0);
+        if (following != null) _catalogQueue.insert(0, following);
+        if (categories.isNotEmpty) _categories = categories;
+        if (initialHome && _plugin.supports('category')) {
+          final seen = <String>{};
+          _catalogQueue.addAll([
+            for (final category in categories)
+              if (idjText(category['id']) case final id when id.isNotEmpty && seen.add(id))
+                (action: 'category', id: id, page: 1, cursor: null),
+          ]);
+        }
+        _items = [..._items, ...added];
+        _more = _catalogQueue.isNotEmpty;
+      });
     }
   }
 
@@ -509,18 +571,25 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
       result = {'title': group['name'], 'items': tracks};
     } else {
       final action = _keyword.isEmpty ? _musicSection : 'search';
-      final args = {'keyword': _keyword, 'page': page, 'limit': action == 'search' ? 25 : 12};
+      final args = {'keyword': _keyword, 'page': page, 'limit': _catalogPageSize,
+        'pageSize': _catalogPageSize, if (next && _musicCursor != null) 'cursor': _musicCursor};
       result = !_plugin.supports(action) ? const {} :
           action == 'search' ? await _service.call(_plugin, action, args) :
           await _service.browse(_plugin, action, args, refresh: refresh);
     }
     if (!mounted || generation != _generation) return;
-    final rows = idjRows(result['items'] ?? result['tracks']);
+    final base = next ? _items : const <IduanJuObject>[];
+    final rows = _uniqueCatalogItems(base, result['items'] ?? result['tracks']);
+    final follow = group == null ? _nextCatalogRequest(
+      (action: _keyword.isEmpty ? _musicSection : 'search', id: '', page: page,
+        cursor: next ? _musicCursor : null), result, rows.length, infer: _keyword.isNotEmpty,
+    ) : null;
     setState(() {
       _result = result;
-      _items = next ? [..._items, ...rows] : rows;
-      _page = page;
-      _more = rows.isNotEmpty && result['hasMore'] == true;
+      _items = [...base, ...rows];
+      _page = (follow?.page ?? page + 1) - 1;
+      _musicCursor = follow?.cursor;
+      _more = follow != null;
     });
   }
 
@@ -829,7 +898,8 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
                   )),
               ])),
             if (_busy) const LinearProgressIndicator(),
-            if (_error != null) _ErrorRow(_error!,retry:() => _load(refresh: true)),
+            if (_error != null) _ErrorRow(_error!,
+              retry: () => _load(next: _retryCatalogPage, refresh: true)),
             if (detail && idjText(_result['desc']).isNotEmpty) Text(idjText(_result['desc'])),
             if (chapters.isNotEmpty)
               Padding(padding: const EdgeInsets.symmetric(vertical:12), child: FilledButton.icon(

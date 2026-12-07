@@ -61,6 +61,8 @@ class _PlayPageState extends ConsumerState<PlayPage> {
   int _playbackAttempt = 0;
   bool _autoPlay = true;
   bool _reloading = false;
+  bool _fullscreen = false, _restoreFullscreen = false;
+  int? _finishedAttempt;
   String? _reloadError;
   Timer? _sleepTimer;
   int _sleepMinutes = 0;
@@ -98,6 +100,8 @@ class _PlayPageState extends ConsumerState<PlayPage> {
       return;
     }
     setState(() {
+      _restoreFullscreen = _fullscreen;
+      _fullscreen = false;
       _episode = index;
       _playbackAttempt++;
       _reloading = true;
@@ -173,7 +177,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                         initialPosition: widget.resumeEpisode?.call(current),
                         onProgress: widget.onEpisodeProgress == null || widget.isLive
                             ? null : (position, duration, {isFinal = false}) {
-                          if (position.inSeconds > 0 &&
+                          if (_finishedAttempt != attempt && position.inSeconds > 0 &&
                               (isFinal || position.inSeconds % 10 == 0)) {
                             widget.onEpisodeProgress!(current, position.inSeconds.toDouble());
                           }
@@ -184,9 +188,21 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                             : (url) => widget.resolveEpisodeFallback!(current, url),
                         hasNextEpisode: _hasNext,
                         onNextEpisode: _hasNext ? () => _next(current, attempt) : null,
-                        onEnded: _autoPlay && _hasNext ? () {
+                        episodeTitles: widget.episodeTitles,
+                        episodeIndex: current,
+                        onEpisodeSelected: widget.resolveEpisode == null ? null : _loadEpisode,
+                        startFullscreen: _restoreFullscreen,
+                        onFullscreenChanged: (value) {
+                          if (attempt == _playbackAttempt) {
+                            _fullscreen = value;
+                            if (value) _restoreFullscreen = false;
+                          }
+                        },
+                        onEnded: widget.isLive || widget.episodeTitles.isEmpty ? null : () {
+                          _finishedAttempt = attempt;
+                          widget.onEpisodeProgress?.call(current, 0);
                           if (_autoPlay) _next(current, attempt);
-                        } : null,
+                        },
                         referer:
                             widget.isLive && widget.videoUrl.startsWith('http')
                             ? Uri.parse(widget.videoUrl).origin
