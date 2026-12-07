@@ -82,6 +82,21 @@ Android 电视使用带 Leanback 启动入口的 APK。构建工作流校验 APK
 flutter run
 ```
 
+### 猫爪 JS 源（1.1.6）
+
+打开「设置 → 增强功能 → 猫爪js源」，导入猫爪协议的 `.js` 单文件源。默认启用后，可直接在首页搜索中检索该源资源；也可点「进入」浏览分类、筛选、分页并选择线路播放。支持重命名、停用、删除和 JSON 源配置。导入校验在本地完成，上游网站暂不可用时仍可保存源。
+
+Android、iOS、Windows 构建会准备并随应用提供 Node.js 和源依赖。构建机器先安装 Node.js 22.21.1（含 npm），然后按平台运行：
+
+```bash
+python scripts/prepare_catpaw.py --android
+# 或 --windows / --ios；iOS 构建脚本会自动调用。
+```
+
+脚本通过锁文件安装依赖、核对 Node 下载的 SHA256，并生成 `assets/catpaw/runtime.zip`。Android 使用 NodeMobile 18.20.4，Windows 使用 Node.js 22.21.1。首次运行会把依赖解压到应用私有目录，源缓存与配置分别保存。下载的原生 SDK 和 `node_modules` 不放入源码包，由构建脚本准备。
+
+猫爪搜索使用独立并发队列，较慢或失败的其他源不会挡住已经返回的结果。搜索只有影片 ID 的结果也能打开详情；停用或删除源后再次搜索不会包含该源。上游超时、403、空媒体地址仍取决于对应网站，实际验证结果见 [1.1.6 验证记录](VALIDATION-1.1.6.md)。
+
 ---
 
 ## 📜 开源协议

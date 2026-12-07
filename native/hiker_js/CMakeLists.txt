@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.15)
 project(dtv_hiker_js LANGUAGES C)
+if(ANDROID)
+  add_subdirectory(../catpaw "${CMAKE_CURRENT_BINARY_DIR}/catpaw")
+endif()
 
 set(QUICKJS_DIR quickjs-0.12.1)
 add_library(dtv_hiker_js SHARED
@@ -31,3 +34,4 @@ if(NOT WIN32)
   find_package(Threads REQUIRED)
   target_link_libraries(dtv_hiker_js PRIVATE Threads::Threads m)
 endif()
+

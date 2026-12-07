@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/site.dart';
 import '../models/movie.dart';
 import '../services/tvbox_service.dart';
+import '../services/catpaw_service.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/enhanced_source_ui.dart';
@@ -14,6 +15,7 @@ import 'hiker.dart';
 import 'iduanju.dart';
 import 'play.dart';
 import 'web_sources.dart';
+import 'catpaw.dart';
 
 class EnhancedSourcesPage extends StatelessWidget {
   const EnhancedSourcesPage({super.key});
@@ -41,6 +43,13 @@ class EnhancedSourcesPage extends StatelessWidget {
           subtitle: const Text('影视、短剧与电台，随时探索'),
           trailing: const Icon(LucideIcons.chevronRight),
           onTap: () => _open(context, const HikerSourcesPage()),
+        )),
+        Card(child: ListTile(
+          leading: const SourceIcon(icon: LucideIcons.fileCode, palette: SourcePalette.tvBox),
+          title: const Text('猫爪js源'),
+          subtitle: const Text('导入 JS 影视源，搜索、分类与播放'),
+          trailing: const Icon(LucideIcons.chevronRight),
+          onTap: () => _open(context, const CatPawSourcesPage()),
         )),
         Card(child: ListTile(
           leading: const SourceIcon(icon: LucideIcons.package, palette: SourcePalette.iduanju),
@@ -268,14 +277,16 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
 }
 
 class TvBoxBrowsePage extends ConsumerStatefulWidget {
-  const TvBoxBrowsePage({super.key, required this.source});
+  const TvBoxBrowsePage({super.key, required this.source, this.catPaw = false});
   final TvBoxSource source;
+  final bool catPaw;
 
   @override
   ConsumerState<TvBoxBrowsePage> createState() => _TvBoxBrowsePageState();
 }
 
 class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
+  TvBoxService get _service => widget.catPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
   final _query = TextEditingController();
   final _filters = <String, String>{};
   Map<String, dynamic>? _home;
@@ -302,7 +313,7 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
 
   Future<void> _load(int page) async {
     final request = ++_request;
-    final service = ref.read(tvBoxServiceProvider);
+    final service = _service;
     final source = widget.source;
     setState(() {
       _loading = true;
@@ -321,7 +332,7 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
               true,
               Map.of(_filters),
             ])
-          : await service.browse(source, 'recommend');
+          : widget.catPaw ? home : await service.browse(source, 'recommend');
       if (!mounted || request != _request) return;
       final items = service.videos(source, data);
       final count = int.tryParse(data['pagecount']?.toString() ?? '');
@@ -475,7 +486,7 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
                       subtitle: item.year ?? '',
                       onTap: () => _open(
                         context,
-                        TvBoxVideoPage(source: widget.source, video: item),
+                        TvBoxVideoPage(source: widget.source, video: item, catPaw: widget.catPaw),
                       ),
                     );
                   },
@@ -508,15 +519,17 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
 }
 
 class TvBoxVideoPage extends ConsumerStatefulWidget {
-  const TvBoxVideoPage({super.key, required this.source, required this.video});
+  const TvBoxVideoPage({super.key, required this.source, required this.video, this.catPaw = false});
   final TvBoxSource source;
   final VideoDetail video;
+  final bool catPaw;
 
   @override
   ConsumerState<TvBoxVideoPage> createState() => _TvBoxVideoPageState();
 }
 
 class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
+  TvBoxService get _service => widget.catPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
   late Future<VideoDetail> _detail;
   int _lineIndex = 0;
   bool _resolving = false;
@@ -528,12 +541,12 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
   }
 
   Future<VideoDetail> _loadDetail() =>
-      ref.read(tvBoxServiceProvider).detail(widget.source, widget.video);
+      _service.detail(widget.source, widget.video);
 
   Future<void> _play(PlayGroup group, int index) async {
     setState(() => _resolving = true);
     try {
-      final service = ref.read(tvBoxServiceProvider);
+      final service = _service;
       Future<TvBoxPlayback> resolve(int episode) =>
           service.resolve(widget.source, group.name, group.urls[episode]);
       final playback = await resolve(index);

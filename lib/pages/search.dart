@@ -8,6 +8,7 @@ import '../services/cms_service.dart';
 import '../services/video_result_grouping.dart';
 import '../services/config_service.dart';
 import '../services/hiker_service.dart';
+import '../services/catpaw_service.dart';
 import '../services/tvbox_service.dart';
 import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
@@ -46,6 +47,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     super.initState();
     _loadHistory();
     unawaited(ref.read(tvBoxServiceProvider).warmUp());
+    unawaited(ref.read(catPawServiceProvider).warmUp());
     _controller.addListener(() {
       if (_controller.text.isEmpty && _isSearching) {
         _searchRequest++;
@@ -128,11 +130,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final tvBoxService = ref.read(tvBoxServiceProvider);
     final hikerService = ref.read(hikerServiceProvider);
     final webService = ref.read(webSourceServiceProvider);
-    final (sites, stations, miniPrograms, web) = await (
-      configService.getSites(),
-      tvBoxService.sources(),
-      HikerService.supported ? hikerService.sources() : Future.value(<HikerSource>[]),
-      webService.sources(),
+    final catPawService = ref.read(catPawServiceProvider);
+    final (sites, stations, miniPrograms, web, cats) = await (
+      configService.getSites().catchError((Object _) => <SiteConfig>[]),
+      tvBoxService.sources().catchError((Object _) => <TvBoxSource>[]),
+      HikerService.supported ? hikerService.sources().catchError((Object _) => <HikerSource>[]) : Future.value(<HikerSource>[]),
+      webService.sources().catchError((Object _) => <WebSource>[]),
+      catPawService.sources().catchError((Object _) => <CatPawSource>[]),
     ).wait;
     if (!mounted || request != _searchRequest) return;
     final activeSites = sites.where((s) => !s.disabled).toList();
@@ -140,7 +144,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final hikerSources = miniPrograms.where((source) => source.enabled).toList();
 
     final websites = web.where((source) => source.enabled);
-    if (activeSites.isEmpty && tvBoxSources.isEmpty && hikerSources.isEmpty && websites.isEmpty) {
+    final catSources = cats.where((source) => source.enabled);
+    if (activeSites.isEmpty && tvBoxSources.isEmpty && hikerSources.isEmpty && websites.isEmpty && catSources.isEmpty) {
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -155,6 +160,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       publishTogether: true,
       extraSources: [
         for (final source in tvBoxSources) () => tvBoxService.search(source, searchText),
+      ],
+      catPawSources: [
+        for (final source in catSources) () => catPawService.search(source, searchText),
       ],
       miniProgramSources: [
         for (final source in hikerSources) () => hikerService.search(source, searchText),
@@ -212,6 +220,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       }
     }
     ref.listen(tvBoxSourcesProvider, refresh<TvBoxSource>);
+    ref.listen(catPawSourcesProvider, refresh<CatPawSource>);
     ref.listen(hikerSourcesProvider, refresh<HikerSource>);
     ref.listen(webSourcesProvider, refresh<WebSource>);
     final theme = Theme.of(context);

@@ -59,12 +59,14 @@ class VideoDetail {
   final String? desc;
   final String? typeName;
   final bool isTvBox;
+  final bool isCatPaw;
   final bool isHiker;
   final bool isWebSource;
   final SiteConfig? cmsSite;
 
-  bool get needsSourceDetail => isTvBox || isHiker || isWebSource;
+  bool get needsSourceDetail => isTvBox || isCatPaw || isHiker || isWebSource;
   String get sourceIdentity {
+    if (isCatPaw) return 'catpaw:$source';
     if (isHiker) return 'hiker:$source';
     if (isTvBox) return 'tvbox:$source';
     if (isWebSource) return 'web:$source';
@@ -82,6 +84,7 @@ class VideoDetail {
     this.desc,
     this.typeName,
     this.isTvBox = false,
+    this.isCatPaw = false,
     this.isHiker = false,
     this.isWebSource = false,
     this.cmsSite,

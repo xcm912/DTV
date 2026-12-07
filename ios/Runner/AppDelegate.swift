@@ -1,4 +1,5 @@
 import Flutter
+import dtv_catpaw_node
 import UIKit
 import WebKit
 import AVKit
@@ -14,6 +15,9 @@ import AVFoundation
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
+    if let registrar = registrar(forPlugin: "DTVCatPawNode") {
+      DtvCatPawNode.register(with: registrar)
+    }
     if let registrar = registrar(forPlugin: "DTVIduanJuCookies") {
       let channel = FlutterMethodChannel(name: "dtv/iduanju_cookies", binaryMessenger: registrar.messenger())
       channel.setMethodCallHandler { call, result in

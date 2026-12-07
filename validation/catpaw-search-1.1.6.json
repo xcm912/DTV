@@ -1,0 +1,64 @@
+[
+  {
+    "file": "一起看TV_猫爪JS.js",
+    "source": "一起看TV",
+    "import": "passed",
+    "query": "斗罗大陆",
+    "results": 109,
+    "titles": [
+      "斗罗大陆Ⅱ绝世唐门",
+      "斗罗大陆5重生唐三",
+      "斗罗大陆剧场版 剑道尘心"
+    ]
+  },
+  {
+    "file": "动漫共和国.js",
+    "source": "「直」动漫共和国",
+    "import": "passed",
+    "query": "斗罗大陆",
+    "results": 7,
+    "titles": [
+      "斗罗大陆",
+      "斗罗大陆2绝世唐门",
+      "斗罗大陆剧场版 剑道尘心"
+    ]
+  },
+  {
+    "file": "动漫巴士.js",
+    "source": "「直」动漫巴士",
+    "import": "passed",
+    "query": "斗罗大陆",
+    "error": "FormatException: timeout of 10000ms exceeded"
+  },
+  {
+    "file": "橘子.js",
+    "source": "「直」橘汁",
+    "import": "passed",
+    "query": "斗罗大陆",
+    "results": 24,
+    "titles": [
+      "斗罗大陆第二季绝世唐门",
+      "斗罗大陆",
+      "斗罗大陆剧场剑道尘心"
+    ]
+  },
+  {
+    "file": "瓜子.js",
+    "source": "「直」瓜子",
+    "import": "passed",
+    "query": "斗罗大陆",
+    "results": 36,
+    "titles": [
+      "斗罗大陆",
+      "斗罗大陆电视剧真人版",
+      "斗罗大陆解说版"
+    ]
+  },
+  {
+    "file": "麦田影视_自动选站_猫爪JS.js",
+    "source": "麦田影视 · 自动选站",
+    "import": "passed",
+    "query": "斗罗大陆",
+    "error": "FormatException: 发布页候选站点均不可用"
+  }
+]

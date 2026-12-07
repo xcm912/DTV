@@ -14,6 +14,7 @@ import '../providers/history_provider.dart';
 import '../services/video_quality_service.dart';
 import '../services/source_optimizer_service.dart';
 import '../services/tvbox_service.dart';
+import '../services/catpaw_service.dart';
 import '../services/hiker_service.dart';
 import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
@@ -50,6 +51,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   // 核心数据
   final List<VideoDetail> _availableSources = [];
   final Map<String, TvBoxSource> _tvBoxSources = {};
+  final Map<String, CatPawSource> _catPawSources = {};
   final _webSources = <String, WebSource>{};
   final _hikerSources = <String, HikerSource>{};
   final _hikerDetails = <VideoDetail, HikerDetail>{};
@@ -150,20 +152,24 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final tvBox = ref.read(tvBoxServiceProvider);
     final web = ref.read(webSourceServiceProvider);
     final hiker = ref.read(hikerServiceProvider);
+    final catPaw = ref.read(catPawServiceProvider);
     unawaited(_loadMetadata());
 
     final cmsSites = configService.getSites().catchError((Object _) => <SiteConfig>[]);
     final stations = tvBox.sources().catchError((Object _) => <TvBoxSource>[]);
     final websites = web.sources().catchError((Object _) => <WebSource>[]);
     final programs = hiker.sources().catchError((Object _) => <HikerSource>[]);
+    final cats = catPaw.sources().catchError((Object _) => <CatPawSource>[]);
     final sites = (await cmsSites).where((site) => !site.disabled);
     final tvBoxSources = (await stations).where((source) => source.enabled);
     final webSources = (await websites).where((source) => source.enabled);
     final hikerSources = (await programs).where((source) => source.enabled);
+    final catSources = (await cats).where((source) => source.enabled);
     if (!mounted) return;
     _tvBoxSources.addEntries(tvBoxSources.map((source) => MapEntry(source.id, source)));
     _webSources.addEntries(webSources.map((source) => MapEntry(source.id, source)));
     _hikerSources.addEntries(hikerSources.map((source) => MapEntry(source.id, source)));
+    _catPawSources.addEntries(catSources.map((source) => MapEntry(source.id, source)));
 
     final title = _normalizeTitle(widget.subject.title);
     await for (final results in cmsService.searchAllStream(
@@ -172,6 +178,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       extraSources: [
         for (final source in tvBoxSources)
           () => tvBox.search(source, widget.subject.title),
+      ],
+      catPawSources: [
+        for (final source in catSources)
+          () => catPaw.search(source, widget.subject.title),
       ],
       miniProgramSources: [
         for (final source in hikerSources)
@@ -195,7 +205,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (!mounted) return;
     setState(() {
       _isSearching = false;
-      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && _webSources.isEmpty && _hikerSources.isEmpty;
+      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && _webSources.isEmpty && _hikerSources.isEmpty && _catPawSources.isEmpty;
       if (_availableSources.isEmpty) {
         _loadingMessage = _noSitesConfigured ? '未配置有效视频源' : '未搜到可用资源';
       }
@@ -206,7 +216,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Future<void> _loadSelectedResults() async {
     final preferred = widget.preferredSource;
     final candidates = {...widget.searchResults, if (preferred != null) preferred};
-    final (stations, websites, programs) = await (
+    final (stations, websites, programs, cats) = await (
       candidates.any((video) => video.isTvBox)
           ? ref.read(tvBoxServiceProvider).sources().catchError((Object _) => <TvBoxSource>[])
           : Future.value(<TvBoxSource>[]),
@@ -216,6 +226,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       candidates.any((video) => video.isHiker)
           ? ref.read(hikerServiceProvider).sources().catchError((Object _) => <HikerSource>[])
           : Future.value(<HikerSource>[]),
+      candidates.any((video) => video.isCatPaw)
+          ? ref.read(catPawServiceProvider).sources().catchError((Object _) => <CatPawSource>[])
+          : Future.value(<CatPawSource>[]),
     ).wait;
     if (!mounted) return;
     _tvBoxSources.addEntries(stations.where((source) => source.enabled)
@@ -224,9 +237,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         .map((source) => MapEntry(source.id, source)));
     _hikerSources.addEntries(programs.where((source) => source.enabled)
         .map((source) => MapEntry(source.id, source)));
+    _catPawSources.addEntries(cats.where((source) => source.enabled)
+        .map((source) => MapEntry(source.id, source)));
 
     final available = candidates.where(
       (video) => (!video.isTvBox || _tvBoxSources.containsKey(video.source)) &&
+          (!video.isCatPaw || _catPawSources.containsKey(video.source)) &&
           (!video.isWebSource || _webSources.containsKey(video.source)) &&
           (!video.isHiker || _hikerSources.containsKey(video.source)),
     ).toList();
@@ -249,14 +265,15 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   static String _normalizeTitle(String title) =>
       title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
 
-  Future<void> _addNewStations(List<TvBoxSource> stations) async {
+  Future<void> _addNewStations(List<TvBoxSource> stations, {bool catPaw = false}) async {
+    final Map<String, TvBoxSource> sourceMap = catPaw ? _catPawSources : _tvBoxSources;
     final additions = stations.where((station) =>
-        station.enabled && !_tvBoxSources.containsKey(station.id)).toList();
+        station.enabled && !sourceMap.containsKey(station.id)).toList();
     if (additions.isEmpty) return;
-    final service = ref.read(tvBoxServiceProvider);
+    final TvBoxService service = catPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
     final title = _normalizeTitle(widget.subject.title);
     for (final station in additions) {
-      _tvBoxSources[station.id] = station;
+      sourceMap[station.id] = station;
     }
     await Future.wait(additions.map((station) async {
       try {
@@ -270,8 +287,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               (year == null || year.isEmpty || video.year == null || video.year!.isEmpty || video.year == year);
         }));
       } catch (_) {
-        if (mounted && identical(_tvBoxSources[station.id], station)) {
-          _tvBoxSources.remove(station.id);
+        if (mounted && identical(sourceMap[station.id], station)) {
+          sourceMap.remove(station.id);
         }
       }
     }));
@@ -480,7 +497,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         }
       });
     }
-    if (video.isTvBox) return _getTvBoxDetail(video);
+    if (video.isTvBox || video.isCatPaw) return _getTvBoxDetail(video);
     if (!video.isWebSource || video.playGroups.isNotEmpty) return Future.value(video);
     final source = _webSources[video.source];
     if (source == null) throw const FormatException('此网页源已停用或删除');
@@ -511,10 +528,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Future<VideoDetail> _getTvBoxDetail(VideoDetail video) async {
-    final station = _tvBoxSources[video.source];
-    if (station == null) throw const FormatException('此 TVBox 站源已停用或删除');
+    final station = video.isCatPaw ? _catPawSources[video.source] : _tvBoxSources[video.source];
+    if (station == null) throw const FormatException('此站源已停用或删除');
+    final TvBoxService service = video.isCatPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
     final pending = _tvBoxDetails.putIfAbsent(
-      video, () => ref.read(tvBoxServiceProvider).detail(station, video),
+      video, () => service.detail(station, video),
     );
     try {
       final result = await pending;
@@ -526,7 +544,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         id: video.id, title: result.title, poster: result.poster,
         playGroups: result.playGroups, source: video.source,
         sourceName: video.sourceName, year: result.year ?? video.year,
-        desc: result.desc, typeName: result.typeName, isTvBox: true,
+        desc: result.desc, typeName: result.typeName, isTvBox: video.isTvBox, isCatPaw: video.isCatPaw,
       );
       final index = _availableSources.indexOf(video);
       if (mounted && index >= 0 && !identical(_availableSources[index], detail)) {
@@ -553,9 +571,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       if (source == null) throw const FormatException('此网页源已停用或删除');
       return ref.read(webSourceServiceProvider).playback(source, group.urls[episode]);
     }
-    final station = _tvBoxSources[video.source];
-    if (station == null) throw const FormatException('此 TVBox 站源已停用或删除');
-    return ref.read(tvBoxServiceProvider).resolve(
+    final station = video.isCatPaw ? _catPawSources[video.source] : _tvBoxSources[video.source];
+    if (station == null) throw const FormatException('此站源已停用或删除');
+    final TvBoxService service = video.isCatPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
+    return service.resolve(
       station, group.name, group.urls[episode],
     );
   }
@@ -783,6 +802,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           unawaited(_addNewStations(next.value));
         }
       });
+      ref.listen(catPawSourcesProvider, (previous, next) {
+        if (previous?.hasValue == true && next is AsyncData<List<CatPawSource>>) {
+          unawaited(_addNewStations(next.value, catPaw: true));
+        }
+      });
     }
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
@@ -939,10 +963,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             ? () => _tryNextCmsLine(source, group, episode)
             : null,
         onRetry: _needsPlaybackResolution(source) ? () => _handlePlayAction(episode) : null,
-        resolvePlaybackFallback: source.isTvBox ? (url) async {
-          final station = _tvBoxSources[source.source];
+        resolvePlaybackFallback: source.isTvBox || source.isCatPaw ? (url) async {
+          final station = source.isCatPaw ? _catPawSources[source.source] : _tvBoxSources[source.source];
           if (station == null) return null;
-          return ref.read(tvBoxServiceProvider).resolveAlternative(
+          final TvBoxService service = source.isCatPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
+          return service.resolveAlternative(
             station, group.name, group.urls[episode], url,
           );
         } : source.isHiker ? (url) async {

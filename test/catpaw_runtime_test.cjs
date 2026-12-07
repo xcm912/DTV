@@ -1,0 +1,107 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { startManager } = require('../nodejs/catpaw/server.cjs');
+
+const fixture = `module.exports = {
+ meta: {key:'fixture',name:'猫爪验证源',type:3}, api: async app => {
+ app.post('/init', async req => {await app.db.push('/config',req.body.ext,true);return {};});
+ app.post('/home', async () => ({class:[{type_id:'1',type_name:'电影'}],filters:{'1':[{key:'year',name:'年份',value:[{n:'2026',v:'2026'}]}]},list:[{vod_id:'v1',vod_name:'验证电影'}]}));
+ app.post('/category', async req => ({page:Number(req.body.page),pagecount:3,list:[{vod_id:'v'+req.body.page,vod_name:req.body.filters.year}]}));
+ app.post('/search', async req => ({page:req.body.page,pagecount:2,list:[{vod_id:'search',vod_name:req.body.wd}]}));
+ app.post('/detail', async req => ({list:[{vod_id:req.body.id,vod_name:'验证电影',vod_play_from:'高清$$$备用',vod_play_url:'第1集$ep1#第2集$ep2$$$正片$alt'}]}));
+ app.post('/play', async req => ({parse:0,url:app.address().url+req.server.prefix+'/proxy/master.m3u8',header:{Referer:'https://fixture.test/'},episode:req.body.id}));
+ app.get('/proxy/master.m3u8',async(req,reply)=>reply.type('application/vnd.apple.mpegurl').send('#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=128000\\nmedia.m3u8\\n'));
+ app.get('/proxy/media.m3u8',async(req,reply)=>reply.type('application/vnd.apple.mpegurl').send('#EXTM3U\\n#EXT-X-TARGETDURATION:10\\n#EXT-X-KEY:METHOD=AES-128,URI="key"\\n#EXTINF:10,\\nsegment.ts\\n#EXT-X-ENDLIST\\n'));
+ app.get('/proxy/key',async(req,reply)=>reply.type('application/octet-stream').send(Buffer.alloc(16,5)));
+ app.get('/proxy/segment.ts',async(req,reply)=>{const data=Buffer.alloc(188,0x47);if(req.headers.range){reply.code(206).header('Content-Range','bytes 0-15/188');return reply.send(data.subarray(0,16));}return reply.send(data);});
+ app.get('/status',async()=>({config:await app.db.getObjectDefault('/config',{}),prefix:app.prefix}));
+ }};`;
+
+async function setup(t, options = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dtv-catpaw-test-'));
+  const manager = await startManager({ root, ...options });
+  t.after(async () => { await manager.app.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const headers = { 'x-dtv-token': manager.token, 'content-type': 'application/json' };
+  function add(code) {
+    const id = crypto.createHash('sha256').update(code).digest('hex');
+    fs.writeFileSync(path.join(root, id + '.js'), code); return id;
+  }
+  async function request(route, payload) {
+    const response = await fetch(manager.origin + route, { method: 'POST', headers, body: JSON.stringify(payload) });
+    return { status: response.status, data: await response.json() };
+  }
+  const id = add(fixture);
+  const call = (operation, body = {}, config = {}) => request('/call', { id, operation, body, config });
+  return { manager, headers, add, request, call, id };
+}
+
+test('CatPaw routes preserve config, categories, filters, page, search and detail', async t => {
+  const env = await setup(t);
+  const loaded = await env.request('/validate', { id: env.id, config: { site:'https://fixture.test' } });
+  assert.equal(loaded.status, 200); assert.equal(loaded.data.meta.name, '猫爪验证源');
+  const home = await env.call('home'); assert.equal(home.data.class[0].type_name, '电影');
+  const category = await env.call('category', { id:'1',page:2,filters:{year:'2026'} });
+  assert.equal(category.data.page, 2); assert.equal(category.data.list[0].vod_name, '2026');
+  const search = await env.call('search', { wd:'猫爪',page:2 }); assert.equal(search.data.list[0].vod_name, '猫爪');
+  const detail = await env.call('detail', { id:'v1' }); assert.match(detail.data.list[0].vod_play_url, /ep1/);
+  const status = await env.call('status', {}, { cookie:'session=123' }); assert.equal(status.data.config.cookie, 'session=123');
+  await env.request('/forget', { id:env.id });
+  const again = await env.call('status', {}, { cookie:'session=123' }); assert.equal(again.data.config.cookie, 'session=123');
+});
+
+test('native proxy origin and prefix keep master, media, AES key and Range accessible', async t => {
+  const env = await setup(t);
+  const play = await env.call('play', { flag:'高清', id:'ep2' });
+  assert.equal(play.data.episode, 'ep2'); assert.equal(play.data.header.Referer, 'https://fixture.test/');
+  const master = new URL(play.data.url);
+  assert.equal(master.hostname, '127.0.0.1'); assert.match(master.pathname, /\/source\/[a-f0-9]{64}\/proxy\/master/);
+  const playlist = await (await fetch(master)).text(); assert.match(playlist, /media.m3u8/);
+  const media = new URL('media.m3u8', master); assert.match(await (await fetch(media)).text(), /URI="key"/);
+  assert.equal((await (await fetch(new URL('key', media))).arrayBuffer()).byteLength, 16);
+  const segment = await fetch(new URL('segment.ts', media), { headers:{Range:'bytes=0-15'} });
+  assert.equal(segment.status, 206); assert.equal((await segment.arrayBuffer()).byteLength, 16);
+});
+
+test('invalid module, missing dependency and hung source cannot stop other sources', async t => {
+  const env = await setup(t, { initTimeout:1500, callTimeout:500 });
+  for (const code of ['module.exports={};', 'require("not-installed-catpaw-dependency");', 'while(true){}']) {
+    const failed = await env.request('/validate', { id:env.add(code) }); assert.equal(failed.status, 500);
+  }
+  const hung = env.add(fixture.replace("app.post('/home', async () =>", "app.post('/home', async () => {while(true){};return").replace("list:[{vod_id:'v1',vod_name:'验证电影'}]}));", "list:[{vod_id:'v1',vod_name:'验证电影'}]});});"));
+  const timeout = await env.request('/call', { id:hung, operation:'home' }); assert.equal(timeout.status, 500);
+  assert.equal((await env.call('search',{wd:'仍可搜索'})).data.list[0].vod_name, '仍可搜索');
+});
+
+test('manager rejects unauthorized calls and path traversal identifiers', async t => {
+  const env = await setup(t);
+  const denied = await fetch(env.manager.origin + '/health'); assert.equal(denied.status, 401);
+  assert.equal((await env.request('/validate', {id:'../escape'})).status, 500);
+});
+
+test('source import does not depend on an online init endpoint', async t => {
+  const env = await setup(t);
+  const id = env.add(fixture.replace("await app.db.push('/config',req.body.ext,true);return {};", "throw Error('上游暂不可用');"));
+  const validated = await env.request('/validate', { id });
+  assert.equal(validated.status, 200);
+  assert.equal(validated.data.meta.name, '猫爪验证源');
+  const initialized = await env.request('/call', { id, operation:'search', body:{wd:'电影'} });
+  assert.equal(initialized.status, 500);
+  assert.match(initialized.data.message, /上游暂不可用/);
+  assert.equal((await env.call('search', { wd:'其他源仍可搜索' })).data.list[0].vod_name, '其他源仍可搜索');
+});
+
+test('concurrent searches share one initialized source worker', async t => {
+  const env = await setup(t);
+  const id = env.add(fixture.replace("await app.db.push('/config',req.body.ext,true);return {};", "await new Promise(resolve=>setTimeout(resolve,150));await app.db.push('/config',req.body.ext,true);return {};"));
+  const results = await Promise.all(Array.from({length:6}, (_,index) =>
+    env.request('/call', { id, operation:'search', body:{wd:'电影'+index} })));
+  assert.ok(results.every(result => result.status === 200));
+  assert.deepEqual(results.map(result => result.data.list[0].vod_name), ['电影0','电影1','电影2','电影3','电影4','电影5']);
+  const health = await (await fetch(env.manager.origin + '/health', {headers:env.headers})).json();
+  assert.equal(health.workers, 1);
+});

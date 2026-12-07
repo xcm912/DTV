@@ -275,6 +275,7 @@ class CmsService {
     List<SiteConfig> sites,
     String query, {
     List<Future<List<VideoDetail>> Function()> extraSources = const [],
+    List<Future<List<VideoDetail>> Function()> catPawSources = const [],
     List<Future<List<VideoDetail>> Function()> miniProgramSources = const [],
     List<Future<List<VideoDetail>> Function()> webSources = const [],
     bool publishTogether = true,
@@ -300,7 +301,7 @@ class CmsService {
                 : null,
           ),
     ]);
-    if (catalogs.isEmpty && extraSources.isEmpty && miniProgramSources.isEmpty && webSources.isEmpty) {
+    if (catalogs.isEmpty && extraSources.isEmpty && catPawSources.isEmpty && miniProgramSources.isEmpty && webSources.isEmpty) {
       yield [];
       return;
     }
@@ -372,11 +373,13 @@ class CmsService {
       if (publishTogether) ...[
         runPool(catalogs, catalogs.length),
         runPool(extraSources, 16),
+        runPool(catPawSources, 6),
         runPool(miniProgramSources, 12),
         runPool(webSources, 6),
       ] else ...[
         runPool(catalogs, catalogs.length),
         runPool(extraSources, 16),
+        runPool(catPawSources, 6),
         runPool(miniProgramSources, 12),
         runPool(webSources, 6),
       ],

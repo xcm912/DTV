@@ -11,6 +11,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 xcodebuild -version
 flutter --version
 flutter pub get --enforce-lockfile
+python3 scripts/prepare_catpaw.py --ios
 flutter test --no-pub
 
 # Keep the staging paths available to CocoaPods and to both Xcode builds.
@@ -91,6 +92,9 @@ test ! -e "$app/embedded.mobileprovision"
 test ! -e "$app/_CodeSignature/CodeResources"
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
 xcrun lipo "$app/$executable" -verify_arch arm64
+test -f "$app/Frameworks/NodeMobile.framework/NodeMobile"
+xcrun lipo "$app/Frameworks/NodeMobile.framework/NodeMobile" -verify_arch arm64
+test -f "$app/Frameworks/App.framework/flutter_assets/assets/catpaw/runtime.zip"
 python_entry=$(find "$app" -path '*/python.bundle/app/main.py' -print -quit)
 test -n "$python_entry"
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")

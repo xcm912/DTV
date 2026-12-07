@@ -1,0 +1,52 @@
+[
+  {
+    "file": "一起看TV_猫爪JS.js",
+    "import": "passed",
+    "detail": {
+      "title": "泥面人",
+      "lines": 51
+    },
+    "media": {
+      "status": 200,
+      "type": "application/vnd.apple.mpegurl",
+      "bytes": 65205,
+      "hls": true
+    },
+    "decoder": {
+      "decoded": true,
+      "seconds": 1.02,
+      "width": 1920,
+      "height": 1080
+    },
+    "search": {
+      "query": "泥面人",
+      "videos": 2
+    },
+    "searchError": null
+  },
+  {
+    "file": "动漫共和国.js",
+    "import": "passed",
+    "detail": {
+      "title": "恋爱与选举与巧克力",
+      "lines": 1
+    },
+    "media": {
+      "status": 206,
+      "type": "application/vnd.apple.mpegurl; charset=utf-8",
+      "bytes": 14000,
+      "hls": true
+    },
+    "decoder": {
+      "decoded": true,
+      "seconds": 1.01,
+      "width": 1920,
+      "height": 1080
+    },
+    "search": {
+      "query": "恋爱与选举与巧克力",
+      "videos": 1
+    },
+    "searchError": null
+  }
+]

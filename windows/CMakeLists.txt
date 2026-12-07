@@ -73,6 +73,11 @@ endif()
 
 set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/data")
 set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
+set(CATPAW_NODE "${CMAKE_CURRENT_SOURCE_DIR}/../build/catpaw-node/node-v22.21.1-win-x64/node.exe")
+if(NOT EXISTS "${CATPAW_NODE}")
+  message(FATAL_ERROR "Run python scripts/prepare_catpaw.py --windows before building DTV")
+endif()
+install(FILES "${CATPAW_NODE}" DESTINATION "${CMAKE_INSTALL_PREFIX}/catpaw" COMPONENT Runtime)
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
@@ -110,3 +115,4 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
