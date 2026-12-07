@@ -18,6 +18,7 @@ import '../providers/settings_provider.dart';
 import '../services/hiker_http.dart';
 import '../services/iduanju_service.dart';
 import '../services/iduanju_device.dart';
+import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../widgets/enhanced_source_ui.dart';
 import '../widgets/iduanju_video.dart';
@@ -388,10 +389,11 @@ class _SubscriptionPageState extends ConsumerState<_SubscriptionPage> {
 }
 
 class _PluginPage extends ConsumerStatefulWidget {
-  const _PluginPage({required this.plugin, this.detailId, this.detailTitle});
+  const _PluginPage({required this.plugin, this.detailId, this.detailTitle, this.musicGroup});
   final IduanJuPlugin plugin;
   final String? detailId;
   final String? detailTitle;
+  final IduanJuObject? musicGroup;
   @override
   ConsumerState<_PluginPage> createState() => _PluginPageState();
 }
@@ -407,6 +409,14 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
   int _chapterPage = 1;
   String? _chapterCursor;
   bool _moreChapters = false, _loadingChapters = false;
+  bool get _music => _plugin.type == 'music';
+  Map<String, String> get _musicSections => {
+    if (_plugin.supports('playlists')) 'playlists': '推荐歌单',
+    if (_plugin.supports('charts')) 'charts': '排行榜',
+    if (_plugin.supports('daily')) 'daily': '每日推荐',
+    if (_plugin.supports('home')) 'home': '推荐',
+  };
+  late String _musicSection = _musicSections.keys.firstOrNull ?? '';
 
   IduanJuService get _service => ref.read(iduanjuServiceProvider);
   IduanJuPlugin get _plugin => widget.plugin;
@@ -418,11 +428,15 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
     _load();
   }
 
-  Future<void> _load({bool next = false}) async {
+  Future<void> _load({bool next = false, bool refresh = false}) async {
     final generation = ++_generation;
     final page = next ? _page + 1 : 1;
     setState(() { _busy = true; _error = null; });
     try {
+      if (_music) {
+        await _loadMusic(generation, page, next, refresh);
+        return;
+      }
       final action = widget.detailId != null ? 'detail'
           : _keyword.isNotEmpty ? 'search' : _category.isNotEmpty ? 'category' : 'home';
       IduanJuObject result = {};
@@ -434,17 +448,21 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
             {'id':widget.detailId,'name':title},
           ]}]};
         } else {
-          result = await _service.call(_plugin, action, {
+          final args = {
             'id': widget.detailId ?? _category, 'keyword': _keyword, 'page': page,
             'filters': const <String, String>{},
-          });
+          };
+          result = const {'home', 'category'}.contains(action)
+              ? await _service.browse(_plugin, action, args, refresh: refresh)
+              : await _service.call(_plugin, action, args);
         }
       }
       final categories = idjRows(result['categories']);
       var items = idjRows(result['items']);
       if (action == 'home' && items.isEmpty && categories.isNotEmpty && _plugin.supports('category')) {
         final category = idjText(categories.first['id']);
-        final first = await _service.call(_plugin, 'category', {'id':category,'page':1,'filters':const {}});
+        final first = await _service.browse(_plugin, 'category',
+          {'id':category,'keyword':'','page':1,'filters':const <String, String>{}}, refresh: refresh);
         if (!mounted || generation != _generation) return;
         _category = category;
         result = {...result, 'items':first['items'], 'hasMore':first['hasMore']};
@@ -477,6 +495,33 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _loadMusic(int generation, int page, bool next, bool refresh) async {
+    final group = widget.musicGroup;
+    IduanJuObject result;
+    if (group != null) {
+      var tracks = idjRows(group['tracks']);
+      if (tracks.isEmpty && _plugin.supports('playlistDetail')) {
+        final detail = await _service.browse(_plugin, 'playlistDetail', {'id': group['id']}, refresh: refresh);
+        tracks = idjRows(detail['tracks'] ?? detail['items']);
+      }
+      result = {'title': group['name'], 'items': tracks};
+    } else {
+      final action = _keyword.isEmpty ? _musicSection : 'search';
+      final args = {'keyword': _keyword, 'page': page, 'limit': action == 'search' ? 25 : 12};
+      result = !_plugin.supports(action) ? const {} :
+          action == 'search' ? await _service.call(_plugin, action, args) :
+          await _service.browse(_plugin, action, args, refresh: refresh);
+    }
+    if (!mounted || generation != _generation) return;
+    final rows = idjRows(result['items'] ?? result['tracks']);
+    setState(() {
+      _result = result;
+      _items = next ? [..._items, ...rows] : rows;
+      _page = page;
+      _more = rows.isNotEmpty && result['hasMore'] == true;
+    });
   }
 
   Future<List<IduanJuObject>> _nextChapters() async {
@@ -590,20 +635,48 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
   Future<void> _play(IduanJuObject line, List<IduanJuObject> episodes, int index) async {
     if (_busy) return;
     setState(() { _busy = true; _error = null; });
-    final title = idjText(_result['title']);
-    final id = widget.detailId!;
+    final title = idjText(_result['title']).isNotEmpty ? idjText(_result['title']) : _plugin.name;
+    final id = widget.detailId ?? _plugin.id;
     final prefs = await SharedPreferences.getInstance();
     final service = _service;
     final extras = <int, (Future<List<Danmaku>> Function()?, List<IduanJuSubtitle>)>{};
+    final mediaFormats = <int, LiveMediaFormat>{};
+    final resolved = <int, IduanJuObject>{};
+    final upstreams = <Uri, Uri>{};
     final keys = [for (final episode in episodes)
       'iduanju_play_${_plugin.id}_${sha256.convert(utf8.encode('$id:${episode['id']}'))}'];
     Future<TvBoxPlayback> resolve(int i, [Uri? exclude]) async {
-      final play = await service.call(_plugin, 'play', {
-        'id': id, 'line': idjText(line['name']), 'episodeId': idjText(episodes[i]['id']),
-      });
-      for (final stream in [...idjRows(play['streams']), play]) {
+      final episode = episodes[i];
+      final episodeId = idjText(episode['id']);
+      final play = (exclude == null ? null : resolved[i]) ??
+          (_music && _plugin.media(episode['url']) != null ? episode :
+          await service.call(_plugin, 'play', {
+            'id': _music ? episodeId : id,
+            if (_music) 'quality': 'standard',
+            if (_music && episode['extraHash'] != null) 'extraHash': episode['extraHash'],
+            if (!_music) 'line': idjText(line['name']),
+            if (!_music) 'episodeId': episodeId,
+          }));
+      resolved[i] = play;
+      final candidates = [...idjRows(play['streams']), play];
+      Object? mediaError;
+      for (final stream in candidates) {
         final uri = _plugin.media(stream['url']);
-        if (uri == null || uri == exclude) continue;
+        if (uri == null || uri == (upstreams[exclude] ?? exclude)) continue;
+        final TvBoxPlayback playback;
+        try {
+          playback = await service.openMedia(_plugin, uri, stream, {
+            ...HikerHttp.headers(episode['headers']),
+            ...HikerHttp.headers(play['headers']),
+            ...HikerHttp.headers(stream['headers']),
+          });
+        } catch (error) {
+          mediaError = error;
+          continue;
+        }
+        upstreams[playback.url] = uri;
+        mediaFormats[i] = _music ? LiveMediaFormat.progressive :
+            LivePlaybackService.format(playback.url, idjText(stream['format'] ?? play['format']));
         final raw = stream['danmaku'] ?? play['danmaku'];
         final subtitleRows = idjRows(stream['subtitles'] ?? play['subtitles']);
         extras[i] = (
@@ -626,16 +699,20 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
                    allowUri: _allowsSidecar))),
           ],
         );
-        return (url: uri, headers: HikerHttp.headers(stream['headers']));
+        return playback;
       }
-      throw const FormatException('插件未返回已声明域名上的媒体');
+      if (mediaError is FormatException) throw mediaError;
+      if (mediaError != null) throw const FormatException('短剧线路暂时无法读取，请重试');
+      throw FormatException(_music ? '该歌曲当前没有可用的播放地址，请试试其他歌曲'
+          : '插件未返回已声明域名上的媒体');
     }
     try {
       final first = await resolve(index);
       if (!mounted) return;
       await _open(context, PlayPage(
         title:title, videoUrl:first.url.toString(), httpHeaders:first.headers,
-        isLive:_plugin.type == 'live', probeTvBoxMedia:true,
+        isLive:_plugin.type == 'live', probeTvBoxMedia: !_music,
+        episodeFormat: (episode) => mediaFormats[episode] ?? LiveMediaFormat.unknown,
         enhancedGestures:true,
         enhancedPreferences:prefs,
         episodeDanmaku: (episode) async => await extras[episode]?.$1?.call() ?? const [],
@@ -645,6 +722,9 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
         initialEpisode:index,
         episodeTitles:episodes.map((episode) => idjText(episode['name'] ?? episode['title'])).toList(),
         resolveEpisode:resolve,
+        resolveEpisodeFallback: (episode, failed) async {
+          try { return await resolve(episode, failed); } on FormatException { return null; }
+        },
         resumeEpisode: (index) => prefs.getDouble(keys[index]),
         onEpisodeProgress: (index, position) => prefs.setDouble(keys[index], position),
       ));
@@ -674,6 +754,28 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
     if (id.isNotEmpty) _open(context, _PluginPage(plugin:_plugin, detailId:id, detailTitle:idjText(item['title'])));
   }
 
+  Widget _musicResults() {
+    final groups = widget.musicGroup == null && _keyword.isEmpty &&
+        const {'charts', 'playlists'}.contains(_musicSection);
+    final rows = _items;
+    return SliverList.builder(itemCount: rows.length, itemBuilder: (context, index) {
+      final row = rows[index];
+      final id = idjText(row['id']);
+      final label = idjText(row['title'] ?? row['name']);
+      final subtitle = idjText(row[groups ? 'subtitle' : 'artist']);
+      return ListTile(
+        leading: Icon(groups ? Icons.queue_music : Icons.music_note_outlined),
+        title: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: subtitle.isEmpty ? null : Text(subtitle),
+        trailing: Icon(groups ? Icons.chevron_right : Icons.play_arrow_outlined),
+        onTap: _busy || id.isEmpty ? null : groups
+          ? () => _open(context, _PluginPage(plugin: _plugin, detailId: id,
+              detailTitle: label, musicGroup: row))
+          : () => _play(const {}, rows, index),
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final detail = widget.detailId != null;
@@ -681,9 +783,10 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
     final lines = idjRows(_result['lines']);
     final title = idjText(_result['title']);
     return SourcePageShell(
-      title: title.isEmpty || !detail ? _plugin.name : title, palette: _palette,
+      title: !detail ? _plugin.name : title.isEmpty ? widget.detailTitle ?? _plugin.name : title,
+      palette: _palette,
       actions: [
-        if (detail) IconButton(
+        if (detail && !_music) IconButton(
           tooltip: _favorite ? '取消收藏' : '收藏',
           icon: Icon(_favorite ? Icons.bookmark : Icons.bookmark_border),
           onPressed: () => _toggleFavorite(title),
@@ -695,9 +798,27 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
           children: [
             if (!detail && _plugin.supports('search')) TextField(
               textInputAction: TextInputAction.search,
-              decoration: const InputDecoration(prefixIcon: Icon(Icons.search),hintText:'搜索站源内容'),
-              onSubmitted:(text) { _keyword = text.trim(); _category = ''; _load(); },
+              decoration: InputDecoration(prefixIcon: const Icon(Icons.search),
+                hintText: _music ? '搜索歌曲或歌手' : '搜索站源内容'),
+              onSubmitted: (text) {
+                _keyword = text.trim();
+                _category = '';
+                if (_music) _items = [];
+                _load();
+              },
             ),
+            if (!detail && _music && _musicSections.isNotEmpty)
+              Wrap(spacing: 8, children: [
+                for (final section in _musicSections.entries)
+                  ChoiceChip(label: Text(section.value),
+                    selected: _musicSection == section.key && _keyword.isEmpty,
+                    onSelected: (_) {
+                      _musicSection = section.key;
+                      _keyword = '';
+                      _items = [];
+                      _load();
+                    }),
+              ]),
             if (!detail && _categories.isNotEmpty)
               SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
                 for (final category in [{'id':'','name':'推荐'},..._categories])
@@ -708,19 +829,13 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
                   )),
               ])),
             if (_busy) const LinearProgressIndicator(),
-            if (_error != null) _ErrorRow(_error!,retry:() => _load()),
+            if (_error != null) _ErrorRow(_error!,retry:() => _load(refresh: true)),
             if (detail && idjText(_result['desc']).isNotEmpty) Text(idjText(_result['desc'])),
             if (chapters.isNotEmpty)
               Padding(padding: const EdgeInsets.symmetric(vertical:12), child: FilledButton.icon(
                 onPressed: () => _read(chapters,-1), icon: const Icon(Icons.menu_book),
                 label: const Text('继续阅读'),
               )),
-            for (final (index, chapter) in chapters.take(1000).indexed)
-              ListTile(title:Text(idjText(chapter['name'] ?? chapter['title'])),
-                leading:const Icon(Icons.article_outlined),onTap:()=>_read(chapters,index)),
-            if (_moreChapters)
-              TextButton(onPressed: _loadingChapters ? null : _loadMoreChapters,
-                child: Text(_loadingChapters ? '正在加载章节' : '加载更多章节')),
             for (final line in lines) ...[
               Padding(padding:const EdgeInsets.symmetric(vertical:12),
                 child:Text(idjText(line['name']),style:Theme.of(context).textTheme.titleMedium)),
@@ -732,7 +847,17 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
             ],
           ],
         ))),
-        if (_items.isNotEmpty)
+        if (chapters.isNotEmpty)
+          SliverList.builder(itemCount: chapters.length, itemBuilder: (context, index) {
+            final chapter = chapters[index];
+            return ListTile(title: Text(idjText(chapter['name'] ?? chapter['title'])),
+              leading: const Icon(Icons.article_outlined), onTap: () => _read(chapters, index));
+          }),
+        if (_moreChapters)
+          SliverToBoxAdapter(child: TextButton(onPressed: _loadingChapters ? null : _loadMoreChapters,
+            child: Text(_loadingChapters ? '正在加载章节' : '加载更多章节'))),
+        if (_music && _items.isNotEmpty) _musicResults(),
+        if (!_music && _items.isNotEmpty)
           SliverPadding(padding: const EdgeInsets.symmetric(horizontal:16),
             sliver: SliverGrid.builder(
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -763,7 +888,9 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
         if (_more && !_busy)
           SliverToBoxAdapter(child: Center(child: TextButton(onPressed:()=>_load(next:true),child:const Text('加载更多')))),
         if (!_busy && _error == null && _items.isEmpty && lines.isEmpty && chapters.isEmpty)
-          const SliverToBoxAdapter(child: ListTile(title:Text('暂无内容'))),
+          SliverToBoxAdapter(child: ListTile(title: Text(
+            _music && !detail && _keyword.isEmpty ? '此栏目暂无歌曲，可搜索歌曲或切换栏目' : '暂无内容',
+          ))),
         const SliverPadding(padding:EdgeInsets.only(bottom:20)),
       ]),
     );

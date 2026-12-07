@@ -20,11 +20,19 @@ class HikerMediaProxy {
     if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(hex)) throw const FormatException('短剧媒体参数无效');
     final upstream = HikerHttp.url(utf8.decode(base64Url.decode(base64Url.normalize(params['u'] ?? ''))));
     if (upstream == null) throw const FormatException('短剧媒体地址无效');
-    final key = Uint8List.fromList([for (var i=0;i<hex.length;i+=2) int.parse(hex.substring(i,i+2),radix:16)]);
-    final session = _MediaSession(upstream, key, {
+    return openMp4(upstream, hex, {
       'user-agent': 'com.phoenix.read/73932 (Linux; U; Android 14; zh_CN; tt-ok/3.12.13.20)',
       ...headers,
     });
+  }
+
+  static Future<Uri> openMp4(Uri upstream, String hex, Map<String, String> headers, {
+    bool Function(Uri)? allowUri,
+  }) async {
+    if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(hex)) throw const FormatException('短剧媒体参数无效');
+    if (allowUri?.call(upstream) == false) throw const FormatException('插件未声明该媒体域名');
+    final key = Uint8List.fromList([for (var i=0;i<hex.length;i+=2) int.parse(hex.substring(i,i+2),radix:16)]);
+    final session = _MediaSession(upstream, key, headers, allowUri);
     await session.initialize();
     final server = await (_server ??= _start());
     _sessions.removeWhere((_,value)=>DateTime.now().difference(value.used) > const Duration(hours: 1));
@@ -88,24 +96,28 @@ class HikerMediaProxy {
 }
 
 class _MediaSession {
-  _MediaSession(this.upstream,this.key,this.headers);
+  _MediaSession(this.upstream,this.key,this.headers,this.allowUri);
   final Uri upstream;
   final Uint8List key;
   final Map<String,String> headers;
+  final bool Function(Uri)? allowUri;
   late int size;
   late HikerCencMp4 mp4;
   late Uint8List _head;
   DateTime used = DateTime.now();
 
+  Future<({Uint8List bytes, int total})> _fetch(int start, int end) =>
+      HikerHttp.readRange(upstream, start, end, requestHeaders: headers, allowUri: allowUri);
+
   Future<void> initialize() async {
-    final head = await HikerHttp.readRange(upstream,0,1024*1024-1,requestHeaders:headers);
+    final head = await _fetch(0, 1024*1024-1);
     _head = head.bytes; size = head.total;
     if (size <= 0 || size > 2 * 1024 * 1024 * 1024) throw const FormatException('短剧媒体长度无效');
     var offset = 0;
     while (offset + 8 <= size) {
       final header = offset + 16 <= _head.length
           ? Uint8List.sublistView(_head,offset,offset+16)
-          : (await HikerHttp.readRange(upstream,offset,min(size-1,offset+15),requestHeaders:headers)).bytes;
+          : (await _fetch(offset,min(size-1,offset+15))).bytes;
       var length = HikerCencMp4.u32(header,0);
       if (length == 1) length = HikerCencMp4.u64(header,8);
       if (length == 0) length = size-offset;
@@ -113,7 +125,7 @@ class _MediaSession {
       if (HikerCencMp4.tag(header,4) == 'moov') {
         if (length > 4*1024*1024) throw const FormatException('短剧媒体索引过大');
         final data = offset+length <= _head.length ? Uint8List.sublistView(_head,offset,offset+length)
-          : (await HikerHttp.readRange(upstream,offset,offset+length-1,requestHeaders:headers)).bytes;
+          : (await _fetch(offset,offset+length-1)).bytes;
         mp4 = HikerCencMp4(data,base:offset);
         return;
       }
@@ -124,7 +136,7 @@ class _MediaSession {
 
   Future<Uint8List> range(int start,int end) async {
     final bytes = end < _head.length ? Uint8List.fromList(_head.sublist(start,end+1))
-      : (await HikerHttp.readRange(upstream,start,end,requestHeaders:headers)).bytes;
+      : (await _fetch(start,end)).bytes;
     if (bytes.length != end-start+1) throw const FormatException('短剧媒体分段不完整');
     return _decrypt(mp4,bytes,start,key);
   }

@@ -27,6 +27,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final bool isLive;
   final bool isCms;
   final bool probeTvBoxMedia;
+  final LiveMediaFormat Function()? mediaFormat;
   final double? initialPosition;
   final bool enhancedGestures;
   final IduanJuVideoSettings? enhancedSettings;
@@ -55,6 +56,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.isLive = false,
     this.isCms = false,
     this.probeTvBoxMedia = false,
+    this.mediaFormat,
     this.initialPosition,
     this.enhancedGestures = false,
     this.enhancedSettings,
@@ -198,17 +200,19 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         if (referer?.isNotEmpty == true) 'referer': referer!,
         ...suppliedHeaders,
       };
-      var liveFormat = LiveMediaFormat.unknown;
+      var liveFormat = widget.mediaFormat?.call() ?? LiveMediaFormat.unknown;
       if (isIOS && widget.isLive) {
-        final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
-        if (!isCurrent()) return;
-        uri = route.uri;
-        liveFormat = route.format;
+        if (liveFormat == LiveMediaFormat.unknown) {
+          final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
+          if (!isCurrent()) return;
+          uri = route.uri;
+          liveFormat = route.format;
+        }
         if (liveFormat == LiveMediaFormat.flv) {
           setState(() => _iosFlv = (url: uri, headers: headers));
           return;
         }
-      } else if ((widget.isCms && isAdBlockEnabled ||
+      } else if (liveFormat == LiveMediaFormat.unknown && (widget.isCms && isAdBlockEnabled ||
               !isIOS && widget.probeTvBoxMedia && !isWindows) &&
           !RegExp(r'\.(m3u8?|mp4|m4v|mov|mpd|mkv|webm|flv|ts|avi)$', caseSensitive: false).hasMatch(uri.path)) {
         final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
@@ -293,7 +297,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }
       } catch (_) {
         if (!isCurrent()) return;
-        if (!usingProxy && widget.probeTvBoxMedia && (isIOS || isWindows) &&
+        if (!usingProxy && liveFormat == LiveMediaFormat.unknown &&
+            widget.probeTvBoxMedia && (isIOS || isWindows) &&
             LivePlaybackService.format(uri) == LiveMediaFormat.unknown) {
           // An endpoint may serve HLS without a filename extension.
           final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);

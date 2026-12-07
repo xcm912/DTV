@@ -111,19 +111,48 @@ class HikerHttp {
     required bool Function(Uri) allowUri,
     String method = 'GET',
     Map<String, String> headers = const {},
-    String? body,
+    List<int>? body,
+    String responseType = '',
+    Duration timeout = const Duration(seconds: 9),
+    bool followRedirects = true,
   }) async {
-    final response = await _load(uri, method, headers, body,
-        const Duration(seconds: 9), 2 * 1024 * 1024, null,
-        allowUri: allowUri, acceptErrors: true);
+    final response = await _load(uri, method, headers, null,
+        timeout, 2 * 1024 * 1024, null, requestBytes: body,
+        allowUri: allowUri, acceptErrors: true, followRedirects: followRedirects);
+    return pluginResponse(response.bytes, responseType: responseType,
+        status: response.status, headers: response.headers, uri: response.uri);
+  }
+
+  static Map<String, dynamic> pluginResponse(List<int> bytes, {
+    required String responseType,
+    required int status,
+    required Map<String, String> headers,
+    required Uri uri,
+  }) {
+    final text = responseType == 'base64' ? null : utf8.decode(bytes, allowMalformed: true);
+    Object? body = text;
+    if (responseType == 'base64') {
+      body = base64Encode(bytes);
+    } else if (responseType == 'json') {
+      try {
+        body = text!.trim().isEmpty ? null : jsonDecode(text);
+      } on FormatException {
+        // Keep the real HTTP status available to the plugin for error pages.
+        if (status >= 200 && status < 300) {
+          throw const FormatException('插件接口返回的内容不是有效 JSON');
+        }
+        body = null;
+      }
+    }
     return {
-      'status': response.status,
-      'statusCode': response.status,
-      'body': utf8.decode(response.bytes, allowMalformed: true),
-      'bodyBase64': base64Encode(response.bytes),
-      'headers': response.headers,
-      'url': response.uri.toString(),
-      'finalUrl': response.uri.toString(),
+      'status': status,
+      'statusCode': status,
+      'body': body,
+      if (responseType == '') 'bodyBase64': base64Encode(bytes),
+      if (responseType == 'base64') 'bodyBase64': body,
+      'headers': headers,
+      'url': uri.toString(),
+      'finalUrl': uri.toString(),
     };
   }
 
@@ -140,11 +169,12 @@ class HikerHttp {
     localOrigin, allowUri: allowUri)).bytes;
 
   static Future<({Uint8List bytes, int total})> readRange(Uri uri, int start, int end,
-      {Map<String, String> requestHeaders = const {}}) async {
+      {Map<String, String> requestHeaders = const {}, bool Function(Uri)? allowUri}) async {
     for (var attempt = 0; ; attempt++) {
       try {
         final response = await _load(uri, 'GET', {...requestHeaders, 'range': 'bytes=$start-$end'},
-          null, const Duration(seconds: 20), end - start + 1, null);
+          null, const Duration(seconds: 20), end - start + 1, null,
+          allowUri: allowUri);
         if (response.status != 206) throw const FormatException('媒体服务器不支持分段读取');
         final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(response.contentRange ?? '');
         if (range == null || int.parse(range[1]!) != start ||
@@ -175,6 +205,8 @@ class HikerHttp {
     Uri? localOrigin, {
     bool Function(Uri)? allowUri,
     bool acceptErrors = false,
+    List<int>? requestBytes,
+    bool followRedirects = true,
   }) async {
     final client = HttpClient()..connectionTimeout = timeout;
     client.findProxy = (_) => 'DIRECT';
@@ -193,10 +225,11 @@ class HikerHttp {
         uri,
         method,
         headers,
-        body,
+        requestBytes ?? (body == null ? null : utf8.encode(body)),
         maxBytes,
         allowUri: allowUri,
         acceptErrors: acceptErrors,
+        followRedirects: followRedirects,
       ).timeout(timeout);
     } finally {
       client.close(force: true);
@@ -297,10 +330,11 @@ class HikerHttp {
     Uri target,
     String method,
     Map<String, String> headers,
-    String? body,
+    List<int>? body,
     int maxBytes, {
     bool Function(Uri)? allowUri,
     bool acceptErrors = false,
+    bool followRedirects = true,
   }) async {
     var uri = target;
     for (var hop = 0; hop <= 4; hop++) {
@@ -310,13 +344,12 @@ class HikerHttp {
       request.followRedirects = false;
       headers.forEach(request.headers.set);
       if (body != null) {
-        final encoded = utf8.encode(body);
-        request.contentLength = encoded.length;
-        if (encoded.isNotEmpty) request.add(encoded);
+        request.contentLength = body.length;
+        if (body.isNotEmpty) request.add(body);
       }
       final response = await request.close();
       final location = response.headers.value(HttpHeaders.locationHeader);
-      if (location != null &&
+      if (followRedirects && location != null &&
           const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
         final next = url(location, uri);
         if (next == null) throw const FormatException('规则跳转地址无效');

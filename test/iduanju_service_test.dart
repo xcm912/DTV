@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:echotv/services/hiker_http.dart';
 import 'package:echotv/services/iduanju_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -81,6 +82,19 @@ void main() {
     expect(service.install(plugin),throwsFormatException);
   });
 
+  test('playback media checks declared domains before using plugin metadata', () async {
+    final service = IduanJuService();
+    final plugin = await service.parse(_bundle('export default {};')) as IduanJuPlugin;
+    final uri = Uri.parse('https://cdn.example.test/video.mp4');
+    final media = await service.openMedia(plugin, uri, const {'format': 'mp4'}, const {'referer': 'fixture'});
+    expect(media.url, uri);
+    expect(media.headers, {'referer': 'fixture'});
+    await expectLater(service.openMedia(plugin, Uri.parse('https://outside.test/video.mp4'),
+      const {'format': 'mp4'}, const {}), throwsFormatException);
+    await expectLater(service.openMedia(plugin, uri,
+      const {'format': 'mp4', 'key': 'invalid'}, const {}), throwsFormatException);
+  });
+
   test('async plugin stores state and sandbox denies undeclared HTTP', () async {
     final service = IduanJuService(evaluate:_evaluate);
     final plugin = await service.parse(_bundle('''
@@ -103,6 +117,82 @@ export default {
     expect(home['failure'],contains('未声明'));
     expect(home['globals'],List.filled(4,'undefined'));
     expect((await service.call(plugin,'home'))['count'],2);
+  }, skip: !_hasEngine());
+
+  test('official HTTP contract passes typed JSON, binary payloads and request deadlines', () async {
+    final requested = <String>[];
+    final service = IduanJuService(evaluate: _evaluate, request: (uri, {
+      required allowUri, method = 'GET', headers = const {}, body, responseType = '',
+      timeout = const Duration(seconds: 9), followRedirects = true,
+    }) async {
+      requested.add(uri.path);
+      expect(allowUri(uri), isTrue);
+      if (uri.path == '/chapters') {
+        expect(method, 'GET');
+        expect(timeout, const Duration(milliseconds: 3500));
+        return HikerHttp.pluginResponse(utf8.encode('{"data":{"chapters":["第一章"]}}'),
+          responseType: responseType, status: 200, headers: const {}, uri: uri);
+      }
+      if (uri.path == '/binary') {
+        expect(method, 'POST');
+        expect(body, [0, 255, 128]);
+        expect(followRedirects, isFalse);
+        return HikerHttp.pluginResponse([0, 255, 128],
+          responseType: responseType, status: 200, headers: const {}, uri: uri);
+      }
+      throw StateError('unexpected request: ${uri.path}');
+    });
+    final plugin = await service.parse(_bundle('''
+export default {
+  async detail() {
+    try {
+      const r = await host.http.get("https://example.test/chapters", {responseType:"json",timeout:3500});
+      return {chapters:r.body.data.chapters};
+    } catch (_) {
+      await host.http.get("https://example.test/mirror");
+      return {};
+    }
+  },
+  async play() {
+    const r = await host.http.request({url:"https://example.test/binary",method:"POST",
+      body:"AP+A",bodyType:"base64",responseType:"base64",redirect:"manual"});
+    return {hex:host.codec.base64Decode(r.body,{to:"hex"})};
+  }
+};
+''')) as IduanJuPlugin;
+    expect((await service.call(plugin, 'detail'))['chapters'], ['第一章']);
+    expect((await service.call(plugin, 'play'))['hex'], '00ff80');
+    expect(requested, ['/chapters', '/binary']);
+  }, skip: !_hasEngine());
+
+  test('plugin fallbacks run after a real failure and parallel calls are not duplicated', () async {
+    final calls = <String>[];
+    final service = IduanJuService(evaluate: _evaluate, request: (uri, {
+      required allowUri, method = 'GET', headers = const {}, body, responseType = '',
+      timeout = const Duration(seconds: 9), followRedirects = true,
+    }) async {
+      calls.add(uri.path);
+      if (uri.path == '/unavailable') throw const SocketException('fixture failure');
+      return HikerHttp.pluginResponse(utf8.encode(uri.path),
+        responseType: responseType, status: 200, headers: const {}, uri: uri);
+    });
+    final plugin = await service.parse(_bundle('''
+export default {
+  async home() {
+    let primary;
+    try { primary = await host.http.get("https://example.test/unavailable"); }
+    catch (_) { primary = await host.http.get("https://example.test/secondary"); }
+    const digest = host.crypto.md5(primary.body);
+    const results = await Promise.all(["/a", "/b"].map(path =>
+      host.http.get("https://example.test" + path, {responseType:"text"})));
+    return {digest, results:results.map(r => r.body)};
+  }
+};
+''')) as IduanJuPlugin;
+    final data = await service.call(plugin, 'home');
+    expect(data['digest'], md5.convert(utf8.encode('/secondary')).toString());
+    expect(data['results'], ['/a', '/b']);
+    expect(calls, ['/unavailable', '/secondary', '/a', '/b']);
   }, skip: !_hasEngine());
 
   test('M3U converts into a searchable, playable live plugin', () async {

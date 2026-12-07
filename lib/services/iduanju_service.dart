@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -11,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'hiker_codec.dart';
 import 'hiker_http.dart';
+import 'hiker_media_proxy.dart';
 import 'hiker_runtime.dart';
 
 typedef IduanJuObject = Map<String, dynamic>;
@@ -132,14 +134,27 @@ class IduanJuSubscription {
 final iduanjuServiceProvider = Provider<IduanJuService>((_) => IduanJuService());
 
 class IduanJuService {
-  IduanJuService({Future<String> Function(String)? evaluate}) :
-      _evaluate = evaluate ?? HikerRuntime.evaluateQuickJs;
+  IduanJuService({
+    Future<String> Function(String)? evaluate,
+    Future<Map<String, dynamic>> Function(Uri, {
+      required bool Function(Uri) allowUri, String method,
+      Map<String, String> headers, List<int>? body, String responseType,
+      Duration timeout, bool followRedirects,
+    })? request,
+  }) : _evaluate = evaluate ?? HikerRuntime.evaluateQuickJs,
+       _request = request ?? HikerHttp.request;
 
   static const official = 'https://my-name-is-alan.github.io/idj-plugins/subscription.json';
   static const _pluginsKey = 'iduanju_plugins_v1';
   static const _subscriptionsKey = 'iduanju_subscriptions_v1';
   final Future<String> Function(String) _evaluate;
+  final Future<Map<String, dynamic>> Function(Uri, {
+    required bool Function(Uri) allowUri, String method,
+    Map<String, String> headers, List<int>? body, String responseType,
+    Duration timeout, bool followRedirects,
+  }) _request;
   final _running = <String, Future<void>>{};
+  final _browse = <String, ({DateTime expires, IduanJuObject result})>{};
   Future<void> _writes = Future.value();
 
   Future<List<IduanJuPlugin>> plugins() async {
@@ -304,6 +319,41 @@ export default {
     return next;
   }
 
+  Future<IduanJuObject> browse(IduanJuPlugin plugin, String action, IduanJuObject args, {
+    bool refresh = false,
+  }) async {
+    final key = jsonEncode([plugin.id, plugin.version, action, args]);
+    final cached = _browse[key];
+    if (!refresh && cached != null && cached.expires.isAfter(DateTime.now())) {
+      return cached.result;
+    }
+    final result = await call(plugin, action, args);
+    if (const ['items', 'tracks', 'categories'].any((key) => idjRows(result[key]).isNotEmpty)) {
+      _browse.remove(key);
+      _browse[key] = (expires: DateTime.now().add(const Duration(minutes: 2)), result: result);
+      if (_browse.length > 32) _browse.remove(_browse.keys.first);
+    }
+    return result;
+  }
+
+  Future<({Uri url, Map<String, String> headers})> openMedia(
+    IduanJuPlugin plugin, Uri upstream, IduanJuObject stream, Map<String, String> headers,
+  ) async {
+    if (!plugin.allows(upstream, media: true)) throw const FormatException('插件未声明该媒体域名');
+    final drm = idjObject(idjObject(stream['proxy'])['drm']);
+    final key = idjText(drm['type'] == 'cenc-ctr' ? drm['key'] : stream['key']);
+    if (key.isEmpty) return (url: upstream, headers: headers);
+    if (idjText(stream['format']).toLowerCase() != 'mp4' &&
+        !upstream.path.toLowerCase().endsWith('.mp4')) {
+      throw const FormatException('当前线路的加密媒体格式暂不支持');
+    }
+    final local = await HikerMediaProxy.openMp4(upstream, key, headers,
+      allowUri: (uri) => plugin.allows(uri, media: true),
+    ).timeout(const Duration(seconds: 7),
+      onTimeout: () => throw const FormatException('短剧播放索引读取超时'));
+    return (url: local, headers: const <String, String>{});
+  }
+
   Future<IduanJuObject> _invoke(IduanJuPlugin plugin, String action, IduanJuObject args) async {
     final prefs = await SharedPreferences.getInstance();
     final stateKey = 'iduanju_state_${plugin.id}';
@@ -323,11 +373,14 @@ export default {
       'args': args,
     };
     final limit = Stopwatch()..start();
-    const timeout = Duration(seconds: 26);
+    final timeout = Duration(seconds: action == 'danmaku' ? 6 : 38);
     var size = 0;
-    for (var round = 0; round < 48 && limit.elapsed < timeout; round++) {
+    for (var round = 0; round < 96 && limit.elapsed < timeout; round++) {
       final output = await _evaluate('$bootstrap\niduanjuRun(${jsonEncode(spec)}, '
-          '(host) => {"use strict";\n${plugin.executable}\n});').timeout(timeout - limit.elapsed);
+          '(host) => {"use strict";\n${plugin.executable}\n});').timeout(
+            timeout - limit.elapsed,
+            onTimeout: () => throw const FormatException('插件执行超时，请重试'),
+          );
       final result = idjObject(jsonDecode(output));
       final requests = idjRows(result['pending']);
       if (requests.isEmpty) {
@@ -338,9 +391,15 @@ export default {
         }
         return idjObject(result['value']);
       }
-      final unseen = requests.where((r) => r['key'] is String && !responses.containsKey(r['key'])).take(20).toList();
-      if (unseen.isEmpty || unseen.length + responses.length > 100) break;
-      final answers = await Future.wait(unseen.map((r) => _answer(plugin, r))).timeout(timeout - limit.elapsed);
+      final unseen = requests.where((r) => r['key'] is String && !responses.containsKey(r['key'])).take(8).toList();
+      if (unseen.isEmpty || unseen.length + responses.length > 160) break;
+      final remaining = timeout - limit.elapsed;
+      if (remaining <= Duration.zero) break;
+      final answers = await Future.wait(unseen.map((r) async {
+        final answer = await _answer(plugin, r, remaining);
+        if (r['kind'] == 'http') answer['elapsedMs'] = limit.elapsedMilliseconds;
+        return answer;
+      }));
       for (final (i, request) in unseen.indexed) {
         final key = request['key'] as String;
         size += key.length + jsonEncode(answers[i]).length;
@@ -351,17 +410,19 @@ export default {
     throw const FormatException('插件访问超时或超过请求次数');
   }
 
-  Future<IduanJuObject> _answer(IduanJuPlugin plugin, IduanJuObject request) async {
+  Future<IduanJuObject> _answer(IduanJuPlugin plugin, IduanJuObject request, Duration remaining) async {
     try {
-      final value = await _operation(plugin, idjText(request['kind']), request['data']);
+      final value = await _operation(plugin, idjText(request['kind']), request['data'], remaining);
       return {'value':value};
+    } on TimeoutException {
+      return {'error': '插件网络请求超时'};
     } catch (error) {
       return {'error':error is FormatException ? error.message :
           error is HttpException ? error.message : '插件请求失败，请检查网络'};
     }
   }
 
-  Future<Object?> _operation(IduanJuPlugin plugin, String kind, Object? data) async {
+  Future<Object?> _operation(IduanJuPlugin plugin, String kind, Object? data, Duration remaining) async {
     if (kind == 'allowed' || kind == 'http') {
       final options = idjObject(data);
       final uri = HikerHttp.url(kind == 'allowed' ? data : options['url']);
@@ -373,10 +434,28 @@ export default {
       }
       final headers = HikerHttp.headers(options['headers']);
       final raw = options['body'];
-      final body = raw == null || raw is String ? raw as String? : jsonEncode(raw);
-      if (body != null && utf8.encode(body).length > 128*1024) throw const FormatException('插件请求体过大');
-      if (raw != null && raw is! String) headers.putIfAbsent('content-type', () => 'application/json');
-      return HikerHttp.request(uri, allowUri: plugin.allows, method:method, headers:headers, body:body);
+      final bodyType = options['bodyType'];
+      if (raw is String && raw.length > 176 * 1024) {
+        throw const FormatException('插件请求体过大');
+      }
+      final body = switch ((raw, bodyType)) {
+        (null, _) => null,
+        (final String text, 'base64') => base64Decode(text),
+        (final String text, _) => utf8.encode(text),
+        (_, _) => utf8.encode(jsonEncode(raw)),
+      };
+      if (body != null && body.length > 128 * 1024) {
+        throw const FormatException('插件请求体过大');
+      }
+      if (bodyType == 'json' || raw != null && raw is! String) {
+        headers.putIfAbsent('content-type', () => 'application/json');
+      }
+      final requested = (double.tryParse(idjText(options['timeout'])) ?? 9000)
+          .clamp(750, 15000).round();
+      return _request(uri, allowUri: plugin.allows, method: method, headers: headers,
+        body: body, responseType: idjText(options['responseType']).toLowerCase(),
+        timeout: Duration(milliseconds: min(requested, remaining.inMilliseconds)),
+        followRedirects: options['redirect'] != 'manual');
     }
     if (kind == 'digest' && data is List && data.length == 3) {
       final opt = idjObject(data[2]);
@@ -425,6 +504,7 @@ export default {
       return switch (data[2]) {
         'select' => document.querySelectorAll(idjText(data[1])).take(60).map((item) => item.outerHtml).toList(),
         'text' => document.text,
+        'inner' => document.children.length == 1 ? document.children.first.innerHtml : document.outerHtml,
         final String attr => document.children.firstOrNull?.attributes[attr],
         _ => null,
       };

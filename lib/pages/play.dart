@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/iduanju_video.dart';
 import '../widgets/video_player.dart';
 import '../services/tvbox_service.dart';
+import '../services/live_playback_service.dart';
 
 class PlayPage extends ConsumerStatefulWidget {
   final String videoUrl;
@@ -24,6 +25,7 @@ class PlayPage extends ConsumerStatefulWidget {
   final SharedPreferences? enhancedPreferences;
   final Future<List<Danmaku>> Function(int)? episodeDanmaku;
   final List<IduanJuSubtitle> Function(int)? episodeSubtitles;
+  final LiveMediaFormat Function(int)? episodeFormat;
   final double? playbackSpeed;
   final ValueChanged<double>? onPlaybackSpeedChanged;
 
@@ -44,6 +46,7 @@ class PlayPage extends ConsumerStatefulWidget {
     this.enhancedPreferences,
     this.episodeDanmaku,
     this.episodeSubtitles,
+    this.episodeFormat,
     this.playbackSpeed,
     this.onPlaybackSpeedChanged,
   });
@@ -156,6 +159,8 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                         isLive: widget.isLive,
                         httpHeaders: _playback?.headers ?? widget.httpHeaders,
                         probeTvBoxMedia: widget.probeTvBoxMedia,
+                        mediaFormat: widget.episodeFormat == null ? null :
+                            () => widget.episodeFormat!(current),
                         enhancedGestures: widget.enhancedGestures && !widget.isLive,
                         enhancedSettings: _enhanced,
                         loadDanmaku: widget.episodeDanmaku == null ? null : () => widget.episodeDanmaku!(current),

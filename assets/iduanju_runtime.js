@@ -1,6 +1,9 @@
 function iduanjuRun(spec, load) {
   const state = Object.assign(Object.create(null), spec.state);
   const pending = [];
+  let stopWaiting;
+  const waiting = new Promise(resolve => { stopWaiting = resolve; });
+  let checkpointScheduled = false;
   const base = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   const fromHex = hex => (String(hex).match(/.{2}/g) || []).map(x => parseInt(x, 16));
   const hex = data => data.map(x => x.toString(16).padStart(2,'0')).join('');
@@ -31,22 +34,42 @@ function iduanjuRun(spec, load) {
     encoding === 'base64' ? from64(value) : utf8(value);
   const encode = (value, encoding) => encoding === 'hex' ? hex(value) :
     encoding === 'base64' ? to64(value) : unutf8(value);
+  let now = spec.now;
   const exchange = (kind, data) => {
     const key = JSON.stringify([kind, data]);
     if (Object.hasOwn(spec.responses, key)) {
       const result = spec.responses[key];
+      if (kind === 'http' && typeof result.elapsedMs === 'number') {
+        now = Math.max(now, spec.now + result.elapsedMs);
+      }
       if (result.error) throw Error(result.error);
       return result.value;
     }
-    if (pending.length < 20 && !pending.some(x => x.key === key)) pending.push({key, kind, data});
+    if (pending.length < 32 && !pending.some(x => x.key === key)) pending.push({key, kind, data});
+    if (kind === 'http') {
+      // An unanswered request remains pending. Throw only after the host
+      // really returns an error, so fallback branches cannot run early.
+      if (!checkpointScheduled) {
+        checkpointScheduled = true;
+        let count = -1, idle = 0;
+        const checkpoint = () => {
+          idle = count === pending.length ? idle + 1 : 0;
+          count = pending.length;
+          if (idle >= 4) stopWaiting(null);
+          else Promise.resolve().then(checkpoint);
+        };
+        Promise.resolve().then(checkpoint);
+      }
+      return new Promise(() => {});
+    }
     throw Error('等待宿主');
   };
   let seed = spec.seed;
   Math.random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
   const RealDate = Date;
   globalThis.Date = class extends RealDate {
-    constructor(...args) { super(...(args.length ? args : [spec.now])); }
-    static now() { return spec.now; }
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
   };
   for (const fn of [function(){}, async function(){}, function*(){}, async function*(){}]) {
     Object.defineProperty(Object.getPrototypeOf(fn), 'constructor', {value: undefined});
@@ -65,8 +88,8 @@ function iduanjuRun(spec, load) {
   };
   const host = Object.freeze({
     http: Object.freeze({
-      request: async o => exchange('http', o),
-      get: async (url, o) => exchange('http', {...o, url}),
+      request: async o => exchange('http', o || {}),
+      get: async (url, o) => exchange('http', {...o, url, method:'GET'}),
       post: async (url, body, o) => exchange('http', {...o, url, body, method:'POST'}),
       allowed: url => exchange('allowed', String(url))
     }),
@@ -86,16 +109,17 @@ function iduanjuRun(spec, load) {
     }),
     codec: Object.freeze({
       convert: (data, from, to) => encode(decode(data, from), to),
-      base64Encode: data => to64(utf8(data)),
-      base64Decode: data => unutf8(from64(data)),
-      hexEncode: data => hex(utf8(data)),
+      base64Encode: (data, opt) => to64(decode(data, opt?.from)),
+      base64Decode: (data, opt) => encode(from64(data), opt?.to),
+      hexEncode: (data, opt) => hex(decode(data, opt?.from)),
       hexDecode: data => unutf8(fromHex(data))
     }),
     html: Object.freeze({
       parse: text => {
         const wrap = html => ({
           text: () => exchange('html', [html, '', 'text']),
-          html: () => html,
+          html: () => exchange('html', [html, '', 'inner']),
+          outerHtml: () => html,
           attr: attr => exchange('html', [html, '', String(attr)]),
           select: css => exchange('html', [html, String(css), 'select']).map(wrap),
           selectFirst: css => exchange('html', [html, String(css), 'select']).slice(0,1).map(wrap)[0] || null
@@ -113,7 +137,7 @@ function iduanjuRun(spec, load) {
     error(code, message) { return Error(String(message ?? code)); }
   });
   globalThis.console = Object.freeze({log: host.log, info: host.log, warn: host.log, error: host.log});
-  return (async () => {
+  const action = (async () => {
     let value, error;
     try {
       const plugin = load(host);
@@ -123,6 +147,11 @@ function iduanjuRun(spec, load) {
       }
       value = await plugin[spec.action](spec.args);
     } catch (e) { error = String(e.message || e).slice(0, 500); }
-    return JSON.stringify(pending.length ? {pending} : {value, error, state});
+    return {value, error, state};
   })();
+  return Promise.race([action, waiting]).then(result => {
+    const synchronous = pending.filter(request => request.kind !== 'http');
+    return JSON.stringify(synchronous.length ? {pending: synchronous} :
+      result === null ? {pending} : result);
+  });
 }
