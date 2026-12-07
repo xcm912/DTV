@@ -87,6 +87,7 @@ void main() {
       final container = ProviderContainer();
       final service = container.read(catPawServiceProvider);
       addTearDown(() async {
+        await service.shutdown();
         container.dispose();
         HttpOverrides.global = previous;
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -128,6 +129,45 @@ void main() {
       expect(await service.sources(), isEmpty);
     },
     skip: Platform.environment['DTV_CATPAW_NODE'] == null,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'closing CatPaw during first extraction releases its temporary storage',
+    () async {
+      final storage = await Directory.systemTemp.createTemp(
+        'dtv-catpaw-close-',
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (_) async => storage.path,
+      );
+      final container = ProviderContainer();
+      final service = container.read(catPawServiceProvider);
+      addTearDown(() async {
+        await service.shutdown();
+        container.dispose();
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+        if (await storage.exists()) await storage.delete(recursive: true);
+      });
+      final pending = service.add(
+        '离线验证.js',
+        Uint8List.fromList(utf8.encode(_fixture)),
+      );
+      final cancelled = expectLater(pending, throwsStateError);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await service.shutdown();
+      await cancelled;
+      await storage.delete(recursive: true);
+      expect(await storage.exists(), isFalse);
+    },
+    skip: Platform.environment['DTV_CATPAW_NODE'] == null,
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test(
@@ -147,6 +187,7 @@ void main() {
       final container = ProviderContainer();
       final service = container.read(catPawServiceProvider);
       addTearDown(() async {
+        await service.shutdown();
         container.dispose();
         HttpOverrides.global = previous;
         messenger.setMockMethodCallHandler(

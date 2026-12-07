@@ -21,6 +21,7 @@ export SERIOUS_PYTHON_SITE_PACKAGES="$PWD/build/tvbox/site-packages"
 export SERIOUS_PYTHON_BUNDLE_ID=com.hoowhoami.echotv
 export SERIOUS_PYTHON_DARWIN_SPM=false
 dart run serious_python:main package python/tvbox --platform iOS -r -r -r python/tvbox/requirements.txt
+python3 scripts/prepare_ios_python.py
 
 # Some wheels provide only a single simulator architecture. Select an existing
 # slice for this host before CocoaPods copies the frameworks into the app.

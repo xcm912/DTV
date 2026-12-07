@@ -279,6 +279,7 @@ class CatPawService extends TvBoxService {
     if (!await marker.exists()) {
       await runtime.create(recursive: true);
       for (final entry in ZipDecoder().decodeBytes(bytes)) {
+        if (_disposed) throw StateError('运行环境已关闭');
         final relative = entry.name.replaceAll('\\', '/');
         if (!entry.isFile) continue;
         if (relative.startsWith('/') ||
@@ -290,7 +291,9 @@ class CatPawService extends TvBoxService {
           '${runtime.path}${Platform.pathSeparator}${relative.replaceAll('/', Platform.pathSeparator)}',
         );
         await file.parent.create(recursive: true);
-        await file.writeAsBytes(entry.content as List<int>, flush: true);
+        // Flushing thousands of dependency files individually can exceed the
+        // Windows startup test budget. Only the completion marker needs a flush.
+        await file.writeAsBytes(entry.content as List<int>);
       }
       await marker.writeAsString('complete', flush: true);
     }
@@ -309,6 +312,9 @@ class CatPawService extends TvBoxService {
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
     final args = [entrypoint, dir.path, ready.path, token];
+    if (_disposed) throw StateError('运行环境已关闭');
+    int? processExitCode;
+    var processErrors = '';
     if (Platform.isAndroid || Platform.isIOS) {
       await _channel.invokeMethod('start', {'args': args});
     } else {
@@ -318,17 +324,28 @@ class CatPawService extends TvBoxService {
       final node =
           Platform.environment['DTV_CATPAW_NODE'] ??
           (await bundled.exists() ? bundled.path : 'node');
-      _process = await Process.start(
+      final process = await Process.start(
         node,
         args,
         workingDirectory: runtime.path,
       );
-      _process!.stdout.drain<void>();
-      _process!.stderr.drain<void>();
+      _process = process;
+      unawaited(process.stdout.drain<void>());
+      process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((
+        chunk,
+      ) {
+        processErrors += chunk;
+        if (processErrors.length > 4096) {
+          processErrors = processErrors.substring(processErrors.length - 4096);
+        }
+      });
       unawaited(
-        _process!.exitCode.then((_) {
-          _startup = null;
-          _origin = null;
+        process.exitCode.then((code) {
+          processExitCode = code;
+          if (identical(_process, process) && _origin != null) {
+            _startup = null;
+            _origin = null;
+          }
         }),
       );
     }
@@ -336,6 +353,11 @@ class CatPawService extends TvBoxService {
       if (_disposed) {
         _process?.kill();
         throw StateError('运行环境已关闭');
+      }
+      if (processExitCode != null) {
+        throw StateError(
+          'Node.js 启动失败（退出码 $processExitCode）：${processErrors.trim()}',
+        );
       }
       if (await ready.exists() && await _connectReady(ready)) return;
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -367,9 +389,25 @@ class CatPawService extends TvBoxService {
 
   @override
   void close() {
+    if (_disposed) return;
     _disposed = true;
     _process?.kill();
     _http.close(force: true);
     super.close();
+  }
+
+  // Tests and other owners of temporary storage must wait for startup writes
+  // and the Windows process handle to finish before deleting that storage.
+  Future<void> shutdown() async {
+    final startup = _startup;
+    close();
+    try {
+      await startup;
+    } catch (_) {}
+    final process = _process;
+    if (process != null) {
+      process.kill();
+      await process.exitCode;
+    }
   }
 }
