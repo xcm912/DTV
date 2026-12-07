@@ -170,7 +170,7 @@ class IduanJuService {
   Future<List<IduanJuPlugin>> plugins() async => [for (final p in await _installed()) await configured(p)];
 
   Future<void> _saveCookies(String id, List<dynamic> before, List<dynamic> after) => _write(() async {
-    String key(Map row) => jsonEncode([row['name'], row['domain'], row['path']]);
+    final key = IduanJuSession.cookieKey;
     final old = {for (final row in before.whereType<Map>()) key(row): row};
     final fresh = {for (final row in after.whereType<Map>()) key(row): row};
     final changed = {...old.keys, ...fresh.keys}.where((k) => jsonEncode(old[k]) != jsonEncode(fresh[k]));
@@ -233,10 +233,15 @@ class IduanJuService {
     final effective = IduanJuPlugin({...plugin.manifest, 'permissions': {
       ...plugin.permissions, for (final field in ['http', 'media']) if (data[field] != null) field: data[field],
     }}, plugin.script);
+    var saved = data;
     if (login.isNotEmpty && (HikerHttp.url(login) == null || !effective.allows(Uri.parse(login)))) {
-      throw const FormatException('验证页必须使用已授权的 HTTP(S) 域名');
+      final previous = await options(plugin.id);
+      if (login != idjText(previous['loginUrl'])) {
+        throw const FormatException('验证页必须使用已授权的 HTTP(S) 域名');
+      }
+      saved = {...data}..remove('loginUrl');
     }
-    final text = jsonEncode(data);
+    final text = jsonEncode(saved);
     if (utf8.encode(text).length > 256 * 1024) throw const FormatException('插件设置数据过大');
     if (!await (await SharedPreferences.getInstance()).setString('iduanju_options_${plugin.id}', text)) {
       throw const FormatException('保存失败，请重试');

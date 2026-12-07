@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart' as mobile;
 import 'package:webview_windows/webview_windows.dart' as desktop;
 
 import '../services/iduanju_service.dart';
+import '../services/iduanju_session.dart';
 import '../services/web_source_discovery.dart' show createWebSourceController;
 
 const _cookieChannel = MethodChannel('dtv/iduanju_cookies');
@@ -70,12 +71,6 @@ class _IduanJuEditorPageState extends State<IduanJuEditorPage> {
       _cookies.text = _json.convert(data['cookies'] ?? []);
       _agent.text = idjText(data['userAgent']);
       _login.text = idjText(data['loginUrl']);
-      if (_login.text.isEmpty) {
-        final host = _domains(
-          _http,
-        ).where((d) => !d.startsWith('*.')).firstOrNull;
-        if (host != null) _login.text = 'https://$host/';
-      }
     } catch (error) {
       _error = _message(error);
     }
@@ -116,7 +111,8 @@ class _IduanJuEditorPageState extends State<IduanJuEditorPage> {
     };
     await widget.service.saveOptions(widget.plugin, data);
     await widget.service.saveStorage(widget.plugin.id, storage);
-    _options = data;
+    _options = await widget.service.options(widget.plugin.id);
+    if (mounted) _login.text = idjText(_options['loginUrl']);
   }
 
   Future<void> _run(Future<void> Function() task) async {
@@ -134,12 +130,20 @@ class _IduanJuEditorPageState extends State<IduanJuEditorPage> {
 
   Future<void> _verify() async {
     await _save();
+    if (!mounted) return;
     final plugin = await widget.service.configured(widget.plugin);
-    final uri = Uri.tryParse(_login.text.trim());
+    if (!mounted) return;
+    var address = _login.text.trim();
+    if (address.isEmpty) {
+      final host = _domains(
+        _http,
+      ).where((d) => !d.startsWith('*.')).firstOrNull;
+      if (host != null) address = 'https://$host/';
+    }
+    final uri = Uri.tryParse(address);
     if (uri == null || !plugin.allows(uri)) {
       throw const FormatException('请先填写已授权域名的验证页地址');
     }
-    if (!mounted) return;
     final result = await Navigator.of(context).push<IduanJuObject>(
       MaterialPageRoute(
         builder: (_) => _VerificationPage(
@@ -151,19 +155,10 @@ class _IduanJuEditorPageState extends State<IduanJuEditorPage> {
     );
     if (result == null) return;
     final data = await widget.service.options(plugin.id);
-    final rows = (data['cookies'] as List? ?? [])
-        .whereType<Map>()
-        .map((r) => Map<String, dynamic>.from(r))
-        .toList();
-    for (final cookie in idjRows(result['cookies'])) {
-      rows.removeWhere(
-        (r) =>
-            r['name'] == cookie['name'] &&
-            r['domain'] == cookie['domain'] &&
-            r['path'] == cookie['path'],
-      );
-      rows.add(cookie);
-    }
+    final rows = IduanJuSession([
+      ...idjRows(data['cookies']),
+      ...idjRows(result['cookies']),
+    ]).cookies;
     data['cookies'] = rows;
     data['userAgent'] = result['userAgent'];
     await widget.service.saveOptions(plugin, data);
@@ -194,13 +189,20 @@ class _IduanJuEditorPageState extends State<IduanJuEditorPage> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
+    final address = _login.text;
     final plugin = await widget.service.configured(widget.plugin);
-    await _clearBrowser(plugin, _login.text);
     await widget.service.clearData(plugin);
-    _options.remove('cookies');
-    _state.text = '{}';
-    _cookies.text = '[]';
+    if (mounted) {
+      _options.remove('cookies');
+      _state.text = '{}';
+      _cookies.text = '[]';
+    }
+    try {
+      await _clearBrowser(plugin, address);
+    } catch (error) {
+      throw FormatException('插件数据已清除，网页会话清理失败：${_message(error)}');
+    }
   }
 
   Widget _field(
@@ -268,7 +270,11 @@ class _IduanJuEditorPageState extends State<IduanJuEditorPage> {
               hint: '每行一个，例如 example.com 或 *.example.com。站点更换域名时，在此增加授权。',
             ),
             _field('可访问的媒体域名', _media, lines: 3),
-            _field('验证 / 网页登录地址', _login, hint: '填写插件已授权的站点地址，完成验证后点击“保存会话”。'),
+            _field(
+              '验证 / 网页登录地址',
+              _login,
+              hint: '留空使用首个已授权的具体域名。完成验证后点击“保存会话”。',
+            ),
             FilledButton.icon(
               onPressed: _busy ? null : () => _run(_verify),
               icon: const Icon(Icons.verified_user_outlined),
@@ -361,8 +367,8 @@ bool _cookieAllowed(IduanJuPlugin plugin, Map cookie) {
 Future<void> _clearBrowser(IduanJuPlugin plugin, String address) async {
   if (Platform.isWindows) {
     final view = desktop.WebviewController();
+    await view.initialize();
     try {
-      await view.initialize();
       final data = await view.cookieOperation('Network.getAllCookies', {});
       for (final row in idjRows(
         data['cookies'],

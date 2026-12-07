@@ -6,6 +6,7 @@ import 'package:echotv/pages/iduanju_editor.dart';
 import 'package:echotv/services/iduanju_service.dart';
 import 'package:echotv/services/iduanju_session.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -196,6 +197,113 @@ void main() {
       ]);
       expect(restored.header(Uri.parse('https://other.example.test/')), '');
     },
+  );
+
+  test('browser and HTTP forms of the same cookie keep the latest value', () {
+    final session = IduanJuSession([
+      {
+        'name': 'session',
+        'value': 'old',
+        'domain': 'example.test',
+        'path': '/',
+        'hostOnly': false,
+      },
+      {
+        'name': 'session',
+        'value': 'browser',
+        'domain': '.Example.test',
+        'path': '/',
+        'hostOnly': false,
+      },
+    ]);
+    final url = Uri.parse('https://sub.example.test/');
+    expect(session.header(url), 'session=browser');
+    session.receive(url, [
+      Cookie('session', 'latest')..domain = '.example.test',
+    ]);
+    expect(session.header(url), 'session=latest');
+    session.receive(url, [
+      Cookie('session', '')
+        ..domain = '.example.test'
+        ..maxAge = 0,
+    ]);
+    expect(session.header(url), isEmpty);
+  });
+
+  testWidgets('replacing a domain clears the old saved verification URL', (
+    tester,
+  ) async {
+    final service = IduanJuService();
+    final plugin = _plugin();
+    await service.install(plugin);
+    await service.saveOptions(plugin, {'loginUrl': 'https://original.test/'});
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [iduanjuServiceProvider.overrideWithValue(service)],
+        child: const MaterialApp(home: IduanJuSourcesPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('编辑编辑测试'));
+    await tester.pumpAndSettle();
+    final field = find.widgetWithText(TextField, '可访问的网络域名');
+    await tester.enterText(field, 'mirror.test');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final options = await service.options(plugin.id);
+    expect(options['http'], ['mirror.test']);
+    expect(idjText(options['loginUrl']), isEmpty);
+    expect(find.byType(IduanJuEditorPage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'clears saved plugin data when the browser is unavailable',
+    (tester) async {
+      const browser = MethodChannel('io.jns.webview.win');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(browser, (_) async {
+        throw PlatformException(
+          code: 'unavailable',
+          message: 'WebView2 unavailable',
+        );
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(browser, null));
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(900, 1100);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final service = IduanJuService();
+      final plugin = _plugin();
+      await service.saveStorage(plugin.id, {'saved': true});
+      await service.saveOptions(plugin, {
+        'http': ['original.test'],
+        'cookies': [
+          {
+            'name': 'session',
+            'value': 'test',
+            'domain': 'original.test',
+            'path': '/',
+          },
+        ],
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: IduanJuEditorPage(plugin: plugin, service: service),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清除 Cookie 与存储'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.widgetWithText(FilledButton, '清除'));
+      await tester.pumpAndSettle();
+      expect(await service.storage(plugin.id), isEmpty);
+      expect((await service.options(plugin.id))['cookies'], isNull);
+      expect((await service.options(plugin.id))['http'], ['original.test']);
+      expect(find.textContaining('网页会话清理失败'), findsOneWidget);
+    },
+    skip: !Platform.isWindows,
   );
 
   testWidgets(

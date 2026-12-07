@@ -4,19 +4,28 @@ import 'dart:io';
 /// Cookies belong to one plugin and retain their domain, path and expiry.
 class IduanJuSession {
   IduanJuSession(List<dynamic> rows)
-    : cookies = rows
-          .whereType<Map>()
-          .map((row) => Map<String, dynamic>.from(row))
-          .toList();
+    : cookies = {
+        for (final row in rows.whereType<Map>())
+          cookieKey(row): Map<String, dynamic>.from(row),
+      }.values.toList();
 
   final List<Map<String, dynamic>> cookies;
+
+  static String _domain(Map row) =>
+      '${row['domain'] ?? ''}'.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+
+  static (Object?, String, String, bool) cookieKey(Map row) => (
+    row['name'],
+    _domain(row),
+    '${row['path'] ?? '/'}',
+    row['hostOnly'] == true,
+  );
 
   String header(Uri uri) {
     final now = DateTime.now().millisecondsSinceEpoch / 1000;
     final matching =
         cookies.where((c) {
-          final domain = '${c['domain'] ?? ''}'.toLowerCase();
-          final host = domain.startsWith('.') ? domain.substring(1) : domain;
+          final host = _domain(c);
           final expiry = (c['expires'] as num?) ?? -1;
           final path = '${c['path'] ?? '/'}';
           final requestPath = uri.path.isEmpty ? '/' : uri.path;
@@ -48,12 +57,8 @@ class IduanJuSession {
       final path = cookie.path?.startsWith('/') == true
           ? cookie.path!
           : (directory.isEmpty ? '/' : directory);
-      cookies.removeWhere(
-        (c) =>
-            '${c['domain']}'.replaceFirst(RegExp(r'^\.'), '') == domain &&
-            c['path'] == path &&
-            c['name'] == cookie.name,
-      );
+      final key = (cookie.name, domain, path, cookie.domain == null);
+      cookies.removeWhere((c) => cookieKey(c) == key);
       if (cookie.maxAge != null && cookie.maxAge! <= 0 ||
           cookie.maxAge == null &&
               cookie.expires != null &&

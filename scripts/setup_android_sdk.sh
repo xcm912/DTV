@@ -17,6 +17,8 @@ extension="$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterEx
 ndk_version=$(sed -nE 's/^[[:space:]]*val ndkVersion: String = "([0-9.]+)".*/\1/p' "$extension")
 compile_sdk=$(sed -nE 's/^[[:space:]]*val compileSdkVersion: Int = ([0-9]+).*/\1/p' "$extension")
 cmake_version=$(sed -nE 's/^[[:space:]]*version = "([0-9.]+)".*/\1/p' android/app/build.gradle.kts)
+# Default Build Tools revision for the Android Gradle plugin in settings.gradle.kts.
+build_tools_version=34.0.0
 if [[ ! "$ndk_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
       ! "$compile_sdk" =~ ^[0-9]+$ ||
       ! "$cmake_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -26,27 +28,30 @@ fi
 
 verify_tools() {
   local ndk="$sdk_root/ndk/$ndk_version"
+  local build_tools="$sdk_root/build-tools/$build_tools_version"
   local revision compiler cmake
   [[ -f "$ndk/source.properties" ]] || return 1
   revision=$(sed -nE 's/^Pkg.Revision[[:space:]]*=[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' "$ndk/source.properties")
   [[ "$revision" == "$ndk_version" ]] || return 1
-  compiler=$(find "$ndk/toolchains/llvm/prebuilt" -type f -path '*/bin/clang' -print -quit 2>/dev/null) || return 1
+  compiler=$(find -L "$ndk/toolchains/llvm/prebuilt" -maxdepth 3 -type f -path '*/bin/clang' -print -quit 2>/dev/null) || return 1
   [[ -n "$compiler" && -x "$compiler" ]] || return 1
   cmake="$sdk_root/cmake/$cmake_version/bin/cmake"
-  [[ -x "$cmake" && -f "$sdk_root/platforms/android-$compile_sdk/android.jar" ]] || return 1
+  [[ -x "$cmake" && -f "$sdk_root/platforms/android-$compile_sdk/android.jar" &&
+     -x "$build_tools/aapt" && -x "$build_tools/apksigner" ]] || return 1
 }
 
-echo "Installing Android SDK $compile_sdk, NDK $ndk_version and CMake $cmake_version."
+echo "Installing Android SDK $compile_sdk, Build Tools $build_tools_version, NDK $ndk_version and CMake $cmake_version."
 df -h "$sdk_root"
 for delay in 15 30 0; do
   if sdkmanager --sdk_root="$sdk_root" --install \
       'platform-tools' "platforms;android-$compile_sdk" \
+      "build-tools;$build_tools_version" \
       "ndk;$ndk_version" "cmake;$cmake_version" && verify_tools; then
-    echo "Verified Android SDK $compile_sdk, NDK $ndk_version and CMake $cmake_version."
+    echo "Verified Android SDK $compile_sdk, Build Tools $build_tools_version, NDK $ndk_version and CMake $cmake_version."
     exit 0
   fi
   if (( delay == 0 )); then
-    echo "::error::Android SDK installation is incomplete; NDK $ndk_version, CMake $cmake_version and SDK $compile_sdk are required."
+    echo "::error::Android SDK installation is incomplete; SDK $compile_sdk, Build Tools $build_tools_version, NDK $ndk_version and CMake $cmake_version are required."
     df -h "$sdk_root"
     exit 1
   fi
