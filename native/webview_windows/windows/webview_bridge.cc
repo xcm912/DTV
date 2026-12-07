@@ -571,6 +571,23 @@ void WebviewBridge::HandleMethodCall(
   }
 
   // executeScript: string
+  if (method_name == "cookieOperation") {
+    const auto args = std::get_if<flutter::EncodableMap>(method_call.arguments());
+    if (!args) return result->Error(kErrorInvalidArgs);
+    const auto method = args->find(flutter::EncodableValue("method"));
+    const auto parameters = args->find(flutter::EncodableValue("parameters"));
+    if (method == args->end() || parameters == args->end()) return result->Error(kErrorInvalidArgs);
+    const auto name = std::get_if<std::string>(&method->second);
+    const auto json = std::get_if<std::string>(&parameters->second);
+    if (!name || !json) return result->Error(kErrorInvalidArgs);
+    std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> shared_result = std::move(result);
+    webview_->CookieOperation(*name, *json, [shared_result](bool success, const std::string& value) {
+      if (success) shared_result->Success(value);
+      else shared_result->Error(kScriptFailed, "Cookie operation failed.");
+    });
+    return;
+  }
+
   if (method_name.compare(kMethodExecuteScript) == 0) {
     if (const auto script = std::get_if<std::string>(method_call.arguments())) {
       std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>

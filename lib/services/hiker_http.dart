@@ -134,10 +134,15 @@ class HikerHttp {
     String responseType = '',
     Duration timeout = const Duration(seconds: 9),
     bool followRedirects = true,
+    int maxBytes = 12 * 1024 * 1024,
+    Uri? localOrigin,
+    String Function(Uri)? cookieHeader,
+    void Function(Uri, List<Cookie>)? onCookies,
   }) async {
     final response = await _load(uri, method, headers, null,
-        timeout, 2 * 1024 * 1024, null, requestBytes: body,
-        allowUri: allowUri, acceptErrors: true, followRedirects: followRedirects);
+        timeout, maxBytes, localOrigin, requestBytes: body,
+        allowUri: allowUri, acceptErrors: true, followRedirects: followRedirects,
+        cookieHeader: cookieHeader, onCookies: onCookies);
     return pluginResponse(response.bytes, responseType: responseType,
         status: response.status, headers: response.headers, uri: response.uri);
   }
@@ -226,6 +231,8 @@ class HikerHttp {
     bool acceptErrors = false,
     List<int>? requestBytes,
     bool followRedirects = true,
+    String Function(Uri)? cookieHeader,
+    void Function(Uri, List<Cookie>)? onCookies,
   }) async {
     final client = HttpClient()..connectionTimeout = timeout;
     client.findProxy = HikerProxy.current();
@@ -264,6 +271,8 @@ class HikerHttp {
         allowUri: allowUri,
         acceptErrors: acceptErrors,
         followRedirects: followRedirects,
+        cookieHeader: cookieHeader,
+        onCookies: onCookies,
       ).timeout(timeout);
     } finally {
       client.close(force: true);
@@ -366,6 +375,8 @@ class HikerHttp {
     bool Function(Uri)? allowUri,
     bool acceptErrors = false,
     bool followRedirects = true,
+    String Function(Uri)? cookieHeader,
+    void Function(Uri, List<Cookie>)? onCookies,
   }) async {
     var uri = target;
     for (var hop = 0; hop <= 4; hop++) {
@@ -374,11 +385,16 @@ class HikerHttp {
       final request = await client.openUrl(method, uri);
       request.followRedirects = false;
       headers.forEach(request.headers.set);
+      final cookie = cookieHeader?.call(uri);
+      if (cookie != null && cookie.isNotEmpty && !headers.containsKey('cookie')) {
+        request.headers.set('cookie', cookie);
+      }
       if (body != null) {
         request.contentLength = body.length;
         if (body.isNotEmpty) request.add(body);
       }
       final response = await request.close();
+      onCookies?.call(uri, response.cookies);
       final location = response.headers.value(HttpHeaders.locationHeader);
       if (followRedirects && location != null &&
           const {301, 302, 303, 307, 308}.contains(response.statusCode)) {

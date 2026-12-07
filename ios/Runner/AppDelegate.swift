@@ -14,6 +14,41 @@ import AVFoundation
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
+    if let registrar = registrar(forPlugin: "DTVIduanJuCookies") {
+      let channel = FlutterMethodChannel(name: "dtv/iduanju_cookies", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { call, result in
+        let args = call.arguments as? [String: Any] ?? [:]
+        let domains = args["domains"] as? [String] ?? []
+        func allowed(_ value: String) -> Bool {
+          let host = value.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+          return domains.contains { raw in
+            let domain = raw.lowercased()
+            let base = domain.hasPrefix("*.") ? String(domain.dropFirst(2)) : domain
+            return host == base || base.hasSuffix("." + host)
+              || (domain.hasPrefix("*.") && host.hasSuffix("." + base))
+          }
+        }
+        guard call.method == "cookies" || call.method == "clearCookies" else {
+          result(FlutterMethodNotImplemented); return
+        }
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        store.getAllCookies { all in
+          let cookies = all.filter { allowed($0.domain) }
+          if call.method == "clearCookies" {
+            let group = DispatchGroup()
+            for cookie in cookies { group.enter(); store.delete(cookie) { group.leave() } }
+            group.notify(queue: .main) { result(nil) }
+          } else {
+            result(cookies.map { cookie -> [String: Any] in
+              ["name": cookie.name, "value": cookie.value, "domain": cookie.domain,
+               "path": cookie.path, "secure": cookie.isSecure, "httpOnly": cookie.isHTTPOnly,
+               "hostOnly": !cookie.domain.hasPrefix("."),
+               "expires": cookie.expiresDate?.timeIntervalSince1970 ?? -1]
+            })
+          }
+        }
+      }
+    }
     if let registrar = registrar(forPlugin: "DTVIduanJuDevice") {
       let channel = FlutterMethodChannel(name: "dtv/iduanju_device", binaryMessenger: registrar.messenger())
       channel.setMethodCallHandler { [weak self] call, result in

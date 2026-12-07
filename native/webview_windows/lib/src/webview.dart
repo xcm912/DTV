@@ -370,6 +370,15 @@ class WebviewController extends ValueNotifier<WebviewValue> {
     return jsonDecode(data as String);
   }
 
+  /// Reads or deletes verification cookies using Chromium's cookie store.
+  Future<Map<String, dynamic>> cookieOperation(String method, Map<String, dynamic> parameters) async {
+    if (_isDisposed) throw StateError('WebView disposed');
+    final result = await _methodChannel.invokeMethod<String>('cookieOperation', {
+      'method': method, 'parameters': jsonEncode(parameters),
+    });
+    return jsonDecode(result ?? '{}') as Map<String, dynamic>;
+  }
+
   /// Posts the given JSON-formatted message to the current document.
   Future<void> postWebMessage(String message) async {
     if (_isDisposed) {

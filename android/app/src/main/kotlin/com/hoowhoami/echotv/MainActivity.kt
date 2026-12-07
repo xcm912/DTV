@@ -31,6 +31,43 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dtv/iduanju_cookies")
+            .setMethodCallHandler { call, result ->
+                val urls = call.argument<List<String>>("urls") ?: emptyList()
+                val manager = android.webkit.CookieManager.getInstance()
+                when (call.method) {
+                    "cookies" -> {
+                        val rows = urls.flatMap { address ->
+                            val uri = android.net.Uri.parse(address)
+                            (manager.getCookie(address) ?: "").split(";").mapNotNull { raw ->
+                                val split = raw.indexOf('=')
+                                if (split < 1) null else mapOf(
+                                    "name" to raw.substring(0, split).trim(), "value" to raw.substring(split + 1),
+                                    "domain" to (uri.host ?: ""), "path" to "/", "hostOnly" to true,
+                                    "secure" to (uri.scheme == "https"), "expires" to -1)
+                            }
+                        }
+                        result.success(rows.distinctBy { "${it["domain"]}:${it["name"]}" })
+                    }
+                    "clearCookies" -> {
+                        val deletions = urls.flatMap { address ->
+                            (manager.getCookie(address) ?: "").split(";").mapNotNull { raw ->
+                                val name = raw.substringBefore('=').trim()
+                                if (name.isEmpty()) null else address to name
+                            }
+                        }
+                        var remaining = deletions.size
+                        if (remaining == 0) result.success(null)
+                        deletions.forEach { (address, name) ->
+                            manager.setCookie(address, "$name=; Max-Age=0; Path=/") {
+                                remaining--
+                                if (remaining == 0) { manager.flush(); result.success(null) }
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dtv/android_tv")
             .setMethodCallHandler { call, result ->
                 if (call.method == "isTv") {

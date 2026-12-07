@@ -23,6 +23,7 @@ import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../widgets/enhanced_source_ui.dart';
 import '../widgets/iduanju_video.dart';
 import 'play.dart';
+import 'iduanju_editor.dart';
 
 const _palette = SourcePalette.iduanju;
 const _types = {
@@ -30,9 +31,12 @@ const _types = {
   'live': '直播', 'novel': '小说', 'music': '音乐',
 };
 
-String _failure(Object error) => error is FormatException
-    ? error.message
-    : '请求失败，请检查网络或重试';
+String _failure(Object error) {
+  final message = error is FormatException ? error.message : '请求失败，请检查网络或重试';
+  return message.contains('HTTP 403')
+      ? '$message。请在插件编辑中打开验证 / 网页登录页，保存会话后重试'
+      : message;
+}
 
 Future<void> _open(BuildContext context, Widget page) =>
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
@@ -248,6 +252,9 @@ class _IduanJuSourcesPageState extends ConsumerState<IduanJuSourcesPage> {
               trailing: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
                 Switch(value: item.enabled, onChanged: _busy ? null
                     : (value) => _run(() => _service.manage(item.id, enabled: value))),
+                IconButton(tooltip: '编辑${item.name}', icon: const Icon(Icons.edit_outlined),
+                  onPressed: _busy ? null : () => _run(() => _open(context,
+                    IduanJuEditorPage(plugin: item, service: _service)))),
                 IconButton(tooltip: '卸载${item.name}', icon: const Icon(Icons.delete_outline),
                   onPressed: _busy ? null : () => _run(() => _service.manage(item.id))),
               ]),
@@ -425,7 +432,8 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
   late String _musicSection = _musicSections.keys.firstOrNull ?? '';
 
   IduanJuService get _service => ref.read(iduanjuServiceProvider);
-  IduanJuPlugin get _plugin => widget.plugin;
+  IduanJuPlugin? _configuredPlugin;
+  IduanJuPlugin get _plugin => _configuredPlugin ?? widget.plugin;
   String get _favoriteKey => 'iduanju_favorite_${_plugin.id}_${widget.detailId}';
 
   @override
@@ -628,8 +636,10 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
     final value = !(prefs.getBool(_favoriteKey) ?? false);
     final favorites = idjRows(jsonDecode(prefs.getString('iduanju_favorites_v1') ?? '[]'))
         .where((item) => item['plugin'] != _plugin.id || item['id'] != id).toList();
-    if (value) favorites.insert(0, {'plugin': _plugin.id, 'id': id,
+    if (value) {
+      favorites.insert(0, {'plugin': _plugin.id, 'id': id,
       'title': title.isEmpty ? widget.detailTitle ?? id : title});
+    }
     await prefs.setString('iduanju_favorites_v1', jsonEncode(favorites));
     await prefs.setBool(_favoriteKey, value);
     if (mounted) setState(() => _favorite = value);
@@ -855,6 +865,13 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
       title: !detail ? _plugin.name : title.isEmpty ? widget.detailTitle ?? _plugin.name : title,
       palette: _palette,
       actions: [
+        IconButton(tooltip: '编辑插件', icon: const Icon(Icons.edit_outlined), onPressed: _busy ? null : () async {
+          await _open(context, IduanJuEditorPage(plugin: _plugin, service: _service));
+          final plugin = await _service.configured(_plugin);
+          if (!mounted) return;
+          setState(() => _configuredPlugin = plugin);
+          await _load(refresh: true);
+        }),
         if (detail && !_music) IconButton(
           tooltip: _favorite ? '取消收藏' : '收藏',
           icon: Icon(_favorite ? Icons.bookmark : Icons.bookmark_border),

@@ -14,6 +14,8 @@ import 'hiker_codec.dart';
 import 'hiker_http.dart';
 import 'hiker_media_proxy.dart';
 import 'hiker_runtime.dart';
+import 'iduanju_session.dart';
+import 'iduanju_windows_http.dart';
 
 typedef IduanJuObject = Map<String, dynamic>;
 
@@ -142,7 +144,7 @@ class IduanJuService {
       Duration timeout, bool followRedirects,
     })? request,
   }) : _evaluate = evaluate ?? HikerRuntime.evaluateQuickJs,
-       _request = request ?? HikerHttp.request;
+       _request = request;
 
   static const official = 'https://my-name-is-alan.github.io/idj-plugins/subscription.json';
   static const _pluginsKey = 'iduanju_plugins_v1';
@@ -152,16 +154,116 @@ class IduanJuService {
     required bool Function(Uri) allowUri, String method,
     Map<String, String> headers, List<int>? body, String responseType,
     Duration timeout, bool followRedirects,
-  }) _request;
+  })? _request;
   final _running = <String, Future<void>>{};
   final _browse = <String, ({DateTime expires, IduanJuObject result})>{};
   Future<void> _writes = Future.value();
 
-  Future<List<IduanJuPlugin>> plugins() async {
+  Future<List<IduanJuPlugin>> _installed() async {
     final prefs = await SharedPreferences.getInstance();
-    return idjRows(jsonDecode(prefs.getString(_pluginsKey) ?? '[]')).map((item) =>
+    final installed = idjRows(jsonDecode(prefs.getString(_pluginsKey) ?? '[]')).map((item) =>
       IduanJuPlugin(idjObject(item['manifest']), idjText(item['script']), enabled: item['enabled'] != false),
     ).toList();
+    return installed;
+  }
+
+  Future<List<IduanJuPlugin>> plugins() async => [for (final p in await _installed()) await configured(p)];
+
+  Future<void> _saveCookies(String id, List<dynamic> before, List<dynamic> after) => _write(() async {
+    String key(Map row) => jsonEncode([row['name'], row['domain'], row['path']]);
+    final old = {for (final row in before.whereType<Map>()) key(row): row};
+    final fresh = {for (final row in after.whereType<Map>()) key(row): row};
+    final changed = {...old.keys, ...fresh.keys}.where((k) => jsonEncode(old[k]) != jsonEncode(fresh[k]));
+    final data = await options(id);
+    final current = {for (final row in (data['cookies'] as List? ?? []).whereType<Map>()) key(row): row};
+    for (final k in changed) {
+      // Preserve a manual edit or a newer response for this same cookie.
+      if (jsonEncode(current[k]) != jsonEncode(old[k])) continue;
+      if (fresh[k] == null) { current.remove(k); } else { current[k] = fresh[k]!; }
+    }
+    final rows = current.values.toList();
+    if (rows.length > 300) rows.removeRange(0, rows.length - 300);
+    while (rows.isNotEmpty && utf8.encode(jsonEncode(rows)).length > 128 * 1024) { rows.removeAt(0); }
+    data['cookies'] = rows;
+    final value = jsonEncode(data);
+    if (utf8.encode(value).length <= 256 * 1024) {
+      await (await SharedPreferences.getInstance()).setString('iduanju_options_$id', value);
+    }
+  });
+
+  final _logs = <String, List<String>>{};
+  List<String> logs(String id) => List.unmodifiable(_logs[id] ?? const <String>[]);
+  void _log(String id, String message) {
+    final rows = _logs.putIfAbsent(id, () => []);
+    rows.add('${DateTime.now().toIso8601String().substring(11, 19)} $message');
+    if (rows.length > 80) rows.removeAt(0);
+  }
+
+  Future<IduanJuObject> options(String id) async => idjObject(jsonDecode(
+    (await SharedPreferences.getInstance()).getString('iduanju_options_$id') ?? '{}'));
+
+  Future<IduanJuPlugin> configured(IduanJuPlugin plugin) async {
+    final data = await options(plugin.id);
+    return IduanJuPlugin({...plugin.manifest, 'permissions': {
+      ...plugin.permissions,
+      for (final field in ['http', 'media']) if (data[field] is List) field: data[field],
+    }}, plugin.script, enabled: plugin.enabled);
+  }
+
+  Future<void> saveOptions(IduanJuPlugin plugin, IduanJuObject data) => _write(() async {
+    for (final field in ['http', 'media']) {
+      final domains = data[field];
+      if (domains != null && (domains is! List || domains.length > 160 || domains.any((d) =>
+          d is! String || !IduanJuPlugin._domain.hasMatch(d) || d.contains('..') ||
+          d.split('.').any((label) => label.startsWith('-') || label.endsWith('-')) ||
+          InternetAddress.tryParse(d) != null))) {
+        throw FormatException('$field 域名无效，只允许 example.com 或 *.example.com');
+      }
+    }
+    if (data['settings'] != null && data['settings'] is! Map) throw const FormatException('设置必须为 JSON 对象');
+    final userAgent = idjText(data['userAgent']);
+    if (userAgent.length > 2048 || RegExp(r'[\x00-\x1f\x7f]').hasMatch(userAgent)) {
+      throw const FormatException('User-Agent 无效');
+    }
+    if (data['cookies'] != null) {
+      if (data['cookies'] is! List) throw const FormatException('Cookie 必须为 JSON 数组');
+      IduanJuSession.validate(data['cookies']);
+    }
+    final login = idjText(data['loginUrl']);
+    final effective = IduanJuPlugin({...plugin.manifest, 'permissions': {
+      ...plugin.permissions, for (final field in ['http', 'media']) if (data[field] != null) field: data[field],
+    }}, plugin.script);
+    if (login.isNotEmpty && (HikerHttp.url(login) == null || !effective.allows(Uri.parse(login)))) {
+      throw const FormatException('验证页必须使用已授权的 HTTP(S) 域名');
+    }
+    final text = jsonEncode(data);
+    if (utf8.encode(text).length > 256 * 1024) throw const FormatException('插件设置数据过大');
+    if (!await (await SharedPreferences.getInstance()).setString('iduanju_options_${plugin.id}', text)) {
+      throw const FormatException('保存失败，请重试');
+    }
+    _browse.clear();
+  });
+
+  Future<IduanJuObject> storage(String id) async => idjObject(jsonDecode(
+    (await SharedPreferences.getInstance()).getString('iduanju_state_$id') ?? '{}'));
+
+  Future<void> saveStorage(String id, IduanJuObject state) async {
+    await (_running[id] ?? Future.value());
+    final text = jsonEncode(state);
+    if (utf8.encode(text).length > 1024 * 1024) throw const FormatException('插件私有存储不能超过 1 MB');
+    if (!await (await SharedPreferences.getInstance()).setString('iduanju_state_$id', text)) {
+      throw const FormatException('保存失败，请重试');
+    }
+    _browse.clear();
+  }
+
+  Future<void> clearData(IduanJuPlugin plugin) async {
+    await (_running[plugin.id] ?? Future.value());
+    final data = (await options(plugin.id))..remove('cookies');
+    await saveOptions(plugin, data);
+    await (await SharedPreferences.getInstance()).remove('iduanju_state_${plugin.id}');
+    _browse.clear();
+    _logs.remove(plugin.id);
   }
 
   Future<List<IduanJuSubscription>> subscriptions() async {
@@ -188,7 +290,7 @@ class IduanJuService {
   }
 
   Future<void> install(IduanJuPlugin plugin) => _write(() async {
-    final installed = await plugins();
+    final installed = await _installed();
     final index = installed.indexWhere((item) => item.id == plugin.id);
     if (index < 0) {
       installed.add(plugin);
@@ -209,7 +311,7 @@ class IduanJuService {
   });
 
   Future<void> manage(String id, {bool? enabled}) => _write(() async {
-    final installed = await plugins();
+    final installed = await _installed();
     await _save(_pluginsKey, [
       for (final item in installed)
         if (item.id != id) item.toJson()
@@ -217,7 +319,10 @@ class IduanJuService {
     ]);
     if (enabled == null) {
       await (await SharedPreferences.getInstance()).remove('iduanju_state_$id');
+      await (await SharedPreferences.getInstance()).remove('iduanju_options_$id');
+      _logs.remove(id);
     }
+    _browse.clear();
   });
 
   Future<void> saveSubscription(IduanJuSubscription subscription) => _write(() async {
@@ -254,7 +359,7 @@ class IduanJuService {
       script = await HikerHttp.read(origin.resolve(entry), maxBytes: 1024*1024,
         allowUri: (uri) => uri.origin == origin.origin);
     }
-    return IduanJuPlugin.parse(manifest, script is String ? script : '');
+    return IduanJuPlugin.parse({...manifest, if (origin != null) '_dtvSource': origin.toString()}, script is String ? script : '');
   }
 
   IduanJuPlugin _m3u(String text, Uri? origin, String? name) {
@@ -355,6 +460,7 @@ export default {
   }
 
   Future<IduanJuObject> _invoke(IduanJuPlugin plugin, String action, IduanJuObject args) async {
+    plugin = await configured(plugin);
     final prefs = await SharedPreferences.getInstance();
     final stateKey = 'iduanju_state_${plugin.id}';
     final bootstrap = await rootBundle.loadString('assets/iduanju_runtime.js');
@@ -364,7 +470,7 @@ export default {
       'state': jsonDecode(prefs.getString(stateKey) ?? '{}'),
       'storage': plugin.permissions['storage'] == true,
       'settings': {for (final item in idjRows(plugin.manifest['settings']))
-        idjText(item['key']):item['default']},
+        idjText(item['key']):item['default'], ...idjObject((await options(plugin.id))['settings'])},
       'now': DateTime.now().millisecondsSinceEpoch,
       'seed': random.nextInt(1 << 30),
       'entropy': List.generate(2048, (_) => random.nextInt(256).toRadixString(16).padLeft(2,'0')).join(),
@@ -376,8 +482,12 @@ export default {
     final timeout = Duration(seconds: action == 'danmaku' ? 6 : 38);
     var size = 0;
     for (var round = 0; round < 96 && limit.elapsed < timeout; round++) {
-      final output = await _evaluate('$bootstrap\niduanjuRun(${jsonEncode(spec)}, '
-          '(host) => {"use strict";\n${plugin.executable}\n});').timeout(
+      final source = '$bootstrap\niduanjuRun(${jsonEncode(spec)}, '
+          '(host) => {"use strict";\n${plugin.executable}\n});';
+      if (source.length > 16 * 1024 * 1024 && utf8.encode(source).length > 64 * 1024 * 1024) {
+        throw const FormatException('插件累计响应数据过大');
+      }
+      final output = await _evaluate(source).timeout(
             timeout - limit.elapsed,
             onTimeout: () => throw const FormatException('插件执行超时，请重试'),
           );
@@ -402,8 +512,8 @@ export default {
       }));
       for (final (i, request) in unseen.indexed) {
         final key = request['key'] as String;
-        size += key.length + jsonEncode(answers[i]).length;
-        if (size > 6 * 1024 * 1024) throw const FormatException('插件响应数据过大');
+        size += utf8.encode(key).length + utf8.encode(jsonEncode(answers[i])).length;
+        if (size > 48 * 1024 * 1024) throw const FormatException('插件响应数据过大');
         responses[key] = answers[i];
       }
     }
@@ -431,8 +541,15 @@ export default {
     if (kind == 'allowed' || kind == 'http') {
       final options = idjObject(data);
       final uri = HikerHttp.url(kind == 'allowed' ? data : options['url']);
-      if (kind == 'allowed') return uri != null && plugin.allows(uri);
-      if (uri == null || !plugin.allows(uri)) throw const FormatException('插件未声明该网络域名');
+      if (kind == 'allowed') {
+        final allowed = uri != null && plugin.allows(uri);
+        if (!allowed && uri != null) _log(plugin.id, '未授权 ${uri.host}');
+        return allowed;
+      }
+      if (uri == null || !plugin.allows(uri)) {
+        if (uri != null) _log(plugin.id, '未授权 ${uri.host}');
+        throw FormatException('插件未声明该网络域名${uri == null ? '' : '：${uri.host}'}，请到插件编辑中添加授权');
+      }
       final method = idjText(options['method'] ?? 'GET').toUpperCase();
       if (!const {'GET', 'HEAD', 'POST'}.contains(method)) {
         throw const FormatException('插件请求方法不受支持');
@@ -455,12 +572,38 @@ export default {
       if (bodyType == 'json' || raw != null && raw is! String) {
         headers.putIfAbsent('content-type', () => 'application/json');
       }
-      final requested = (double.tryParse(idjText(options['timeout'])) ?? 9000)
-          .clamp(750, 15000).round();
-      return _request(uri, allowUri: plugin.allows, method: method, headers: headers,
-        body: body, responseType: idjText(options['responseType']).toLowerCase(),
-        timeout: Duration(milliseconds: min(requested, remaining.inMilliseconds)),
-        followRedirects: options['redirect'] != 'manual');
+      final requested = (double.tryParse(idjText(options['timeout'])) ?? 20000)
+          .clamp(750, 30000).round();
+      final duration = Duration(milliseconds: min(requested, remaining.inMilliseconds));
+      final responseType = idjText(options['responseType']).toLowerCase();
+      _log(plugin.id, '$method ${uri.host}');
+      try {
+        final request = _request;
+        final IduanJuObject result;
+        if (request != null) {
+          result = await request(uri, allowUri: plugin.allows, method: method, headers: headers,
+            body: body, responseType: responseType, timeout: duration, followRedirects: options['redirect'] != 'manual');
+        } else {
+          final data = await this.options(plugin.id);
+          final session = IduanJuSession(data['cookies'] is List ? data['cookies'] : []);
+          final agent = idjText(data['userAgent']);
+          if (agent.isNotEmpty) headers['user-agent'] = agent;
+          try {
+            result = await (Platform.isWindows ? IduanJuWindowsHttp.request : HikerHttp.request)(uri,
+              allowUri: plugin.allows, method: method, headers: headers, body: body,
+              responseType: responseType, timeout: duration, followRedirects: options['redirect'] != 'manual',
+              cookieHeader: session.header, onCookies: session.receive);
+          } finally {
+            // Merge into current preferences, preserving edits made while a request was in flight.
+            await _saveCookies(plugin.id, data['cookies'] as List? ?? [], session.cookies);
+          }
+        }
+        _log(plugin.id, '${result['status']} ${uri.host}');
+        return result;
+      } catch (error) {
+        _log(plugin.id, '${error.runtimeType} ${uri.host}');
+        rethrow;
+      }
     }
     if (kind == 'digest' && data is List && data.length == 3) {
       final opt = idjObject(data[2]);

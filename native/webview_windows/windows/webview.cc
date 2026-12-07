@@ -417,6 +417,22 @@ bool Webview::ClearCookies() {
                                               L"{}", nullptr) == S_OK;
 }
 
+void Webview::CookieOperation(const std::string& method, const std::string& parameters,
+                             ScriptExecutedCallback callback) {
+  if (!IsValid() || (method != "Network.getAllCookies" && method != "Network.deleteCookies")) {
+    callback(false, "");
+    return;
+  }
+  const HRESULT status = webview_->CallDevToolsProtocolMethod(
+      util::Utf16FromUtf8(method).c_str(), util::Utf16FromUtf8(parameters).c_str(),
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+          [callback](HRESULT error, LPCWSTR json) -> HRESULT {
+            callback(SUCCEEDED(error), json ? util::Utf8FromUtf16(json) : "{}");
+            return S_OK;
+          }).Get());
+  if (FAILED(status)) callback(false, "");
+}
+
 bool Webview::ClearCache() {
   if (!IsValid()) {
     return false;

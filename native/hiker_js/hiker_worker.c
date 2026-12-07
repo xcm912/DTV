@@ -8,7 +8,7 @@ __declspec(dllimport) char *dtv_hiker_eval(const char *source, size_t length);
 __declspec(dllimport) void dtv_hiker_free(char *value);
 
 int main(void) {
-    const size_t limit = 16 * 1024 * 1024;
+    const size_t limit = 64 * 1024 * 1024;
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     char *source = malloc(limit + 1);

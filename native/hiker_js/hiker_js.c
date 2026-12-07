@@ -24,11 +24,11 @@ static int expired(JSRuntime *runtime, void *opaque) {
 }
 
 DTV_EXPORT char *dtv_hiker_eval(const char *source, size_t length) {
-    if (!source || length > 16 * 1024 * 1024) return NULL;
+    if (!source || length > 64 * 1024 * 1024) return NULL;
     JSRuntime *runtime = JS_NewRuntime();
     if (!runtime) return NULL;
-    uint64_t deadline = monotonic_ms() + 900;
-    JS_SetMemoryLimit(runtime, 64 * 1024 * 1024);
+    uint64_t deadline = monotonic_ms() + (length > 1024 * 1024 ? 3000 : 900);
+    JS_SetMemoryLimit(runtime, (length > 4 * 1024 * 1024 ? 256 : 64) * 1024 * 1024);
     JS_SetMaxStackSize(runtime, 384 * 1024);
     JS_SetCanBlock(runtime, false);
     JS_SetInterruptHandler(runtime, expired, &deadline);
@@ -50,7 +50,7 @@ DTV_EXPORT char *dtv_hiker_eval(const char *source, size_t length) {
             size_t size;
             const char *data = JS_ToCStringLen(context, &size, value);
             if (data) {
-                if (size <= 8 * 1024 * 1024) {
+                if (size <= (length > 8 * 1024 * 1024 ? 48 : 8) * 1024 * 1024) {
                     copy = malloc(size + 1);
                     if (copy) memcpy(copy, data, size + 1);
                 }
