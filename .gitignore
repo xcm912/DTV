@@ -44,3 +44,6 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 .ace-tool/
+node_modules/
+native/catpaw/android-sdk/
+native/catpaw/ios-sdk/
