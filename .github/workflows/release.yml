@@ -190,7 +190,8 @@ jobs:
   ios:
     needs: source
     runs-on: ${{ inputs.ios_runner || 'macos-15-intel' }}
-    timeout-minutes: 45
+    # Cold Intel builds prepare Python/Node, test the simulator, then build IPA.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
