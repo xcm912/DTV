@@ -7,6 +7,14 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      ios_runner:
+        description: 'iOS runner (Intel avoids the macOS arm64 capacity queue)'
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
 
 permissions:
   contents: read
@@ -62,14 +70,22 @@ jobs:
           distribution: zulu
           java-version: '17'
           cache: gradle
-      - name: Set up Android SDK and CMake
+      - name: Set up Android SDK command-line tools
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools cmake;3.22.1'
+          packages: 'platform-tools'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      - name: Install and verify Android NDK, CMake and SDK platform
+        run: bash scripts/setup_android_sdk.sh
+      - name: Prepare embedded CatPaw Node.js runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.1'
+      - name: Package CatPaw dependencies and Android Node runtime
+        run: python3 scripts/prepare_catpaw.py --android
       - run: flutter pub get --enforce-lockfile
       - name: Bundle Python for Android
         env:
@@ -125,10 +141,11 @@ jobs:
           unzip -Z1 "$apk" > apk-files.txt
           grep -Fx 'assets/app.zip' apk-files.txt
           for abi in armeabi-v7a arm64-v8a x86_64; do
-            for lib in libapp.so libflutter.so libpython3.13.so libdtv_hiker_js.so; do
+            for lib in libapp.so libflutter.so libpython3.13.so libdtv_hiker_js.so libdtv_catpaw_node.so libnode.so; do
               grep -Fx "lib/$abi/$lib" apk-files.txt
             done
           done
+          grep -Fx 'assets/flutter_assets/assets/catpaw/runtime.zip' apk-files.txt
           grep -F 'android.intent.category.LEANBACK_LAUNCHER' android-badging.txt || \
             "$(dirname "$signer")/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F 'android.intent.category.LEANBACK_LAUNCHER'
       - run: cp build/app/outputs/flutter-apk/app-release.apk DTV-Android-test.apk
@@ -172,7 +189,7 @@ jobs:
 
   ios:
     needs: source
-    runs-on: macos-15
+    runs-on: ${{ inputs.ios_runner || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -182,6 +199,9 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.1'
       - run: bash scripts/build_ios_ipa.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -208,6 +228,12 @@ jobs:
           SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
           SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
         run: dart run serious_python:main package python/tvbox --platform Windows -r -r -r python/tvbox/requirements.txt
+      - name: Prepare bundled CatPaw Node.js runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.1'
+      - name: Package CatPaw dependencies and Windows Node runtime
+        run: python scripts/prepare_catpaw.py --windows
       - run: flutter build windows --release --no-pub
         env:
           SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/tvbox/app
@@ -217,7 +243,8 @@ jobs:
         run: |
           $env:DTV_TVBOX_SMOKE_ROOT = (Resolve-Path 'build/windows/x64/runner/Release').Path
           $env:PATH = "$env:DTV_TVBOX_SMOKE_ROOT;$env:PATH"
-          flutter test --no-pub --reporter expanded test/windows_tvbox_runtime_test.dart test/video_playback_test.dart
+          $env:DTV_CATPAW_NODE = Join-Path $env:DTV_TVBOX_SMOKE_ROOT 'catpaw/node.exe'
+          flutter test --no-pub --reporter expanded test/windows_tvbox_runtime_test.dart test/video_playback_test.dart test/catpaw_service_test.dart test/catpaw_search_test.dart
       - name: Verify DTV Windows launch and package it
         shell: pwsh
         run: |
