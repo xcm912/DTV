@@ -43,6 +43,9 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final int episodeIndex;
   final ValueChanged<int>? onEpisodeSelected;
   final bool startFullscreen;
+  final int playbackRevision;
+  final bool isResolving;
+  final String? resolveError;
   final ValueChanged<bool>? onFullscreenChanged;
   final Function(Duration position, Duration duration, {bool isFinal})?
   onProgress;
@@ -77,6 +80,9 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.episodeIndex = 0,
     this.onEpisodeSelected,
     this.startFullscreen = false,
+    this.playbackRevision = 0,
+    this.isResolving = false,
+    this.resolveError,
     this.onFullscreenChanged,
     this.onProgress,
     this.onEnded,
@@ -114,6 +120,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   ({Uri url, Map<String, String> headers})? _iosFlv;
   final _danmaku = ValueNotifier<List<Danmaku>>([]);
   final _caption = ValueNotifier('');
+  final _fullscreenRevision = ValueNotifier(0);
   Timer? _captionTimer, _pipTimer;
   bool _resumeAfterBackground = false;
 
@@ -126,14 +133,17 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _restoreFullscreen = widget.startFullscreen;
     WidgetsBinding.instance.addObserver(this);
     WakelockPlus.enable();
-    _initializePlayer();
-    unawaited(_loadDanmaku());
+    if (!widget.isResolving && widget.resolveError == null) {
+      _initializePlayer();
+      unawaited(_loadDanmaku());
+    }
   }
 
   Future<void> _loadDanmaku() async {
+    final requestId = _requestId;
     try {
       final rows = await widget.loadDanmaku?.call();
-      if (mounted && rows != null && _danmaku.value.isEmpty) _danmaku.value = rows;
+      if (mounted && requestId == _requestId && rows != null && _danmaku.value.isEmpty) _danmaku.value = rows;
     } catch (error) {
       debugPrint('DTV 弹幕加载失败：$error');
     }
@@ -142,17 +152,41 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   @override
   void didUpdateWidget(EchoVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url ||
+    if (!widget.isResolving && widget.resolveError == null && (
+        oldWidget.isResolving || oldWidget.resolveError != null ||
+        oldWidget.url != widget.url ||
+        oldWidget.playbackRevision != widget.playbackRevision ||
         oldWidget.episodeIndex != widget.episodeIndex ||
         oldWidget.isLive != widget.isLive ||
         oldWidget.isCms != widget.isCms ||
         oldWidget.probeTvBoxMedia != widget.probeTvBoxMedia ||
         oldWidget.referer != widget.referer ||
-        !mapEquals(oldWidget.httpHeaders, widget.httpHeaders)) {
+        !mapEquals(oldWidget.httpHeaders, widget.httpHeaders))) {
       _fallbackPlayback = null;
       _reopenedAfterError = false;
+      final previous = _videoController?.value;
+      if (previous?.isInitialized == true) {
+        oldWidget.onProgress?.call(previous!.position, previous.duration, isFinal: true);
+      }
+      scheduleMicrotask(() {
+        if (!mounted || _isDisposed) return;
+        _danmaku.value = [];
+        _caption.value = '';
+      });
       _initializePlayer();
+      unawaited(_loadDanmaku());
     }
+    if (!oldWidget.isResolving && widget.isResolving) {
+      final previous = _videoController;
+      scheduleMicrotask(() => previous?.pause());
+    }
+    _refreshFullscreen();
+  }
+
+  void _refreshFullscreen() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_isDisposed) _fullscreenRevision.value++;
+    });
   }
 
   Future<void> _initializePlayer({
@@ -165,15 +199,6 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final requestId = ++_requestId;
     bool isCurrent() => !_isDisposed && requestId == _requestId;
 
-    // Let Chewie finish closing its own route before disposing its controllers.
-    final route = _fullScreenRoute;
-    _restoreFullscreen = _restoreFullscreen || route?.isCurrent == true;
-    if (route != null) {
-      _closeFullScreen(route);
-      await route.completed;
-      if (!isCurrent()) return;
-    }
-
     _startupWatchdog?.cancel();
     _retryDirectOnError = false;
     _retryIosCompatibilityOnError = false;
@@ -185,17 +210,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _lastProgressSaveTime = null;
     final oldController = _videoController;
     oldController?.removeListener(_videoListener);
-    if (oldController != null) unawaited(_releaseVideo(oldController));
+    scheduleMicrotask(() => oldController?.pause());
     _cancelOpening();
     _videoController = null;
     _reportedVideoSize = null;
-    _chewieController?.dispose();
-    _chewieController = null;
     setState(() {
       _isInitializing = true;
       _errorMessage = null;
       _iosFlv = null;
     });
+    _refreshFullscreen();
 
     final source = _fallbackPlayback;
     final sourceUrl = source?.url;
@@ -358,6 +382,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       // 进度监听
       controller.addListener(_videoListener);
 
+      final oldChewie = _chewieController;
       _chewieController = ChewieController(
         videoPlayerController: controller,
         looping: false,
@@ -410,6 +435,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           backgroundColor: Colors.white.withValues(alpha: 0.1),
         ),
       );
+      // Keep the Chewie host and fullscreen route mounted while replacing media.
+      // Its state transfers fullscreen to the new controller on the next build.
+      if (oldChewie != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          oldChewie.dispose();
+          unawaited(_releaseVideo(oldChewie.videoPlayerController));
+        });
+      }
       if (_restoreFullscreen) {
         final chewie = _chewieController!;
         _restoreFullscreen = false;
@@ -447,6 +480,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     } finally {
       if (isCurrent()) {
         setState(() => _isInitializing = false);
+        _refreshFullscreen();
       }
     }
   }
@@ -572,9 +606,18 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }),
       );
     }
-    final body = widget.enhancedSettings == null ? controls : ChewieControllerProvider(
-      controller: controls.controller,
-      child: _enhancedBody(controls.controller, fullscreen: true),
+    final body = ValueListenableBuilder<int>(
+      valueListenable: _fullscreenRevision,
+      builder: (context, _, __) {
+        final placeholder = _playbackPlaceholder();
+        if (placeholder != null) return placeholder;
+        final chewie = _chewieController!;
+        return ChewieControllerProvider(
+          controller: chewie,
+          child: widget.enhancedSettings == null ? controls.child
+              : _enhancedBody(chewie, fullscreen: true),
+        );
+      },
     );
     final player = Scaffold(
       backgroundColor: Colors.black,
@@ -831,7 +874,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   void _notifyEnded() {
     final callback = widget.onEnded;
-    if (_endNotified || callback == null) return;
+    if (_endNotified || callback == null || widget.isResolving) return;
     _endNotified = true;
     callback();
   }
@@ -857,7 +900,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       }
     }
 
-    final video = _videoController;
+    final video = _videoController ?? _chewieController?.videoPlayerController;
     final chewie = _chewieController;
     final route = _fullScreenRoute;
     video?.removeListener(_videoListener);
@@ -871,6 +914,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       if (video != null) await _releaseVideo(video);
       _caption.dispose();
       _danmaku.dispose();
+      _fullscreenRevision.dispose();
     });
     WakelockPlus.disable();
     super.dispose();
@@ -910,7 +954,21 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       }
     });
 
-    if (_errorMessage != null) {
+    final placeholder = _playbackPlaceholder();
+    final chewie = _chewieController;
+    final host = chewie == null ? null : widget.enhancedSettings != null
+        ? _IduanJuChewie(controller: chewie, child: _enhancedBody(chewie))
+        : Chewie(controller: chewie);
+    if (host == null) return placeholder ?? const SizedBox.shrink();
+    return Stack(fit: StackFit.expand, children: [
+      Offstage(offstage: placeholder != null, child: host),
+      if (placeholder != null) placeholder,
+    ]);
+  }
+
+  Widget? _playbackPlaceholder() {
+    final error = widget.resolveError ?? _errorMessage;
+    if (error != null) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -918,7 +976,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             const Icon(Icons.error_outline, color: Colors.white54, size: 42),
             const SizedBox(height: 16),
             Text(
-              _errorMessage!,
+              error,
               style: const TextStyle(color: Colors.white70, fontSize: 13),
               textAlign: TextAlign.center,
             ),
@@ -945,24 +1003,19 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         },
       );
     }
-    if (_isInitializing || _chewieController == null) {
+    if (widget.isResolving || _isInitializing || _chewieController == null) {
       return const Center(
         child: CircularProgressIndicator(color: Colors.white),
       );
     }
 
-    final chewie = _chewieController!;
-    if (widget.enhancedSettings != null) {
-      return _IduanJuChewie(key: ObjectKey(chewie), controller: chewie,
-        child: _enhancedBody(chewie));
-    }
-    return Chewie(key: ObjectKey(chewie), controller: chewie);
+    return null;
   }
 }
 
 // Chewie still owns the fullscreen route, orientation and platform chrome.
 class _IduanJuChewie extends Chewie {
-  const _IduanJuChewie({super.key, required super.controller, required this.child});
+  const _IduanJuChewie({required super.controller, required this.child});
   final Widget child;
 
   @override

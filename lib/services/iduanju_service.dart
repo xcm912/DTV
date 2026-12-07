@@ -415,7 +415,12 @@ export default {
       final value = await _operation(plugin, idjText(request['kind']), request['data'], remaining);
       return {'value':value};
     } on TimeoutException {
-      return {'error': '插件网络请求超时'};
+      final uri = HikerHttp.url(idjObject(request['data'])['url']);
+      return {'error': '插件网络请求超时${uri == null ? '' : '（${uri.host}）'}，请检查系统代理或站点连接'};
+    } on TlsException {
+      return {'error': '插件 HTTPS 连接失败，请检查代理或站点证书'};
+    } on SocketException {
+      return {'error': '插件连接失败，请检查系统代理是否开启及站点是否可访问'};
     } catch (error) {
       return {'error':error is FormatException ? error.message :
           error is HttpException ? error.message : '插件请求失败，请检查网络'};

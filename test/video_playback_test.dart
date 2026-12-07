@@ -585,7 +585,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('episode picker changes episode inline and restores fullscreen', (tester) async {
+  testWidgets('episode picker changes episode inline and retains fullscreen', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.binding.defaultBinaryMessenger.setMockMessageHandler(

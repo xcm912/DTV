@@ -61,9 +61,9 @@ class _PlayPageState extends ConsumerState<PlayPage> {
   int _playbackAttempt = 0;
   bool _autoPlay = true;
   bool _reloading = false;
-  bool _fullscreen = false, _restoreFullscreen = false;
   int? _finishedAttempt;
   String? _reloadError;
+  int? _requestedEpisode;
   Timer? _sleepTimer;
   int _sleepMinutes = 0;
   late final IduanJuVideoSettings? _enhanced = switch (widget.enhancedPreferences) {
@@ -100,16 +100,19 @@ class _PlayPageState extends ConsumerState<PlayPage> {
       return;
     }
     setState(() {
-      _restoreFullscreen = _fullscreen;
-      _fullscreen = false;
-      _episode = index;
-      _playbackAttempt++;
       _reloading = true;
+      _requestedEpisode = index;
       _reloadError = null;
     });
     try {
       final playback = await resolve(index);
-      if (mounted) setState(() => _playback = playback);
+      if (mounted) {
+        setState(() {
+          _playback = playback;
+          _episode = index;
+          _playbackAttempt++;
+        });
+      }
     } catch (error) {
       if (mounted) {
         setState(
@@ -123,7 +126,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
     }
   }
 
-  void _retry() => _loadEpisode(_episode);
+  void _retry() => _loadEpisode(_requestedEpisode ?? _episode);
 
   void _next(int current, int attempt) {
     if (current == _episode && attempt == _playbackAttempt && _hasNext) {
@@ -147,17 +150,10 @@ class _PlayPageState extends ConsumerState<PlayPage> {
         body: Stack(
           children: [
             Positioned.fill(
-              child: _reloading
-                    ? const Center(child: CircularProgressIndicator())
-                    : _reloadError != null
-                    ? Center(
-                        child: TextButton(
-                          onPressed: _retry,
-                          child: Text('$_reloadError · 重试'),
-                        ),
-                      )
-                    : EchoVideoPlayer(
-                        key: ValueKey(attempt),
+              child: EchoVideoPlayer(
+                        playbackRevision: attempt,
+                        isResolving: _reloading,
+                        resolveError: _reloadError,
                         url: _playback?.url.toString() ?? widget.videoUrl,
                         title: title,
                         isLive: widget.isLive,
@@ -191,13 +187,6 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                         episodeTitles: widget.episodeTitles,
                         episodeIndex: current,
                         onEpisodeSelected: widget.resolveEpisode == null ? null : _loadEpisode,
-                        startFullscreen: _restoreFullscreen,
-                        onFullscreenChanged: (value) {
-                          if (attempt == _playbackAttempt) {
-                            _fullscreen = value;
-                            if (value) _restoreFullscreen = false;
-                          }
-                        },
                         onEnded: widget.isLive || widget.episodeTitles.isEmpty ? null : () {
                           _finishedAttempt = attempt;
                           widget.onEpisodeProgress?.call(current, 0);

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'hiker_rule_import.dart';
+import 'hiker_proxy.dart';
 
 typedef _Response = ({
   Uint8List bytes, ContentType? contentType, int status, int total,
@@ -47,6 +48,19 @@ class HikerHttp {
   static bool _fakeDnsAddress(InternetAddress address) {
     final bytes = address.rawAddress;
     return bytes.length == 4 && bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19);
+  }
+
+  static List<InternetAddress> connectionAddresses(Uri target,
+      List<InternetAddress> addresses, {Uri? localOrigin}) {
+    final local = localOrigin != null && target.origin == localOrigin.origin;
+    final literal = InternetAddress.tryParse(target.host);
+    if (!local && literal != null && !_publicAddress(literal)) {
+      throw const FormatException('规则地址须为公网 HTTP(S) 地址');
+    }
+    final allowed = addresses.where((address) => _publicAddress(address) ||
+        local || literal == null && _fakeDnsAddress(address)).toList();
+    if (allowed.isEmpty) throw const FormatException('规则地址须为公网 HTTP(S) 地址');
+    return allowed;
   }
 
   static final _headerName = RegExp(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
@@ -214,22 +228,29 @@ class HikerHttp {
     bool followRedirects = true,
   }) async {
     final client = HttpClient()..connectionTimeout = timeout;
-    client.findProxy = (_) => 'DIRECT';
-    client.connectionFactory = (target, _, _) async {
-      final List<InternetAddress> addresses;
-      try {
-        addresses = await InternetAddress.lookup(target.host).timeout(timeout);
-      } on SocketException {
-        throw const FormatException('站点域名解析失败，请检查当前网络或代理的 DNS 设置');
-      }
-      final allowed = addresses.where((address) => _publicAddress(address) ||
-          localOrigin != null && target.origin == localOrigin.origin).toList();
-      if (allowed.isEmpty) {
-        if (InternetAddress.tryParse(target.host) == null && addresses.any(_fakeDnsAddress)) {
-          throw const FormatException('站点被代理 DNS 解析成虚拟 IP，请对该站启用真实 IP DNS（Real-IP）后重试');
-        }
+    client.findProxy = HikerProxy.current();
+    client.connectionFactory = (target, proxyHost, proxyPort) async {
+      final local = localOrigin != null && target.origin == localOrigin.origin;
+      final literal = InternetAddress.tryParse(target.host);
+      if (!local && literal != null && !_publicAddress(literal)) {
         throw const FormatException('规则地址须为公网 HTTP(S) 地址');
       }
+      final List<InternetAddress> addresses;
+      try {
+        final dnsTimeout = proxyHost != null && timeout > const Duration(seconds: 2)
+            ? const Duration(seconds: 2) : timeout;
+        addresses = await InternetAddress.lookup(target.host).timeout(dnsTimeout);
+      } on SocketException {
+        if (proxyHost != null) return _connectProxy(proxyHost, proxyPort!, timeout);
+        throw const FormatException('站点域名解析失败，请检查当前网络或代理的 DNS 设置');
+      } on TimeoutException {
+        if (proxyHost != null) return _connectProxy(proxyHost, proxyPort!, timeout);
+        rethrow;
+      }
+      final allowed = connectionAddresses(target, addresses, localOrigin: localOrigin);
+      // A VPN maps DNS-derived 198.18.0.0/15 addresses back to the hostname.
+      // Literal Fake-IP URLs and other private address ranges remain blocked.
+      if (proxyHost != null) return _connectProxy(proxyHost, proxyPort!, timeout);
       return _connect(target, allowed, timeout);
     };
     try {
@@ -247,6 +268,14 @@ class HikerHttp {
     } finally {
       client.close(force: true);
     }
+  }
+
+  static Future<ConnectionTask<Socket>> _connectProxy(
+      String host, int port, Duration timeout) async {
+    final addresses = await InternetAddress.lookup(host).timeout(timeout);
+    if (addresses.isEmpty) throw const SocketException('系统代理地址无法解析');
+    // HttpClient owns CONNECT and TLS to the original site over this plain socket.
+    return _connect(Uri(scheme: 'http', host: host, port: port), addresses, timeout);
   }
 
   static ConnectionTask<Socket> _connect(

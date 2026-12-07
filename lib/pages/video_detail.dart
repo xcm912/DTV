@@ -60,7 +60,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Future<TvBoxPlayback>? _tvBoxPlayback;
   PlayGroup? get _selectedLine => _currentSource?.playGroups[_lineIndex];
   int _currentEpisodeIndex = 0;
-  bool _playerFullscreen = false, _restoreEpisodeFullscreen = false;
   Size? _videoSize;
   final _failedPlaybackUrls = <String>{};
   double? _initialResumePosition;
@@ -565,8 +564,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final group = _selectedLine;
     if (group == null || group.urls.isEmpty) return;
     setState(() {
-      _restoreEpisodeFullscreen = _playerFullscreen;
-      _playerFullscreen = false;
       final episode = index >= 0 && index < group.urls.length ? index : 0;
       if (group.urls[_currentEpisodeIndex] != group.urls[episode]) _videoSize = null;
       _failedPlaybackUrls.clear();
@@ -925,8 +922,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           _playNextEpisode();
         }
       }
-      Widget player(String url, Map<String, String> headers) => EchoVideoPlayer(
-        key: _needsPlaybackResolution(source) ? ValueKey(resolution) : _playerKey,
+      Widget player(String url, Map<String, String> headers,
+          {bool resolving = false, String? error}) => EchoVideoPlayer(
+        key: _playerKey,
+        playbackRevision: resolution?.hashCode ?? 0,
+        isResolving: resolving,
+        resolveError: error,
         url: url,
         httpHeaders: headers,
         isCms: !_needsPlaybackResolution(source),
@@ -970,13 +971,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             _handlePlayAction(index);
           }
         },
-        startFullscreen: _restoreEpisodeFullscreen,
-        onFullscreenChanged: (value) {
-          if (_currentEpisodeIndex == episode && _tvBoxPlayback == resolution) {
-            _playerFullscreen = value;
-            if (value) _restoreEpisodeFullscreen = false;
-          }
-        },
         onProgress: (pos, dur, {isFinal = false}) {
           if (_currentSource == source && _selectedLine?.name == group.name && _currentEpisodeIndex == episode) {
             _savePlayRecord(pos, dur, isFinal: isFinal);
@@ -991,18 +985,20 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               future: resolution,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator(color: Colors.white));
+                  return player(snapshot.data?.url.toString() ?? group.urls[episode],
+                    snapshot.data?.headers ?? const {}, resolving: true);
                 }
                 if (snapshot.data case final playback?) {
                   return player(playback.url.toString(), playback.headers);
                 }
                 final error = snapshot.error;
-                return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(error is FormatException ? error.message : '无法解析播放地址', style: const TextStyle(color: Colors.white70)),
+                return Stack(fit: StackFit.expand, children: [
+                  player(group.urls[episode], const {}, error:
+                    error is FormatException ? error.message : '无法解析播放地址'),
                   if (error is TvBoxWebPlayback)
-                    TextButton(onPressed: () => openTvBoxPlaybackPage(context, error.url), child: const Text('打开播放网页')),
-                  TextButton(onPressed: () => _handlePlayAction(episode), child: const Text('重试', style: TextStyle(color: Colors.white))),
-                ]));
+                    Align(alignment: Alignment.bottomCenter,
+                      child: TextButton(onPressed: () => openTvBoxPlaybackPage(context, error.url), child: const Text('打开播放网页'))),
+                ]);
               },
             )
           : player(group.urls[episode], const {});
