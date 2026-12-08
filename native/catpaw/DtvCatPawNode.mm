@@ -17,13 +17,22 @@
   for (id value in args) if (![value isKindOfClass:[NSString class]]) {
     result([FlutterError errorWithCode:@"arguments" message:@"启动参数必须是字符串" details:nil]); return;
   }
-  if (![[NSFileManager defaultManager] isReadableFileAtPath:args[0]]) {
+  NSFileManager* files = [NSFileManager defaultManager];
+  if (![files isReadableFileAtPath:args[0]]) {
     result([FlutterError errorWithCode:@"entrypoint" message:@"猫爪运行入口不可读" details:nil]);
     return;
   }
   static BOOL started = NO;
   @synchronized([DtvCatPawNode class]) {
     if (!started) {
+      NSString* readyPath = args[2];
+      BOOL isDirectory = NO;
+      NSError* error = nil;
+      if ([files fileExistsAtPath:readyPath isDirectory:&isDirectory] &&
+          (isDirectory || ![files removeItemAtPath:readyPath error:&error])) {
+        result([FlutterError errorWithCode:@"ready_file" message:@"无法清除猫爪运行状态" details:error.localizedDescription]);
+        return;
+      }
       started = YES;
       // Initialize the manager and its workers without JIT or embedded snapshots.
       // CatPaw installs Fetch backed by Node HTTP before it loads any source.
@@ -44,6 +53,11 @@
         }
         int status = node_start((int)values.count, argv);
         if (status != 0) NSLog(@"CatPaw Node exited with status %d", status);
+        if (![files fileExistsAtPath:readyPath]) {
+          NSString* message = [NSString stringWithFormat:@"Node.js 已退出（退出码 %d）", status];
+          NSData* marker = [NSJSONSerialization dataWithJSONObject:@{@"error": message} options:0 error:nullptr];
+          [marker writeToFile:readyPath options:NSDataWritingAtomic error:nullptr];
+        }
         free(argv); free(storage);
       }];
       thread.name = @"DTV-CatPaw-Node";

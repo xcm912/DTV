@@ -297,7 +297,8 @@ class CatPawService extends TvBoxService {
       }
       await marker.writeAsString('complete', flush: true);
     }
-    final entrypoint = '${runtime.path}${Platform.pathSeparator}server.cjs';
+    final script = Platform.isIOS ? 'ios_bootstrap.cjs' : 'server.cjs';
+    final entrypoint = '${runtime.path}${Platform.pathSeparator}$script';
     final ready = File('${dir.path}${Platform.pathSeparator}node-ready.json');
     // Native Node can start once per process. Reconnect on provider recreation.
     if (Platform.isAndroid || Platform.isIOS) {
@@ -305,7 +306,8 @@ class CatPawService extends TvBoxService {
         if (await ready.exists() && await _connectReady(ready)) return;
       } catch (_) {}
     }
-    if (await ready.exists()) await ready.delete();
+    // The iOS plugin clears an old marker when it starts Node in a new process.
+    if (!Platform.isIOS && await ready.exists()) await ready.delete();
     final random = Random.secure();
     final token = List.generate(
       32,
@@ -368,6 +370,8 @@ class CatPawService extends TvBoxService {
 
   Future<bool> _connectReady(File file) async {
     final data = jsonDecode(await file.readAsString()) as Map;
+    final error = data['error'];
+    if (error is String) throw StateError('Node.js 启动失败：$error');
     final origin = Uri.parse(data['origin'] as String);
     if (origin.scheme != 'http' || origin.host != '127.0.0.1') return false;
     final token = data['token'] as String;

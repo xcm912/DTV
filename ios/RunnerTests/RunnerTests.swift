@@ -7,12 +7,14 @@ import XCTest
 class RunnerTests: XCTestCase {
   @MainActor
   func testCatPawImportsAndSearchesWithEmbeddedJitlessNode() async throws {
-    let runtime = try XCTUnwrap(Bundle(for: RunnerTests.self).resourceURL)
+    let bundledRuntime = try XCTUnwrap(Bundle(for: RunnerTests.self).resourceURL)
       .appendingPathComponent("CatPawRuntime")
-    let entrypoint = runtime.appendingPathComponent("server.cjs")
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
+    let runtime = root.appendingPathComponent("runtime", isDirectory: true)
+    try FileManager.default.copyItem(at: bundledRuntime, to: runtime)
+    let entrypoint = runtime.appendingPathComponent("ios_bootstrap.cjs")
     let id = String(repeating: "a", count: 64)
     let source = """
       const axios=require('axios');
@@ -54,6 +56,10 @@ class RunnerTests: XCTestCase {
       return
     }
     let ready = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: readyFile)) as? [String: Any])
+    if let error = ready["error"] as? String {
+      XCTFail("CatPaw Node startup failed: \(error)")
+      return
+    }
     let origin = try XCTUnwrap(URL(string: try XCTUnwrap(ready["origin"] as? String)))
     func request(_ route: String, _ body: [String: Any]) async throws -> (Int, [String: Any]) {
       var request = URLRequest(url: origin.appendingPathComponent(route))

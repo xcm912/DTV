@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const { startManager } = require('../nodejs/catpaw/server.cjs');
 
 const fixture = `module.exports = {
@@ -138,4 +139,41 @@ test('fetch compatibility preserves HTTP errors, binary data and aborts', async 
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(fetchWithHttp(master, { signal:controller.signal }), { name:'AbortError' });
+});
+
+test('iOS Node reports startup failures before returning to the host', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dtv-catpaw-boot-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const entry = path.join(root, 'ios_bootstrap.cjs');
+  const ready = path.join(root, 'ready.json');
+  const host = path.join(root, 'host.cjs');
+  fs.copyFileSync(path.join(__dirname, '../nodejs/catpaw/ios_bootstrap.cjs'), entry);
+  fs.writeFileSync(host, [
+    "const fs = require('node:fs');",
+    'const poll = setInterval(() => {',
+    '  if (!fs.existsSync(' + JSON.stringify(ready) + ')) return;',
+    "  console.log('host read the startup error');",
+    '  clearInterval(poll);',
+    '}, 10);',
+  ].join('\n'));
+  for (const [source, message] of [
+    ["require('./missing.cjs')", /Cannot find module/],
+    [[
+      'exports.startManager = () => {',
+      "  setImmediate(() => { throw Error('async boot failure'); });",
+      '  return new Promise(() => {});',
+      '};',
+    ].join('\n'), /async boot failure/],
+  ]) {
+    fs.writeFileSync(path.join(root, 'server.cjs'), source);
+    const result = spawnSync(process.execPath, [
+      ...process.execArgv, '--require', host, entry, root, ready, 'fixture-token',
+    ], { encoding: 'utf8', timeout: 10000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /host read the startup error/);
+    assert.match(JSON.parse(fs.readFileSync(ready, 'utf8')).error, message);
+    assert.match(result.stderr, message);
+    fs.unlinkSync(ready);
+  }
 });

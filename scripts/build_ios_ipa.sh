@@ -78,13 +78,19 @@ xcrun simctl install "$simulator_id" build/ios/iphonesimulator/Runner.app
 xcrun simctl launch "$simulator_id" "$bundle_id"
 test_result_dir=$(mktemp -d "$PWD/build/ios/test-results.XXXXXX")
 test_result="$test_result_dir/Runner.xcresult"
+test_log="$test_result_dir/test.log"
 xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
   -destination "platform=iOS Simulator,id=$simulator_id" \
   -resultBundlePath "$test_result" \
-  -parallel-testing-enabled NO -only-testing:RunnerTests test || {
+  -parallel-testing-enabled NO -only-testing:RunnerTests test 2>&1 | tee "$test_log" || {
   test_status=$?
   if [[ -d "$test_result" ]]; then
     xcrun xcresulttool get test-results summary --path "$test_result" || true
+  fi
+  if [[ -f "$test_log" ]]; then
+    printf '\nCatPaw XCTest output\n'
+    sed -nE '/Test Case .*testCatPawImportsAndSearchesWithEmbeddedJitlessNode.* started\./,/^Restarting after unexpected exit|Test Case .*testCatPawImportsAndSearchesWithEmbeddedJitlessNode.* (passed|failed) /p' \
+      "$test_log" | tail -n 60 || true
   fi
   exit "$test_status"
 }
