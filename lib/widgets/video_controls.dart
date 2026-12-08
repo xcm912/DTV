@@ -9,6 +9,7 @@ import '../models/site.dart';
 import '../providers/android_tv_provider.dart';
 import '../services/resilient_video_controller.dart';
 import '../services/iduanju_device.dart';
+import '../services/playback_tuning.dart';
 import 'iduanju_video.dart';
 import 'remote_action.dart';
 import 'zen_ui.dart';
@@ -33,6 +34,9 @@ class ZenVideoControls extends ConsumerStatefulWidget {
   final ValueChanged<List<Danmaku>>? onDanmakuLoaded;
   final List<IduanJuSubtitle> externalSubtitles;
   final ValueChanged<double>? onPlaybackSpeedChanged;
+  final String? playbackEngineLabel;
+  final IosPlaybackEngine playbackEngine;
+  final ValueChanged<IosPlaybackEngine>? onPlaybackEngineChanged;
 
   const ZenVideoControls({
     super.key,
@@ -55,6 +59,9 @@ class ZenVideoControls extends ConsumerStatefulWidget {
     this.onDanmakuLoaded,
     this.externalSubtitles = const [],
     this.onPlaybackSpeedChanged,
+    this.playbackEngineLabel,
+    this.playbackEngine = IosPlaybackEngine.automatic,
+    this.onPlaybackEngineChanged,
   });
 
   @override
@@ -453,6 +460,9 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     return ListView(
       padding: EdgeInsets.zero,
       children: [
+        if (widget.onPlaybackEngineChanged != null)
+          _buildSettingItem(title: '播放内核', subtitle: widget.playbackEngineLabel,
+            onTap: _pickPlaybackEngine),
         if (widget.enhancedSettings case final settings?) ...[
           if (_videoPlayerController case final video? when
               IduanJuDevice.supportsPip && IduanJuDevice.playerId(video) >= 0)
@@ -545,6 +555,28 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         ),
       ],
     );
+  }
+
+  Future<void> _pickPlaybackEngine() async {
+    setState(() => _showSettings = false);
+    final selected = await showDialog<IosPlaybackEngine>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('播放内核'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Text('高码率视频卡顿、音画不同步或格式不支持时，可切换播放器。切换会保留进度。'),
+          ),
+          for (final engine in IosPlaybackEngine.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, engine),
+              child: Text('${engine == widget.playbackEngine ? '✓ ' : ''}${engine.label}'),
+            ),
+        ],
+      ),
+    );
+    if (mounted && selected != null) widget.onPlaybackEngineChanged?.call(selected);
   }
 
   Future<void> _openPictureInPicture() async {

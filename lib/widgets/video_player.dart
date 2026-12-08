@@ -9,6 +9,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
 import '../services/ios_video_backend.dart';
+import '../services/playback_tuning.dart';
 import '../services/iduanju_device.dart';
 import '../services/resilient_video_controller.dart';
 import '../services/live_playback_service.dart';
@@ -123,6 +124,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   final _fullscreenRevision = ValueNotifier(0);
   Timer? _captionTimer, _pipTimer;
   bool _resumeAfterBackground = false;
+  IosPlaybackEngine _playbackEngine = IosPlaybackEngine.automatic;
 
   @override
   bool get wantKeepAlive => true;
@@ -192,6 +194,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Future<void> _initializePlayer({
     bool direct = false,
     bool compatibility = false,
+    VideoPlayerValue? restoreState,
     bool sameRoute = false,
     Duration? resumeAt,
   }) async {
@@ -284,12 +287,17 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       if (cmsHls && isAdBlockEnabled && proxyUri == uri) {
         throw const FormatException('采集源去广告代理未就绪');
       }
-      final volume = ref.read(playerVolumeProvider);
+      final double volume = restoreState?.volume ?? ref.read(playerVolumeProvider);
       final requestedStart = _playbackStart;
       var usingProxy = proxyUri != uri;
       final canUseCompatibility =
           isIOS && !widget.isLive && IosVideoBackend.isInstalled;
-      var usingCompatibility = compatibility && canUseCompatibility;
+      final allowAutomaticCompatibility = canUseCompatibility &&
+          _playbackEngine == IosPlaybackEngine.automatic;
+      var usingCompatibility = canUseCompatibility &&
+          (compatibility || _playbackEngine == IosPlaybackEngine.compatibility);
+      Uri backendUrl(Uri address) => usingCompatibility
+          ? IosVideoBackend.compatibilityUrl(address) : address;
       Future<VideoPlayerController> openOrigin() async {
         if (!usingCompatibility) {
           try {
@@ -298,9 +306,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               timeout: Duration(
                 seconds: cmsHls ? 20 : canUseCompatibility ? 9 : widget.onStartupFailure != null ? 12 : 20,
               ),
+              restoreState: restoreState,
             );
           } catch (_) {
-            if (!isCurrent() || !canUseCompatibility) rethrow;
+            if (!isCurrent() || !allowAutomaticCompatibility) rethrow;
             usingCompatibility = true;
           }
         }
@@ -308,6 +317,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           IosVideoBackend.compatibilityUrl(uri),
           headers, useHlsHint, volume, requestedStart, requestId,
           timeout: const Duration(seconds: 15),
+          restoreState: restoreState,
         );
       }
 
@@ -315,14 +325,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       try {
         if (usingProxy && cmsHls) {
           controller = await _openVideo(
-            proxyUri, headers, true, volume, requestedStart, requestId,
+            backendUrl(proxyUri), headers, true, volume, requestedStart, requestId,
             timeout: const Duration(seconds: 20),
+            restoreState: restoreState,
           );
         } else if (usingProxy) {
           try {
             controller = await _openVideo(
-              proxyUri, headers, useHlsHint, volume, requestedStart, requestId,
+              backendUrl(proxyUri), headers, useHlsHint, volume, requestedStart, requestId,
               timeout: Duration(seconds: isIOS || widget.probeTvBoxMedia ? 3 : 5),
+              restoreState: restoreState,
             );
           } catch (_) {
             if (!isCurrent()) return;
@@ -346,9 +358,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             rethrow;
           }
           controller = await _openVideo(
-            route.uri, headers, route.format == LiveMediaFormat.hls,
+            backendUrl(route.uri), headers, route.format == LiveMediaFormat.hls,
             volume, requestedStart, requestId,
             timeout: const Duration(seconds: 20),
+            restoreState: restoreState,
           );
         } else {
           rethrow;
@@ -364,7 +377,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _playingOrigin = direct || (proxyUri != uri && !usingProxy);
       _retryDirectOnError = usingProxy && !sameRoute && !cmsHls;
       _retryIosCompatibilityOnError =
-          canUseCompatibility && !usingProxy && !usingCompatibility;
+          allowAutomaticCompatibility && !usingProxy && !usingCompatibility;
       _canSwitchStartupLine = !sameRoute && widget.onStartupFailure != null;
       _playbackStart = controller.value.position;
       if (_retryDirectOnError || _retryIosCompatibilityOnError || _canSwitchStartupLine) {
@@ -404,6 +417,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               : '当前线路未启用分片过滤',
           onExitFullScreen: _popFullScreen,
           onRetry: _retryPlayback,
+          playbackEngine: _playbackEngine,
+          playbackEngineLabel: _playbackEngine == IosPlaybackEngine.automatic
+              ? '自动 · ${usingCompatibility ? '高兼容' : '系统'}'
+              : _playbackEngine.label,
+          onPlaybackEngineChanged: canUseCompatibility ? _switchPlaybackEngine : null,
           onAdBlockingToggle: () {
             final currentEnabled = ref.read(adBlockEnabledProvider);
             ref
@@ -465,7 +483,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }
         if (isCurrent() && alternate != null && alternate.url != failedUrl) {
           _fallbackPlayback = alternate;
-          await _initializePlayer(direct: true, resumeAt: resumeAt);
+          await _initializePlayer(direct: true, resumeAt: resumeAt, restoreState: restoreState);
           return;
         }
       }
@@ -493,6 +511,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     Duration startAt,
     int requestId, {
     required Duration timeout,
+    VideoPlayerValue? restoreState,
   }) async {
     final controller = ResilientVideoController.networkUrl(
       uri,
@@ -509,7 +528,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         (() async {
           await controller.initialize();
           _checkOpening(controller, requestId);
-          await _startVideo(controller, volume, startAt, requestId);
+          await _startVideo(controller, volume, startAt, requestId, restoreState: restoreState);
         })(),
         cancelled.future.then((_) => throw StateError('Playback request superseded')),
       ]).timeout(timeout);
@@ -532,8 +551,19 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     VideoPlayerController controller,
     double volume,
     Duration startAt,
-    int requestId,
-  ) async {
+    int requestId, {
+    VideoPlayerValue? restoreState,
+  }) async {
+    _checkOpening(controller, requestId);
+    final id = IduanJuDevice.playerId(controller);
+    final mediaPlayer = IduanJuDevice.mediaPlayer(id);
+    if (mediaPlayer != null) {
+      await tuneMpvPlayback(mediaPlayer, isLive: widget.isLive)
+          .timeout(const Duration(seconds: 3), onTimeout: () {});
+    } else if (defaultTargetPlatform == TargetPlatform.iOS &&
+        IosVideoBackend.isInstalled && id >= 0 && !widget.isLive) {
+      await tuneIosSystemPlayback(id);
+    }
     _checkOpening(controller, requestId);
     try {
       await controller.setVolume(volume).timeout(const Duration(seconds: 2));
@@ -541,9 +571,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       // The player can still start at its current volume.
     }
     _checkOpening(controller, requestId);
-    await controller.play();
+    if (restoreState == null) {
+      await controller.play();
+    }
     _checkOpening(controller, requestId);
-    if (widget.initialPlaybackSpeed case final double speed when speed > 0 && speed != 1) {
+    if (restoreState?.playbackSpeed ?? widget.initialPlaybackSpeed
+        case final double speed when speed > 0 && speed != 1) {
       try {
         await controller.setPlaybackSpeed(speed);
       } catch (_) {
@@ -558,7 +591,49 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         // Continue from the current position if the resume seek fails.
       }
     }
+    _checkOpening(controller, requestId);
+    if (restoreState?.isPlaying == true) {
+      await controller.play();
+    }
     if (controller.value.hasError) throw StateError(controller.value.errorDescription!);
+  }
+
+  Future<void> _switchPlaybackEngine(IosPlaybackEngine engine) async {
+    final controller = _videoController;
+    if (_isDisposed || _isInitializing || controller == null ||
+        _playbackEngine == engine) return;
+    final state = controller.value;
+    final previousEngine = _playbackEngine;
+    _playbackEngine = engine;
+    _captionTimer?.cancel();
+    _caption.value = '';
+    final requestId = _requestId + 1;
+    await _initializePlayer(
+      direct: _playingOrigin,
+      sameRoute: true,
+      resumeAt: state.position,
+      restoreState: state,
+    );
+    if (!_isDisposed && _requestId == requestId && _videoController == null &&
+        _chewieController?.videoPlayerController == controller) {
+      // Keep the still usable decoder until the replacement has opened. A
+      // manual choice that cannot play this codec must not strand the user.
+      _videoController = controller;
+      _playbackEngine = previousEngine;
+      controller.addListener(_videoListener);
+      setState(() => _errorMessage = null);
+      if (state.isPlaying) {
+        try {
+          await controller.play();
+        } catch (_) {
+          // The ordinary playback error listener handles an unavailable source.
+        }
+      }
+      if (mounted && _requestId == requestId) {
+        ScaffoldMessenger.maybeOf(_fullScreenRoute?.subtreeContext ?? context)
+            ?.showSnackBar(const SnackBar(content: Text('切换失败，已返回原播放器')));
+      }
+    }
   }
 
   void _cancelOpening() {

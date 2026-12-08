@@ -1,0 +1,127 @@
+{
+  "reference": {
+    "file": "MickeyPlay-999-海阔小程序实验室-v7.ipa",
+    "sha256": "91bb977967080b0cc73be27545d0522bbcefc4de9fa12416087a0cbe9582b536",
+    "application": "MickeyPlay",
+    "minimum_ios": "15.0",
+    "macho_cpu_type": 16777228,
+    "KSPlayer_symbols": true,
+    "KSPlayer_resource_bundle": true,
+    "player_frameworks": [
+      "Libavcodec.framework",
+      "Libavformat.framework",
+      "libmpv.framework",
+      "mdk.framework",
+      "FFmpeg.framework"
+    ],
+    "direct_binary_transplant": false
+  },
+  "runtime": {
+    "package": "DTV-Windows-x64.zip",
+    "libmpv_sha256": "d5f0694b08c124e785d858d00082f3e3b158dd9138bfc48c0382bf1eb443a5fc",
+    "mpv_version": "mpv v0.36.0-403-g652a1dd907"
+  },
+  "limitations": [
+    "headless Windows software decoding only",
+    "no iOS/Android hardware, GPU presentation or HDR validation",
+    "synthetic samples do not cover all source servers or codecs"
+  ],
+  "samples": [
+    {
+      "name": "4k-h264",
+      "bytes": 13585771,
+      "sha256": "1f53186a9e68eaa31d10d74e68e313ed97b863099cccadcde5ad730dd4cb708b",
+      "width": 3840,
+      "height": 2160,
+      "video_codec": "h264 ((null))",
+      "audio_codec": "aac",
+      "pixel_format": "yuv420p",
+      "hwdec": "no",
+      "progress_seconds": 3.041667,
+      "max_abs_avsync_seconds": 5.2e-05,
+      "applied_properties": {
+        "video-sync": "audio",
+        "framedrop": "vo",
+        "hr-seek-framedrop": "yes",
+        "demuxer-max-bytes": "134217728",
+        "demuxer-max-back-bytes": "33554432",
+        "cache": "yes",
+        "cache-secs": "30.000000",
+        "demuxer-readahead-secs": "30.000000"
+      },
+      "passed": true
+    },
+    {
+      "name": "4k-hevc10",
+      "bytes": 12938762,
+      "sha256": "141572e2482f77f9d7d243e25429b55a5d191000916347e4eb39e7bbd5872625",
+      "width": 3840,
+      "height": 2160,
+      "video_codec": "hevc ((null))",
+      "audio_codec": "aac",
+      "pixel_format": "yuv420p10",
+      "hwdec": "no",
+      "progress_seconds": 3.042,
+      "max_abs_avsync_seconds": 2.7e-05,
+      "applied_properties": {
+        "video-sync": "audio",
+        "framedrop": "vo",
+        "hr-seek-framedrop": "yes",
+        "demuxer-max-bytes": "134217728",
+        "demuxer-max-back-bytes": "33554432",
+        "cache": "yes",
+        "cache-secs": "30.000000",
+        "demuxer-readahead-secs": "30.000000"
+      },
+      "passed": true
+    },
+    {
+      "name": "1080p-h264",
+      "bytes": 9952319,
+      "sha256": "ab0843de889eb5c835a5fd5b7a461da20c7943f69d7fdd72d66c7d78b70ef647",
+      "width": 1920,
+      "height": 1080,
+      "video_codec": "h264 ((null))",
+      "audio_codec": "aac",
+      "pixel_format": "yuv420p",
+      "hwdec": "no",
+      "progress_seconds": 3.041667,
+      "max_abs_avsync_seconds": 3.9e-05,
+      "applied_properties": {
+        "video-sync": "audio",
+        "framedrop": "vo",
+        "hr-seek-framedrop": "yes",
+        "demuxer-max-bytes": "134217728",
+        "demuxer-max-back-bytes": "33554432",
+        "cache": "yes",
+        "cache-secs": "30.000000",
+        "demuxer-readahead-secs": "30.000000"
+      },
+      "passed": true
+    },
+    {
+      "name": "480p-h264",
+      "bytes": 2368253,
+      "sha256": "101dd39bfecbac6216fedbcc7b9b0e4b827d4ecd3406d91ccc9b48917cf18232",
+      "width": 854,
+      "height": 480,
+      "video_codec": "h264 ((null))",
+      "audio_codec": "aac",
+      "pixel_format": "yuv420p",
+      "hwdec": "no",
+      "progress_seconds": 3.041667,
+      "max_abs_avsync_seconds": 0.000102,
+      "applied_properties": {
+        "video-sync": "audio",
+        "framedrop": "vo",
+        "hr-seek-framedrop": "yes",
+        "demuxer-max-bytes": "134217728",
+        "demuxer-max-back-bytes": "33554432",
+        "cache": "yes",
+        "cache-secs": "30.000000",
+        "demuxer-readahead-secs": "30.000000"
+      },
+      "passed": true
+    }
+  ]
+}

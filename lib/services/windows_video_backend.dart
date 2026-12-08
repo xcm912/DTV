@@ -4,6 +4,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 // ignore: implementation_imports
 import 'package:video_player_media_kit/src/media_kit_video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+import 'playback_tuning.dart';
 
 Player? mediaKitPlayer(MediaKitVideoPlayer backend, int id) {
   final view = backend.buildView(id);
@@ -22,10 +23,9 @@ class WindowsVideoBackend extends MediaKitVideoPlayer {
     if (id == null) return null;
     final player = mediaKitPlayer(this, id)?.platform;
     if (player is NativePlayer) {
-      // Keep audio as the clock and let video catch up under decode/render load.
-      await player.setProperty('video-sync', 'audio');
-      await player.setProperty('framedrop', 'decoder+vo');
-      await player.setProperty('hr-seek-framedrop', 'yes');
+      // Do not add VOD read-ahead to live streams here; the widget knows which
+      // kind of media is opening and applies its packet limits before play.
+      await applyMpvPlaybackProperties(player.setProperty, isLive: true);
     }
     return id;
   }

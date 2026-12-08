@@ -11,6 +11,8 @@ import 'package:echotv/providers/android_tv_provider.dart';
 import 'package:echotv/services/ad_block_service.dart';
 import 'package:echotv/services/config_service.dart';
 import 'package:echotv/services/ios_video_backend.dart';
+import 'package:echotv/services/playback_tuning.dart';
+import 'package:echotv/widgets/video_controls.dart';
 import 'package:echotv/services/live_service.dart';
 import 'package:echotv/services/live_playback_service.dart';
 import 'package:echotv/services/tvbox_service.dart' show TvBoxPlayback;
@@ -37,6 +39,10 @@ void main() {
     video = _VideoPlatform();
     VideoPlayerPlatform.instance = video;
     addTearDown(() => VideoPlayerPlatform.instance = previous);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('dtv/iduanju_device');
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
   });
 
   Future<void> showPlayer(
@@ -360,6 +366,141 @@ void main() {
     expect(tester.widget<Chewie>(find.byType(Chewie))
         .controller.videoPlayerController.value.isPlaying, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  for (final playing in [true, false]) {
+    testWidgets('iOS switches 4K backend retaining fullscreen, position, speed and playing=$playing', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final compatibility = _VideoPlatform();
+      VideoPlayerPlatform.instance = IosVideoBackend(video, () => compatibility);
+      const address = 'https://fixture.test/4k.mkv?sig=a%2Bb';
+      await showPlayer(tester, address, sourceHeaders: {
+        'Cookie': 'session=fixture', 'Referer': 'https://fixture.test/watch',
+      });
+      video.ready(0, size: const Size(3840, 2160));
+      await tester.pumpAndSettle();
+      final chewie = tester.widget<Chewie>(find.byType(Chewie)).controller;
+      final old = chewie.videoPlayerController;
+      chewie.enterFullScreen();
+      await tester.pumpAndSettle();
+      await old.setPlaybackSpeed(1.5);
+      await old.setVolume(.7);
+      old.value = old.value.copyWith(position: const Duration(seconds: 24));
+      if (!playing) await old.pause();
+      final controls = tester.widget<ZenVideoControls>(find.byType(ZenVideoControls));
+      controls.onPlaybackEngineChanged!(IosPlaybackEngine.compatibility);
+      await tester.pump();
+      expect(compatibility.sources.single.uri, address);
+      expect(compatibility.sources.single.httpHeaders['cookie'], 'session=fixture');
+      compatibility.ready(0, size: const Size(3840, 2160));
+      await tester.pumpAndSettle();
+      final next = tester.widget<ChewieControllerProvider>(find.byType(ChewieControllerProvider)).controller;
+      expect(next.isFullScreen, isTrue);
+      expect(next.videoPlayerController.value.isPlaying, playing);
+      expect(next.videoPlayerController.value.playbackSpeed, 1.5);
+      expect(next.videoPlayerController.value.volume, .7);
+      expect(compatibility.seeks, [const Duration(seconds: 24)]);
+      expect(compatibility.seeksWhilePlaying, isEmpty);
+      expect(compatibility.played.isNotEmpty, playing);
+      await tester.pump();
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      expect(video.disposed, contains(0));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      expect(compatibility.disposed, contains(0));
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
+  testWidgets('failed manual engine replacement keeps the original working player', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final compatibility = _VideoPlatform();
+    VideoPlayerPlatform.instance = IosVideoBackend(video, () => compatibility);
+    await showPlayer(tester, 'https://fixture.test/supported.mp4');
+    video.ready(0);
+    await tester.pumpAndSettle();
+    final old = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
+        .onPlaybackEngineChanged!(IosPlaybackEngine.compatibility);
+    await tester.pump();
+    compatibility.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Unsupported codec'));
+    await tester.pumpAndSettle();
+    final next = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    expect(next, same(old));
+    expect(next.value.isPlaying, isTrue);
+    expect(tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
+        .playbackEngine, IosPlaybackEngine.automatic);
+    expect(find.text('切换失败，已返回原播放器'), findsOneWidget);
+    expect(video.sources, hasLength(1));
+    expect(video.disposed, isEmpty);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(compatibility.disposed, contains(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('playback settings opens the engine picker and switches a supported video', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final compatibility = _VideoPlatform();
+    VideoPlayerPlatform.instance = IosVideoBackend(video, () => compatibility);
+    await showPlayer(tester, 'https://fixture.test/supported.mp4');
+    video.ready(0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ZenVideoControls));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(LucideIcons.settings));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('播放内核'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialog), findsOneWidget);
+    await tester.tap(find.text('高兼容播放器'));
+    await tester.pump();
+    expect(compatibility.sources, hasLength(1));
+    compatibility.ready(0);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
+        .playbackEngine, IosPlaybackEngine.compatibility);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('manual iOS backend selection preserves CMS ad filtering and can return to system', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final compatibility = _VideoPlatform();
+    VideoPlayerPlatform.instance = IosVideoBackend(video, () => compatibility);
+    await showPlayer(tester, 'https://fixture.test/master.m3u8', cms: true);
+    video.ready(0, size: const Size(3840, 2160));
+    await tester.pumpAndSettle();
+    tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
+        .onPlaybackEngineChanged!(IosPlaybackEngine.compatibility);
+    await tester.pump();
+    expect(compatibility.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+    expect(compatibility.sources.single.formatHint, VideoFormat.hls);
+    compatibility.ready(0);
+    await tester.pumpAndSettle();
+    tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
+        .onPlaybackEngineChanged!(IosPlaybackEngine.system);
+    await tester.pump();
+    expect(video.sources, hasLength(2));
+    expect(video.sources.last.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+    video.ready(1);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
+        .playbackEngine, IosPlaybackEngine.system);
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -870,6 +1011,7 @@ class _VideoPlatform extends VideoPlayerPlatform {
   final played = <int>{};
   final seeksWhilePlaying = <Duration>[];
   final events = <int, StreamController<VideoEvent>>{};
+  final disposed = <int>{};
   bool failSeek = false;
   Duration position = Duration.zero;
 
@@ -904,6 +1046,7 @@ class _VideoPlatform extends VideoPlayerPlatform {
 
   @override
   Future<void> dispose(int playerId) async {
+    disposed.add(playerId);
     await events[playerId]!.close();
   }
 
