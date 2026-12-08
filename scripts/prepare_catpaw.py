@@ -46,10 +46,16 @@ def pack():
     with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for filename in sorted(runtime.rglob('*')):
             if filename.is_file() and '.bin' not in filename.parts:
-                info = zipfile.ZipInfo(filename.relative_to(runtime).as_posix(), date_time=(2026, 1, 1, 0, 0, 0))
+                relative = filename.relative_to(runtime)
+                content = filename.read_bytes()
+                if relative.parts[-3:] == ('node_modules', 'fast-uri', 'index.js'):
+                    # NodeMobile builds without ICU. Check the same ASCII range
+                    # in every installed copy, including AJV's nested dependency.
+                    content = content.replace(rb'/\P{ASCII}/u', rb'/[^\x00-\x7F]/u')
+                info = zipfile.ZipInfo(relative.as_posix(), date_time=(2026, 1, 1, 0, 0, 0))
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
-                archive.writestr(info, filename.read_bytes())
+                archive.writestr(info, content)
     temporary.replace(destination)
     print('Packed runtime:', destination.stat().st_size, 'bytes', flush=True)
 

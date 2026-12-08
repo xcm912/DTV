@@ -6,7 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { startManager } = require('../nodejs/catpaw/server.cjs');
+const { createRequire } = require('node:module');
+const packedRuntime = process.env.DTV_CATPAW_TEST_RUNTIME;
+const runtime = path.resolve(packedRuntime ?? path.join(__dirname, '../nodejs/catpaw'));
+const requireRuntime = createRequire(path.join(runtime, 'server.cjs'));
+const { startManager } = requireRuntime('./server.cjs');
 
 const fixture = `module.exports = {
  meta: {key:'fixture',name:'猫爪验证源',type:3}, api: async app => {
@@ -128,7 +132,7 @@ test('a source can import axios and request data in a jitless worker', async t =
 
 test('fetch compatibility preserves HTTP errors, binary data and aborts', async t => {
   const env = await setup(t);
-  const fetchWithHttp = require('../nodejs/catpaw/node_modules/node-fetch');
+  const fetchWithHttp = requireRuntime('node-fetch');
   const play = await env.call('play', { id:'ep1' });
   const master = new URL(play.data.url);
   const missing = await fetchWithHttp(new URL('missing', master));
@@ -147,7 +151,7 @@ test('iOS Node reports startup failures before returning to the host', t => {
   const entry = path.join(root, 'ios_bootstrap.cjs');
   const ready = path.join(root, 'ready.json');
   const host = path.join(root, 'host.cjs');
-  fs.copyFileSync(path.join(__dirname, '../nodejs/catpaw/ios_bootstrap.cjs'), entry);
+  fs.copyFileSync(path.join(runtime, 'ios_bootstrap.cjs'), entry);
   fs.writeFileSync(host, [
     "const fs = require('node:fs');",
     'const poll = setInterval(() => {',
@@ -175,5 +179,20 @@ test('iOS Node reports startup failures before returning to the host', t => {
     assert.match(JSON.parse(fs.readFileSync(ready, 'utf8')).error, message);
     assert.match(result.stderr, message);
     fs.unlinkSync(ready);
+  }
+});
+
+test('packaged fast-uri works without Unicode property escapes', { skip: !packedRuntime }, () => {
+  const requireAjv = createRequire(requireRuntime.resolve('ajv'));
+  const base = 'https://example.test/dir/';
+  for (const load of [requireRuntime, requireAjv]) {
+    const entrypoint = load.resolve('fast-uri');
+    const source = fs.readFileSync(entrypoint, 'utf8');
+    assert.ok(!/\\[pP]\{/.test(source), entrypoint + ' uses unsupported Unicode property escapes');
+
+    const uri = load('fast-uri');
+    assert.equal(uri.resolve(base, '//ex%FFample.test/watch'), 'https://ex%FFample.test/watch');
+    assert.equal(uri.resolve(base, '//bücher.test/watch'), 'https://xn--bcher-kva.test/watch');
+    assert.throws(() => uri.resolve(base, '//bü%FFcher.test/watch'), /can not be converted to ASCII/);
   }
 });
