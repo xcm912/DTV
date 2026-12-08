@@ -1,11 +1,26 @@
 {
-  "name": "dtv-catpaw-runtime", "version": "1.0.0", "private": true,
-  "engines": {"node": ">=18.20.4"},
-  "scripts": {"test": "node --test ../../test/catpaw_runtime_test.cjs"},
+  "name": "dtv-catpaw-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=18.20.4"
+  },
+  "scripts": {
+    "test": "node --test ../../test/catpaw_runtime_test.cjs"
+  },
   "dependencies": {
-    "fastify": "4.29.1", "axios": "1.13.2", "cheerio": "1.0.0-rc.12",
-    "supports-color": "8.1.1", "crypto-js": "4.2.0", "dayjs": "1.11.13",
-    "hls-parser": "0.15.0", "iconv-lite": "0.6.3", "json-bigint": "1.0.0",
-    "lodash": "4.17.21", "node-rsa": "1.1.1", "qs": "6.14.0"
+    "axios": "1.13.2",
+    "cheerio": "1.0.0-rc.12",
+    "crypto-js": "4.2.0",
+    "dayjs": "1.11.13",
+    "fastify": "4.29.1",
+    "hls-parser": "0.15.0",
+    "iconv-lite": "0.6.3",
+    "json-bigint": "1.0.0",
+    "lodash": "4.17.21",
+    "node-fetch": "2.7.0",
+    "node-rsa": "1.1.1",
+    "qs": "6.14.0",
+    "supports-color": "8.1.1"
   }
 }

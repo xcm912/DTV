@@ -12,6 +12,7 @@ xcodebuild -version
 flutter --version
 flutter pub get --enforce-lockfile
 python3 scripts/prepare_catpaw.py --ios
+node --jitless --no-node-snapshot --test test/catpaw_runtime_test.cjs
 flutter test --no-pub
 
 # Keep the staging paths available to CocoaPods and to both Xcode builds.

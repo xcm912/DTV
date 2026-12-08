@@ -21,7 +21,9 @@
   @synchronized([DtvCatPawNode class]) {
     if (!started) {
       started = YES;
-      NSArray* values = [@[@"node", @"--jitless"] arrayByAddingObjectsFromArray:args];
+      // The embedded snapshot also contains bootstrap state for worker isolates.
+      // Build that state with the device's jitless flags instead of restoring it.
+      NSArray* values = [@[@"node", @"--jitless", @"--no-node-snapshot"] arrayByAddingObjectsFromArray:args];
       NSThread* thread = [[NSThread alloc] initWithBlock:^{
         size_t length = 0;
         for (NSString* value in values) length += [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 1;

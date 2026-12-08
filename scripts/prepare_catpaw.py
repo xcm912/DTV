@@ -42,14 +42,21 @@ def pack():
         raise SystemExit('Run npm ci --ignore-scripts in nodejs/catpaw first.')
     destination = ROOT / 'assets/catpaw/runtime.zip'
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+    temporary = destination.with_suffix('.zip.tmp')
+    with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for filename in sorted(runtime.rglob('*')):
             if filename.is_file() and '.bin' not in filename.parts:
                 info = zipfile.ZipInfo(filename.relative_to(runtime).as_posix(), date_time=(2026, 1, 1, 0, 0, 0))
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 archive.writestr(info, filename.read_bytes())
+    temporary.replace(destination)
     print('Packed runtime:', destination.stat().st_size, 'bytes', flush=True)
+
+def prepare_ios_test_runtime():
+    # Only the XCTest bundle includes these files. Production uses runtime.zip.
+    destination = ROOT / 'ios/RunnerTests/CatPawRuntime'
+    extract(ROOT / 'assets/catpaw/runtime.zip', destination)
 
 def main():
     parser = argparse.ArgumentParser()
@@ -90,6 +97,8 @@ def main():
         extract(filename, ROOT / 'build/catpaw-node')
     if args.pack or platforms:
         pack()
+    if args.ios:
+        prepare_ios_test_runtime()
     if hashes:
         (ROOT / 'build/catpaw-downloads/verified-hashes.json').write_text(json.dumps(hashes, indent=2))
         print(json.dumps(hashes, indent=2), flush=True)

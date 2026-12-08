@@ -105,3 +105,37 @@ test('concurrent searches share one initialized source worker', async t => {
   const health = await (await fetch(env.manager.origin + '/health', {headers:env.headers})).json();
   assert.equal(health.workers, 1);
 });
+
+test('source fetch works in the worker without a WebAssembly HTTP parser', async t => {
+  const env = await setup(t);
+  const id = env.add(fixture.replace("vod_name:req.body.wd", "vod_name:await (await fetch(app.address().url+req.server.prefix+'/proxy/master.m3u8')).text()"));
+  const result = await env.request('/call', { id, operation:'search', body:{wd:'fetch'} });
+  assert.equal(result.status, 200);
+  assert.match(result.data.list[0].vod_name, /#EXTM3U/);
+});
+
+test('a source can import axios and request data in a jitless worker', async t => {
+  const env = await setup(t);
+  const id = env.add("const axios=require('axios');\n" + fixture.replace("vod_name:req.body.wd",
+    "vod_name:(await axios.get(app.address().url+req.server.prefix+'/proxy/master.m3u8',{proxy:false})).data"));
+  const validated = await env.request('/validate', { id });
+  assert.equal(validated.status, 200);
+  const result = await env.request('/call', { id, operation:'search', body:{wd:'axios'} });
+  assert.equal(result.status, 200);
+  assert.match(result.data.list[0].vod_name, /#EXTM3U/);
+});
+
+test('fetch compatibility preserves HTTP errors, binary data and aborts', async t => {
+  const env = await setup(t);
+  const fetchWithHttp = require('../nodejs/catpaw/node_modules/node-fetch');
+  const play = await env.call('play', { id:'ep1' });
+  const master = new URL(play.data.url);
+  const missing = await fetchWithHttp(new URL('missing', master));
+  assert.equal(missing.status, 404);
+  assert.equal(missing.ok, false);
+  const binary = await fetchWithHttp(new URL('key', master));
+  assert.equal((await binary.arrayBuffer()).byteLength, 16);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(fetchWithHttp(master, { signal:controller.signal }), { name:'AbortError' });
+});

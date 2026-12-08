@@ -1,4 +1,5 @@
 'use strict';
+require('./fetch_compat.cjs').install();
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
