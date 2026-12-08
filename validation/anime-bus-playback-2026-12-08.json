@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-08",
+  "sha256": "c880920440b911b641bc20f4b65d88d3c88a7f2ad2d44d767bf73ef2e50fbe45",
+  "episodes": [
+    {
+      "episode": "1",
+      "parse": 0,
+      "headers": [
+        "User-Agent",
+        "Referer"
+      ],
+      "media": {
+        "status": 200,
+        "type": "application/vnd.apple.mpegurl",
+        "hls": true
+      },
+      "decoder": {
+        "decoded": true,
+        "seconds": 1.03,
+        "width": 1280,
+        "height": 586
+      }
+    },
+    {
+      "episode": "21",
+      "parse": 0,
+      "headers": [
+        "User-Agent",
+        "Referer"
+      ],
+      "media": {
+        "status": 206,
+        "type": "application/vnd.apple.mpegurl; charset=utf-8",
+        "hls": true
+      },
+      "decoder": {
+        "decoded": true,
+        "seconds": 1.06,
+        "width": 1920,
+        "height": 888
+      }
+    }
+  ],
+  "source": "「直」动漫巴士",
+  "search": {
+    "query": "一斩苍穹",
+    "results": 1
+  },
+  "title": "一斩苍穹",
+  "episodeCount": 21
+}

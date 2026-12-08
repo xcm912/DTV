@@ -21,10 +21,12 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
   final _sidebar = FocusScopeNode(debugLabel: 'TV navigation');
   final _content = FocusScopeNode(debugLabel: 'TV content');
   final _navItems = <String, FocusNode>{};
-  bool _tvFocusInitialized = false;
+  bool _sidebarFocusInitialized = false;
 
-  FocusNode _navItem(String path) =>
-      _navItems.putIfAbsent(path, () => FocusNode(debugLabel: 'TV navigation $path'));
+  FocusNode _navItem(String path) => _navItems.putIfAbsent(
+    path,
+    () => FocusNode(debugLabel: 'TV navigation $path'),
+  );
 
   @override
   void dispose() {
@@ -42,19 +44,29 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       return KeyEventResult.ignored;
     }
     final focused = FocusManager.instance.primaryFocus;
-    if (focused != null && focused.context?.findRenderObject()?.attached == true) {
+    // Text editing shortcuts run above this scope. Let them handle cursor
+    // movement before using the same key to leave the content area.
+    final editor = focused?.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    if (editor != null && !editor.widget.readOnly) {
+      return KeyEventResult.ignored;
+    }
+    if (focused != null &&
+        focused.context?.findRenderObject()?.attached == true) {
       final bounds = focused.rect;
       // A nested route may report directional traversal as handled at its
       // edge. Check for an actual item to the left before staying in content.
       final scope = focused.nearestScope ?? _content;
       final hasItemOnLeft = scope.traversalDescendants.any((item) {
-        if (item == focused || item is FocusScopeNode ||
+        if (item == focused ||
+            item is FocusScopeNode ||
             item.context?.findRenderObject()?.attached != true) {
           return false;
         }
         final target = item.rect;
         return target.center.dx < bounds.center.dx - 1 &&
-            target.top < bounds.bottom && target.bottom > bounds.top;
+            target.top < bounds.bottom &&
+            target.bottom > bounds.top;
       });
       if (hasItemOnLeft && focused.focusInDirection(TraversalDirection.left)) {
         return KeyEventResult.handled;
@@ -69,13 +81,17 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     }
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.arrowRight) {
-      return _enterScope(_content) ? KeyEventResult.handled : KeyEventResult.ignored;
+      return _enterScope(_content)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
-    if (key != LogicalKeyboardKey.arrowDown && key != LogicalKeyboardKey.arrowUp) {
+    if (key != LogicalKeyboardKey.arrowDown &&
+        key != LogicalKeyboardKey.arrowUp) {
       return KeyEventResult.ignored;
     }
-    final items = _navItems.values.where((item) =>
-        item.context != null && item.canRequestFocus).toList();
+    final items = _navItems.values
+        .where((item) => item.context != null && item.canRequestFocus)
+        .toList();
     final index = items.indexWhere((item) => item.hasFocus);
     final target = index + (key == LogicalKeyboardKey.arrowDown ? 1 : -1);
     if (index < 0) {
@@ -87,8 +103,13 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
   }
 
   bool _enterSidebar() {
-    final target = _sidebar.focusedChild ?? _navItems[widget.currentPath] ?? _navItems['/'];
-    if (target == null || target.context == null || !target.canRequestFocus) return false;
+    final target =
+        _sidebar.focusedChild ??
+        _navItems[widget.currentPath] ??
+        _navItems['/'];
+    if (target == null || target.context == null || !target.canRequestFocus) {
+      return false;
+    }
     FocusTraversalPolicy.defaultTraversalRequestFocusCallback(target);
     return true;
   }
@@ -104,10 +125,14 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       previous.requestFocus();
       return true;
     }
-    final first = FocusTraversalGroup.of(scope.context!).findFirstFocus(scope, ignoreCurrentFocus: true);
+    final first = FocusTraversalGroup.of(
+      scope.context!,
+    ).findFirstFocus(scope, ignoreCurrentFocus: true);
     final target = first != null && first is! FocusScopeNode
         ? first
-        : scope.traversalDescendants.where((item) => item is! FocusScopeNode).firstOrNull;
+        : scope.traversalDescendants
+              .where((item) => item is! FocusScopeNode)
+              .firstOrNull;
     if (target == null) return false;
     FocusTraversalPolicy.defaultTraversalRequestFocusCallback(target);
     return true;
@@ -120,7 +145,10 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       final primary = FocusManager.instance.primaryFocus;
       if (primary is! FocusScopeNode) return;
       final routeContext = primary.context;
-      if (routeContext != null && Navigator.maybeOf(routeContext)?.canPop() == true) return;
+      if (routeContext != null &&
+          Navigator.maybeOf(routeContext)?.canPop() == true) {
+        return;
+      }
       _enterSidebar();
     });
   }
@@ -129,23 +157,30 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isTv = ref.watch(androidTvProvider).value ?? false;
-    if (isTv && !_tvFocusInitialized) {
-      _tvFocusInitialized = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final focus = FocusManager.instance.primaryFocus;
-        if (focus is FocusScopeNode || (!_sidebar.hasFocus && !_content.hasFocus)) {
-          _enterSidebar();
-        }
-      });
-    }
-    _sidebar.directionalTraversalEdgeBehavior = isTv ? TraversalEdgeBehavior.stop : TraversalEdgeBehavior.parentScope;
-    _content.directionalTraversalEdgeBehavior = _sidebar.directionalTraversalEdgeBehavior;
     final currentPath = widget.currentPath;
-    
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final isPC = isTv || constraints.maxWidth > 800;
+        // Some TV boxes report a normal Android device. A visible sidebar must
+        // support directional input regardless of the native TV classification.
+        _sidebar.directionalTraversalEdgeBehavior = isPC
+            ? TraversalEdgeBehavior.stop
+            : TraversalEdgeBehavior.parentScope;
+        _content.directionalTraversalEdgeBehavior =
+            _sidebar.directionalTraversalEdgeBehavior;
+        if (!isPC) _sidebarFocusInitialized = false;
+        if (isPC && !_sidebarFocusInitialized) {
+          _sidebarFocusInitialized = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            final focus = FocusManager.instance.primaryFocus;
+            if (focus is FocusScopeNode ||
+                (!_sidebar.hasFocus && !_content.hasFocus)) {
+              _enterSidebar();
+            }
+          });
+        }
 
         final coreNavItems = [
           {'path': '/', 'label': '首页', 'icon': LucideIcons.home},
@@ -165,7 +200,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           {'path': '/variety', 'label': '综艺', 'icon': LucideIcons.sparkles},
           {'path': '/live', 'label': '直播', 'icon': LucideIcons.tv},
         ];
-        if (isTv) {
+        if (isPC) {
           for (final item in pcNavItems) {
             _navItem(item['path'] as String);
           }
@@ -180,128 +215,166 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                 FocusScope(
                   key: const ValueKey('pc_sidebar'),
                   node: _sidebar,
-                  onKeyEvent: isTv ? _navigateSidebar : null,
+                  onKeyEvent: _navigateSidebar,
                   child: Container(
-                  width: isTv && constraints.maxWidth < 800 ? 165 : 220,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    border: Border(right: BorderSide(color: theme.dividerColor, width: 0.5)),
-                  ),
-                  child: SafeArea(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (!isTv || constraints.maxHeight >= 530)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 24, 20, 22),
-                          child: DtvBrandmark(height: isTv && constraints.maxWidth < 800 ? 30 : 36),
+                    width: isTv && constraints.maxWidth < 800 ? 165 : 220,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface,
+                      border: Border(
+                        right: BorderSide(
+                          color: theme.dividerColor,
+                          width: 0.5,
                         ),
-                        
-                        Expanded(
-                          child: ScrollConfiguration(
-                            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false), // 隐藏滚动条
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
-                              physics: const BouncingScrollPhysics(), // 恢复滚动并增加弹性
-                              child: Column(
-                                children: pcNavItems.map((item) {
-                                final isActive = currentPath == item['path'];
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: _SidebarItem(
-                                    icon: item['icon'] as IconData,
-                                    label: item['label'] as String,
-                                    isActive: isActive,
-                                    focusNode: isTv ? _navItem(item['path'] as String) : null,
-                                    autofocus: isActive && (isTv || theme.platform == TargetPlatform.android),
-                                    onTap: () => context.go(item['path'] as String),
-                                  ),
-                                );
-                                }).toList(),
+                      ),
+                    ),
+                    child: SafeArea(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (!isTv || constraints.maxHeight >= 530)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                24,
+                                24,
+                                20,
+                                22,
+                              ),
+                              child: DtvBrandmark(
+                                height: isTv && constraints.maxWidth < 800
+                                    ? 30
+                                    : 36,
+                              ),
+                            ),
+
+                          Expanded(
+                            child: ScrollConfiguration(
+                              behavior: ScrollConfiguration.of(
+                                context,
+                              ).copyWith(scrollbars: false), // 隐藏滚动条
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                ),
+                                physics:
+                                    const BouncingScrollPhysics(), // 恢复滚动并增加弹性
+                                child: Column(
+                                  children: pcNavItems.map((item) {
+                                    final isActive =
+                                        currentPath == item['path'];
+                                    return Padding(
+                                      padding: const EdgeInsets.only(bottom: 4),
+                                      child: _SidebarItem(
+                                        icon: item['icon'] as IconData,
+                                        label: item['label'] as String,
+                                        isActive: isActive,
+                                        focusNode: _navItem(
+                                          item['path'] as String,
+                                        ),
+                                        autofocus: isActive,
+                                        onTap: () =>
+                                            context.go(item['path'] as String),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        
-                        // 底部设置区域
-                        Padding(
-                          padding: const EdgeInsets.all(16.0),
-                          child: _SidebarItem(
-                            icon: LucideIcons.settings,
-                            label: '系统设置',
-                            isActive: currentPath == '/settings',
-                            focusNode: isTv ? _navItem('/settings') : null,
-                            autofocus: isTv && currentPath == '/settings',
-                            onTap: () => context.go('/settings'),
+
+                          // 底部设置区域
+                          Padding(
+                            padding: const EdgeInsets.all(16.0),
+                            child: _SidebarItem(
+                              icon: LucideIcons.settings,
+                              label: '系统设置',
+                              isActive: currentPath == '/settings',
+                              focusNode: _navItem('/settings'),
+                              autofocus: currentPath == '/settings',
+                              onTap: () => context.go('/settings'),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
+                          const SizedBox(height: 8),
+                        ],
+                      ),
                     ),
                   ),
-                )),
-              
+                ),
+
               Expanded(
-                key: const ValueKey('main_content_area'), 
+                key: const ValueKey('main_content_area'),
                 child: FocusScope(
                   node: _content,
-                  onKeyEvent: isTv ? _focusSidebar : null,
-                  onFocusChange: isTv ? _restoreSidebarFocus : null,
+                  onKeyEvent: isPC ? _focusSidebar : null,
+                  onFocusChange: isPC ? _restoreSidebarFocus : null,
                   child: widget.child,
                 ),
               ),
             ],
           ),
-          
-          bottomNavigationBar: isPC ? null : Container(
-            key: const ValueKey('mobile_bottom_nav'),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              border: Border(top: BorderSide(color: theme.dividerColor, width: 0.5)),
-            ),
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: coreNavItems.map((item) {
-                    final isActive = currentPath == item['path'];
-                    void activate() => context.go(item['path'] as String);
-                    return RemoteAction(
-                      onActivate: activate,
-                      autofocus: isActive && theme.platform == TargetPlatform.android,
-                      child: GestureDetector(
-                      onTap: activate,
-                      behavior: HitTestBehavior.opaque,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            item['icon'] as IconData,
-                            size: 22,
-                            color: isActive 
-                                ? theme.colorScheme.primary 
-                                : theme.colorScheme.secondary.withValues(alpha: 0.5),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            item['label'] as String,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-                              color: isActive 
-                                  ? theme.colorScheme.primary 
-                                  : theme.colorScheme.secondary.withValues(alpha: 0.5),
-                            ),
-                          ),
-                        ],
+
+          bottomNavigationBar: isPC
+              ? null
+              : Container(
+                  key: const ValueKey('mobile_bottom_nav'),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    border: Border(
+                      top: BorderSide(color: theme.dividerColor, width: 0.5),
+                    ),
+                  ),
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 8,
+                        horizontal: 12,
                       ),
-                    ));
-                  }).toList(),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: coreNavItems.map((item) {
+                          final isActive = currentPath == item['path'];
+                          void activate() => context.go(item['path'] as String);
+                          return RemoteAction(
+                            onActivate: activate,
+                            autofocus:
+                                isActive &&
+                                theme.platform == TargetPlatform.android,
+                            child: GestureDetector(
+                              onTap: activate,
+                              behavior: HitTestBehavior.opaque,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    item['icon'] as IconData,
+                                    size: 22,
+                                    color: isActive
+                                        ? theme.colorScheme.primary
+                                        : theme.colorScheme.secondary
+                                              .withValues(alpha: 0.5),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    item['label'] as String,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: isActive
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                      color: isActive
+                                          ? theme.colorScheme.primary
+                                          : theme.colorScheme.secondary
+                                                .withValues(alpha: 0.5),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
         );
       },
     );
@@ -342,49 +415,53 @@ class _SidebarItemState extends State<_SidebarItem> {
       autofocus: widget.autofocus,
       focusNode: widget.focusNode,
       child: MouseRegion(
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: widget.onTap,
-        behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            color: widget.isActive 
-                ? theme.colorScheme.primary 
-                : (_isHovered ? theme.colorScheme.onSurface.withValues(alpha: 0.05) : Colors.transparent),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                widget.icon,
-                size: 18,
-                color: widget.isActive 
-                    ? (isDark ? Colors.black : Colors.white) 
-                    : theme.colorScheme.onSurface.withValues(alpha: 0.6),
-              ),
-              const SizedBox(width: 14),
-              Flexible(
-                child: Text(
-                  widget.label,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: widget.isActive ? FontWeight.w900 : FontWeight.w500,
-                    color: widget.isActive 
-                        ? (isDark ? Colors.black : Colors.white) 
-                        : theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+        onEnter: (_) => setState(() => _isHovered = true),
+        onExit: (_) => setState(() => _isHovered = false),
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: widget.onTap,
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: widget.isActive
+                  ? theme.colorScheme.primary
+                  : (_isHovered
+                        ? theme.colorScheme.onSurface.withValues(alpha: 0.05)
+                        : Colors.transparent),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  widget.icon,
+                  size: 18,
+                  color: widget.isActive
+                      ? (isDark ? Colors.black : Colors.white)
+                      : theme.colorScheme.onSurface.withValues(alpha: 0.6),
                 ),
-              ),
-            ],
+                const SizedBox(width: 14),
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: widget.isActive
+                          ? FontWeight.w900
+                          : FontWeight.w500,
+                      color: widget.isActive
+                          ? (isDark ? Colors.black : Colors.white)
+                          : theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }
