@@ -45,7 +45,7 @@ def pack():
     temporary = destination.with_suffix('.zip.tmp')
     with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for filename in sorted(runtime.rglob('*')):
-            if filename.is_file() and '.bin' not in filename.parts:
+            if filename.is_file() and not {'.bin', '.catpaw-imports'}.intersection(filename.parts):
                 relative = filename.relative_to(runtime)
                 content = filename.read_bytes()
                 if relative.parts[-3:] == ('node_modules', 'fast-uri', 'index.js'):

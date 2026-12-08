@@ -24,6 +24,9 @@ async function setup(t, options={}) {
       res.statusCode=options.parseStatus||200;
       res.setHeader('content-type','application/json');
       res.end(JSON.stringify(options.result||{code:200,url:origin+'/media.m3u8'}));
+    } else if (/^\/list-[1-4]\.html$/.test(req.url)) {
+      res.statusCode = req.url === '/list-1.html' ? 200 : 503;
+      res.end('<a href="/show-1--time-action--2026-.html">Action</a>');
     } else {res.statusCode=404;res.end();}
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -36,8 +39,17 @@ async function setup(t, options={}) {
   await app.ready();
   t.after(async()=>{await app.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
   async function play(id=episode){return (await app.inject({method:'POST',url:'/play',payload:{id,flag:'线路1'}})).json();}
-  return {origin,play,requests};
+  async function home() { return (await app.inject({method:'POST',url:'/home',payload:{}})).json(); }
+  return {origin,play,home,requests};
 }
+
+test('keeps categories and working filters when some upstream filter pages fail', async t => {
+  const env = await setup(t);
+  const result = await env.home();
+  assert.deepEqual(result.class.map(category => category.type_id), ['1', '2', '3', '4']);
+  assert.deepEqual(Object.keys(result.filters), ['1']);
+  assert.match(result.warning, /筛选暂时不可用/);
+});
 
 test('requests the native fallback and returns its HLS URL with playback headers',async t=>{
   const env=await setup(t);const result=await env.play();

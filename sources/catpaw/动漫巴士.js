@@ -23115,7 +23115,7 @@ function hAe(t) {
     },
     cookieHeader: r,
     async request(n, i = {}) {
-      let s = Date.now() + 30e3,
+      let s = Date.now() + (i.timeout ?? 30e3),
         a = i.method || "GET",
         o = i.data;
       for (let c = 0; c < 6; c++) {
@@ -23240,8 +23240,8 @@ var dOr = {
           type_name: c
         })),
         a = {};
-      return await Promise.all(s.map(async o => {
-        let c = lt(await r.request(W2 + "/list-" + o.type_id + ".html")),
+      let results = await Promise.allSettled(s.map(async o => {
+        let c = lt(await r.request(W2 + "/list-" + o.type_id + ".html", { timeout: 8e3 })),
           u = {
             sort: new Map(),
             class: new Map([["", "全部"]]),
@@ -23269,10 +23269,15 @@ var dOr = {
             v: f
           }))
         }));
-      })), n = {
+      }));
+      let incomplete = results.some(result => result.status === "rejected");
+      n = {
         class: s,
-        filters: a
-      }, i = Date.now() + 300 * 1e3, n;
+        filters: a,
+        ...(incomplete ? { warning: "部分分类的筛选暂时不可用" } : {})
+      };
+      i = Date.now() + (incomplete ? 20 : 300) * 1e3;
+      return n;
     }), t.post("/category", async s => {
       let a = s.body || {},
         o = lOr(a.page),

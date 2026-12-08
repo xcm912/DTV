@@ -3,6 +3,9 @@ require('./fetch_compat.cjs').install();
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const Module = require('node:module');
+const { pathToFileURL } = require('node:url');
+const { compileFunction } = require('node:vm');
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const Fastify = require('fastify');
 const MAX_SCRIPT = 4 * 1024 * 1024;
@@ -11,42 +14,81 @@ const validId = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
 function database(filename) {
   let data = {};
   try { data = JSON.parse(fs.readFileSync(filename, 'utf8')); } catch {}
+  function save(next) {
+    fs.writeFileSync(filename + '.tmp', JSON.stringify(next));
+    fs.renameSync(filename + '.tmp', filename);
+    data = next;
+  }
+  function set(key, value, override = true) {
+    save({ ...data, [key]: override ? value : { ...data[key], ...value } });
+  }
+  const localKey = (scope, key) => 'local:' + JSON.stringify([scope, key]);
   return {
     async getObjectDefault(key, fallback) { return data[key] ?? fallback; },
-    async push(key, value, override = true) {
-      data[key] = override ? value : { ...data[key], ...value };
-      fs.writeFileSync(filename + '.tmp', JSON.stringify(data));
-      fs.renameSync(filename + '.tmp', filename);
+    async push(key, value, override = true) { set(key, value, override); },
+    async delete(key) {
+      const next = { ...data };
+      delete next[key];
+      save(next);
     },
-    async delete(key) { delete data[key]; fs.writeFileSync(filename, JSON.stringify(data)); }
+    local: {
+      get(scope, key) { return data[localKey(scope, key)]; },
+      set(scope, key, value) { set(localKey(scope, key), value); },
+    },
   };
 }
 
-async function runSource({ id, root, config, token, initialize }) {
+function canCompileCommonJs(code, filename) {
+  try {
+    // Parse without running the source so errors in its dependencies cannot
+    // make a CommonJS source execute twice.
+    compileFunction(code, ['exports', 'require', 'module', '__filename', '__dirname'], { filename });
+    return true;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return false;
+  }
+}
+
+async function runSource({ id, root, config, token, initialize, moduleDirectory }) {
   const filename = path.join(root, id + '.js');
   if (fs.statSync(filename).size > MAX_SCRIPT) throw Error('JS 文件超过 4 MB');
-  // Imported CommonJS files resolve from the bundled dependencies. Each source
-  // has its own worker, Fastify server, cache and persistent database.
-  const Module = require('node:module');
-  const source = new Module(filename, module);
-  source.filename = filename;
-  source.paths = [...Module._nodeModulePaths(__dirname), ...Module._nodeModulePaths(root)];
-  source._compile(fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, ''), filename);
-  const plugin = source.exports.default || source.exports;
-  if (!plugin.meta || typeof plugin.api !== 'function' || !plugin.meta.name) {
+  const db = database(path.join(root, id + '.db.json'));
+  globalThis.local = db.local;
+  const code = fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, '');
+  const esm = !canCompileCommonJs(code, filename);
+  let exported;
+  if (esm) {
+    // Stage under the runtime for package resolution and CatPaw's
+    // ../../util imports, then let Node load the ES module normally.
+    const entrypoint = path.join(moduleDirectory, 'source.mjs');
+    fs.mkdirSync(moduleDirectory, { recursive: true });
+    fs.writeFileSync(entrypoint, code);
+    exported = await import(pathToFileURL(entrypoint).href);
+  } else {
+    const source = new Module(filename, module);
+    source.filename = filename;
+    source.paths = [...Module._nodeModulePaths(__dirname), ...Module._nodeModulePaths(root)];
+    source._compile(code, filename);
+    exported = source.exports;
+  }
+  const plugin = exported?.default ?? exported;
+  if (!plugin?.meta?.name || typeof plugin.api !== 'function') {
     throw Error('需要导出 meta 和 api(fastify) 的猫爪 JS 单文件源');
   }
   const app = Fastify({ logger: false, bodyLimit: MAX_SCRIPT, requestTimeout: 65000 });
   const prefix = '/source/' + id;
   let origin;
-  app.decorate('db', database(path.join(root, id + '.db.json')));
+  app.decorate('db', db);
   app.decorate('cache', new Map());
   app.decorate('config', config || {});
   app.decorate('address', () => ({ url: origin }));
   const routes = new Set();
-  app.addHook('onRoute', route => routes.add(route.url));
+  app.addHook('onRoute', route => {
+    if ([].concat(route.method).includes('POST')) routes.add(route.url);
+  });
   app.addHook('onRequest', async (req, reply) => {
-    if (req.method !== 'GET' && req.headers['x-dtv-token'] !== token) {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-dtv-token'] !== token) {
       return reply.code(401).send({ message: '未授权的运行环境请求' });
     }
   });
@@ -54,11 +96,15 @@ async function runSource({ id, root, config, token, initialize }) {
   await app.listen({ host: '127.0.0.1', port: 0 });
   origin = 'http://127.0.0.1:' + app.server.address().port;
   if (initialize && routes.has(prefix + '/init')) {
+    const payload = { config: config || {} };
+    // Module sources may use the absence of ext to select their own defaults.
+    if (!esm || Object.keys(payload.config).length) payload.ext = payload.config;
     const initialized = await app.inject({ method: 'POST', url: prefix + '/init',
-      headers: { 'x-dtv-token': token }, payload: { ext: config || {}, config: config || {} } });
+      headers: { 'x-dtv-token': token }, payload });
     if (initialized.statusCode >= 400) { await app.close(); throw Error(initialized.json().message || '站源初始化失败'); }
   }
-  parentPort.postMessage({ origin, prefix, meta: plugin.meta });
+  const catalog = ['home', 'homeVod'].filter(operation => routes.has(prefix + '/' + operation));
+  parentPort.postMessage({ origin, prefix, meta: plugin.meta, catalog });
   parentPort.on('message', async message => {
     if (message === 'close') { await app.close(); process.exit(0); }
   });
@@ -85,7 +131,8 @@ async function startManager(options) {
     const previous = workers.get(id);
     if (previous && previous.signature === signature) return previous.ready;
     await forget(id);
-    const worker = new Worker(__filename, { workerData: { id, root, config, token, initialize },
+    const moduleDirectory = path.join(__dirname, '.catpaw-imports', crypto.randomUUID());
+    const worker = new Worker(__filename, { workerData: { id, root, config, token, initialize, moduleDirectory },
       resourceLimits: { maxOldGenerationSizeMb: 192 } });
     const entry = { worker, signature };
     workers.set(id, entry);
@@ -95,6 +142,10 @@ async function startManager(options) {
       worker.once('error', error => { clearTimeout(timer); reject(error); });
       worker.once('exit', code => {
         clearTimeout(timer);
+        try {
+          fs.unlinkSync(path.join(moduleDirectory, 'source.mjs'));
+          fs.rmdirSync(moduleDirectory);
+        } catch {}
         if (workers.get(id) === entry) workers.delete(id);
         reject(Error('站源运行进程已退出 (' + code + ')'));
       });
@@ -118,8 +169,9 @@ async function startManager(options) {
   app.post('/forget', async req => { if (!validId(req.body?.id)) throw Error('无效源标识'); await forget(req.body.id); return {}; });
   app.post('/call', async (req, reply) => {
     const { id, config, operation, body } = req.body || {};
-    if (!['home', 'category', 'search', 'detail', 'play', 'status'].includes(operation)) throw Error('不支持的操作');
+    if (!['home', 'homeVod', 'category', 'search', 'detail', 'play', 'status'].includes(operation)) throw Error('不支持的操作');
     const ready = await load(id, config);
+    if (['home', 'homeVod'].includes(operation) && !ready.catalog.includes(operation)) return {};
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.callTimeout || (operation === 'detail' || operation === 'play' ? 60000 : 45000));
     try {

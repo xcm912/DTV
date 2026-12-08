@@ -16,12 +16,17 @@ class RunnerTests: XCTestCase {
     try FileManager.default.copyItem(at: bundledRuntime, to: runtime)
     let entrypoint = runtime.appendingPathComponent("ios_bootstrap.cjs")
     let id = String(repeating: "a", count: 64)
+    let commonJsId = String(repeating: "b", count: 64)
+    let commonJs = "module.exports={meta:{name:'CommonJS'},api:async()=>{}};"
+    try commonJs.write(to: root.appendingPathComponent(commonJsId + ".js"), atomically: true, encoding: .utf8)
     let source = """
-      const axios=require('axios');
-      module.exports={meta:{name:'iOS猫爪验证源'},api:async app=>{
+      import http from '../../util/req.js';
+      export default {meta:{name:'iOS猫爪验证源'},api:async app=>{
         app.post('/init',async()=>({}));
+        app.post('/home',async()=>({class:[{type_id:'1',type_name:'电影'}]}));
+        app.post('/homeVod',async()=>({list:[{vod_id:'v1',vod_name:'推荐电影'}]}));
         app.post('/search',async req=>{
-          await axios.get(app.address().url+req.server.prefix+'/proxy/media.m3u8',{proxy:false});
+          await http.get(app.address().url+req.server.prefix+'/proxy/media.m3u8',{proxy:false});
           return {list:[{vod_id:'v1',vod_name:req.body.wd}]};
         });
         app.post('/detail',async()=>({list:[{vod_id:'v1',vod_play_from:'高清',vod_play_url:'正片$opaque'}]}));
@@ -71,9 +76,17 @@ class RunnerTests: XCTestCase {
       return (try XCTUnwrap(response as? HTTPURLResponse).statusCode,
         try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]))
     }
+    let commonJsValidated = try await request("validate", ["id": commonJsId])
+    XCTAssertEqual(commonJsValidated.0, 200)
+    let commonJsForgotten = try await request("forget", ["id": commonJsId])
+    XCTAssertEqual(commonJsForgotten.0, 200)
     let validated = try await request("validate", ["id": id])
     XCTAssertEqual(validated.0, 200)
     XCTAssertEqual((validated.1["meta"] as? [String: Any])?["name"] as? String, "iOS猫爪验证源")
+    let catalog = try await request("call", ["id": id, "operation": "home"])
+    XCTAssertEqual((catalog.1["class"] as? [[String: Any]])?.first?["type_name"] as? String, "电影")
+    let recommendations = try await request("call", ["id": id, "operation": "homeVod"])
+    XCTAssertEqual((recommendations.1["list"] as? [[String: Any]])?.first?["vod_name"] as? String, "推荐电影")
     for query in ["首次搜索", "重复搜索"] {
       let searched = try await request("call", ["id": id, "operation": "search", "body": ["wd": query]])
       XCTAssertEqual(searched.0, 200)
@@ -87,6 +100,11 @@ class RunnerTests: XCTestCase {
     let play = try await request("call", ["id": id, "operation": "play", "body": ["flag": "高清", "id": "opaque"]])
     XCTAssertEqual(play.0, 200)
     let media = try XCTUnwrap(URL(string: try XCTUnwrap(play.1["url"] as? String)))
+    var head = URLRequest(url: media)
+    head.httpMethod = "HEAD"
+    let (headBody, headResponse) = try await URLSession.shared.data(for: head)
+    XCTAssertEqual((headResponse as? HTTPURLResponse)?.statusCode, 200)
+    XCTAssertTrue(headBody.isEmpty)
     let (playlist, _) = try await URLSession.shared.data(from: media)
     XCTAssertEqual(String(data: playlist, encoding: .utf8), "#EXTM3U")
     let forgotten = try await request("forget", ["id": id])

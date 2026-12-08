@@ -380,14 +380,29 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           allowAutomaticCompatibility && !usingProxy && !usingCompatibility;
       _canSwitchStartupLine = !sameRoute && widget.onStartupFailure != null;
       _playbackStart = controller.value.position;
-      if (_retryDirectOnError || _retryIosCompatibilityOnError || _canSwitchStartupLine) {
-        final wait = cmsHls ? 12 : _retryDirectOnError ? 4 : _retryIosCompatibilityOnError ? 7 : 8;
+      final watchSourceStartup = widget.probeTvBoxMedia && !widget.isLive;
+      if (_retryDirectOnError ||
+          _retryIosCompatibilityOnError ||
+          _canSwitchStartupLine ||
+          watchSourceStartup) {
+        final wait = cmsHls
+            ? 12
+            : _retryDirectOnError
+            ? 4
+            : _retryIosCompatibilityOnError
+            ? 7
+            : _canSwitchStartupLine
+            ? 8
+            : 20;
         _startupWatchdog = Timer(Duration(seconds: wait), () {
           final value = controller.value;
           if (isCurrent() &&
               (value.isPlaying || value.isBuffering) &&
               value.position <= _playbackStart) {
-            _retryStartup();
+            if (!_retryStartup() && watchSourceStartup) {
+              setState(() => _errorMessage = '线路未能开始播放，请重试或切换线路');
+              unawaited(controller.pause().catchError((Object _) {}));
+            }
           }
         });
       }

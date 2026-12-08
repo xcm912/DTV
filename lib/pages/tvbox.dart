@@ -311,39 +311,48 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
     super.dispose();
   }
 
-  Future<void> _load(int page) async {
+  Future<void> _load(int page, {bool refreshCatalog = false}) async {
     final request = ++_request;
     final service = _service;
     final source = widget.source;
+    final query = _search;
+    final category = _category;
+    final recommended = query.isEmpty && category == null;
     setState(() {
       _loading = true;
       _error = null;
       _videos = [];
+      _page = page;
     });
     try {
-      final home = _home ?? await service.browse(source, 'home', [true]);
-      if (!mounted || request != _request) return;
-      final data = _search.isNotEmpty
-          ? await service.browse(source, 'search', [_search, false, '$page'])
-          : _category != null
-          ? await service.browse(source, 'category', [
-              _category,
-              '$page',
-              true,
-              Map.of(_filters),
-            ])
-          : widget.catPaw ? home : await service.browse(source, 'recommend');
+      late final Map<String, dynamic> data;
+      if (query.isNotEmpty) {
+        data = await service.browse(source, 'search', [query, false, '$page']);
+      } else if (category != null) {
+        data = await service.browse(source, 'category', [
+          category,
+          '$page',
+          true,
+          Map.of(_filters),
+        ]);
+      } else {
+        final home = (refreshCatalog ? null : _home) ??
+            await service.browse(source, 'home', [true]);
+        if (!mounted || request != _request) return;
+        if (!identical(_home, home)) setState(() => _home = home);
+        data = widget.catPaw && service.videos(source, home).isNotEmpty
+            ? home
+            : await service.browse(source, 'recommend');
+      }
       if (!mounted || request != _request) return;
       final items = service.videos(source, data);
       final count = int.tryParse(data['pagecount']?.toString() ?? '');
       setState(() {
-        _home = home;
-        _videos = _category == null && _search.isEmpty && items.isEmpty
-            ? service.videos(source, home)
+        _videos = recommended && items.isEmpty && _home != null
+            ? service.videos(source, _home!)
             : items;
-        _page = page;
         _hasMore =
-            (_category != null || _search.isNotEmpty) &&
+            !recommended &&
             items.isNotEmpty &&
             (count == null || page < count);
         _loading = false;
@@ -368,6 +377,9 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
   @override
   Widget build(BuildContext context) {
     final categories = _rows(_home?['class']);
+    final warning = widget.catPaw && _category == null && _search.isEmpty
+        ? (_home?['warning'])?.toString()
+        : null;
     final filters = _home?['filters'];
     final activeFilters = filters is Map
         ? _rows(filters[_category])
@@ -449,8 +461,25 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
                       child: const Text('重试'),
                     ),
                   ),
+                if (!_loading && _error == null && warning?.isNotEmpty == true)
+                  ListTile(
+                    title: Text(warning!),
+                    trailing: TextButton(
+                      onPressed: () => _load(1, refreshCatalog: true),
+                      child: const Text('重试'),
+                    ),
+                  ),
                 if (!_loading && _error == null && _videos.isEmpty)
-                  const ListTile(title: Text('此页面没有资源')),
+                  ListTile(
+                    title: Text(
+                      widget.catPaw &&
+                              _category == null &&
+                              _search.isEmpty &&
+                              categories.isNotEmpty
+                          ? '请选择分类或搜索'
+                          : '此页面没有资源',
+                    ),
+                  ),
               ],
             ),
           ),

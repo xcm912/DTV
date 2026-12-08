@@ -206,7 +206,7 @@ class CatPawService extends TvBoxService {
       'operation': operation == 'player'
           ? 'play'
           : operation == 'recommend'
-          ? 'home'
+          ? 'homeVod'
           : operation,
       'body': body,
     });

@@ -65,6 +65,10 @@ test('native proxy origin and prefix keep master, media, AES key and Range acces
   assert.equal(play.data.episode, 'ep2'); assert.equal(play.data.header.Referer, 'https://fixture.test/');
   const master = new URL(play.data.url);
   assert.equal(master.hostname, '127.0.0.1'); assert.match(master.pathname, /\/source\/[a-f0-9]{64}\/proxy\/master/);
+  const headers = await fetch(master, { method: 'HEAD' });
+  assert.equal(headers.status, 200);
+  assert.match(headers.headers.get('content-type'), /mpegurl/);
+  assert.equal(await headers.text(), '');
   const playlist = await (await fetch(master)).text(); assert.match(playlist, /media.m3u8/);
   const media = new URL('media.m3u8', master); assert.match(await (await fetch(media)).text(), /URI="key"/);
   assert.equal((await (await fetch(new URL('key', media))).arrayBuffer()).byteLength, 16);
@@ -195,4 +199,48 @@ test('packaged fast-uri works without Unicode property escapes', { skip: !packed
     assert.equal(uri.resolve(base, '//bücher.test/watch'), 'https://xn--bcher-kva.test/watch');
     assert.throws(() => uri.resolve(base, '//bü%FFcher.test/watch'), /can not be converted to ASCII/);
   }
+});
+
+test('imports ES modules with host helpers and keeps catalog and recommendations separate', async t => {
+  const env = await setup(t);
+  const id = env.add([
+    "import req from '../../util/req.js';",
+    "import lodash from 'lodash';",
+    'let config;',
+    "export default {meta:{name:'ESM fixture'}, api:async app=>{",
+    "  app.post('/init', async ({body})=>{",
+    "    config = body.ext ?? {name:'default'};",
+    "    local.set('fixture','visits',(local.get('fixture','visits') ?? 0) + 1);",
+    '    return {};',
+    '  });',
+    "  app.post('/home',async()=>({class:[{type_id:'1',type_name:config.name}],visits:local.get('fixture','visits')}));",
+    "  app.get('/fixture',async()=>({title:'Recommended movie'}));",
+    "  app.post('/homeVod',async()=>{",
+    "    const response = await req.get(app.address().url + app.prefix + '/fixture',{proxy:false});",
+    "    return {list:[{vod_id:'v1',vod_name:lodash.get(response,'data.title')}]};",
+    '  });',
+    '}};',
+  ].join('\n'));
+  const validation = await env.request('/validate', { id });
+  assert.equal(validation.status, 200, JSON.stringify(validation.data));
+  assert.equal(validation.data.meta.name, 'ESM fixture');
+  const call = (operation, config) => env.request('/call', { id, operation, config });
+
+  const first = await call('home');
+  assert.deepEqual(first.data, { class: [{ type_id: '1', type_name: 'default' }], visits: 1 });
+  assert.equal((await call('homeVod')).data.list[0].vod_name, 'Recommended movie');
+  assert.equal((await env.request('/forget', { id })).status, 200);
+  const configured = await call('home', { name: 'configured' });
+  assert.deepEqual(configured.data, { class: [{ type_id: '1', type_name: 'configured' }], visits: 2 });
+});
+
+test('catalog and recommendations are optional for a search-only source', async t => {
+  const env = await setup(t);
+  const id = env.add("module.exports={meta:{name:'search only'},api:app=>app.post('/search',async()=>({list:[]}))};");
+  for (const operation of ['home', 'homeVod']) {
+    const result = await env.request('/call', { id, operation });
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.data, {});
+  }
+  assert.deepEqual((await env.request('/call', { id, operation: 'search' })).data, { list: [] });
 });
