@@ -9,6 +9,7 @@ class RunnerTests: XCTestCase {
   func testCatPawImportsAndSearchesWithEmbeddedJitlessNode() async throws {
     let runtime = try XCTUnwrap(Bundle(for: RunnerTests.self).resourceURL)
       .appendingPathComponent("CatPawRuntime")
+    let entrypoint = runtime.appendingPathComponent("server.cjs")
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -32,16 +33,25 @@ class RunnerTests: XCTestCase {
     let token = UUID().uuidString
     let plugin = DtvCatPawNode()
     let started = expectation(description: "Embedded Node starts")
+    var startError: FlutterError?
     plugin.handle(FlutterMethodCall(methodName: "start", arguments: ["args": [
-      runtime.appendingPathComponent("server.cjs").path, root.path, readyFile.path, token,
+      entrypoint.path, root.path, readyFile.path, token,
     ]])) { result in
-      XCTAssertNil(result as? FlutterError)
+      startError = result as? FlutterError
       started.fulfill()
     }
     await fulfillment(of: [started], timeout: 5)
+    if let startError {
+      XCTFail("CatPaw Node could not start (\(startError.code)): \(startError.message ?? "")")
+      return
+    }
     for _ in 0..<200 {
       if FileManager.default.fileExists(atPath: readyFile.path) { break }
       try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    guard FileManager.default.fileExists(atPath: readyFile.path) else {
+      XCTFail("CatPaw Node did not write ready.json within 20 seconds")
+      return
     }
     let ready = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: readyFile)) as? [String: Any])
     let origin = try XCTUnwrap(URL(string: try XCTUnwrap(ready["origin"] as? String)))

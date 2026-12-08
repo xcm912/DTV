@@ -17,13 +17,18 @@
   for (id value in args) if (![value isKindOfClass:[NSString class]]) {
     result([FlutterError errorWithCode:@"arguments" message:@"启动参数必须是字符串" details:nil]); return;
   }
+  if (![[NSFileManager defaultManager] isReadableFileAtPath:args[0]]) {
+    result([FlutterError errorWithCode:@"entrypoint" message:@"猫爪运行入口不可读" details:nil]);
+    return;
+  }
   static BOOL started = NO;
   @synchronized([DtvCatPawNode class]) {
     if (!started) {
       started = YES;
-      // The embedded snapshot also contains bootstrap state for worker isolates.
-      // Build that state with the device's jitless flags instead of restoring it.
-      NSArray* values = [@[@"node", @"--jitless", @"--no-node-snapshot"] arrayByAddingObjectsFromArray:args];
+      // Initialize the manager and its workers without JIT or embedded snapshots.
+      // CatPaw installs Fetch backed by Node HTTP before it loads any source.
+      NSArray* flags = @[@"node", @"--jitless", @"--no-node-snapshot", @"--no-experimental-fetch"];
+      NSArray* values = [flags arrayByAddingObjectsFromArray:args];
       NSThread* thread = [[NSThread alloc] initWithBlock:^{
         size_t length = 0;
         for (NSString* value in values) length += [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 1;
@@ -37,7 +42,8 @@
           const size_t size = strlen(text) + 1;
           memcpy(cursor, text, size); cursor += size;
         }
-        node_start((int)values.count, argv);
+        int status = node_start((int)values.count, argv);
+        if (status != 0) NSLog(@"CatPaw Node exited with status %d", status);
         free(argv); free(storage);
       }];
       thread.name = @"DTV-CatPaw-Node";

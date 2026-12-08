@@ -12,7 +12,7 @@ xcodebuild -version
 flutter --version
 flutter pub get --enforce-lockfile
 python3 scripts/prepare_catpaw.py --ios
-node --jitless --no-node-snapshot --test test/catpaw_runtime_test.cjs
+node --jitless --no-node-snapshot --no-experimental-fetch --test test/catpaw_runtime_test.cjs
 flutter test --no-pub
 
 # Keep the staging paths available to CocoaPods and to both Xcode builds.
@@ -76,9 +76,18 @@ xcrun simctl boot "$simulator_id"
 xcrun simctl bootstatus "$simulator_id" -b
 xcrun simctl install "$simulator_id" build/ios/iphonesimulator/Runner.app
 xcrun simctl launch "$simulator_id" "$bundle_id"
+test_result_dir=$(mktemp -d "$PWD/build/ios/test-results.XXXXXX")
+test_result="$test_result_dir/Runner.xcresult"
 xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
   -destination "platform=iOS Simulator,id=$simulator_id" \
-  -parallel-testing-enabled NO -only-testing:RunnerTests test
+  -resultBundlePath "$test_result" \
+  -parallel-testing-enabled NO -only-testing:RunnerTests test || {
+  test_status=$?
+  if [[ -d "$test_result" ]]; then
+    xcrun xcresulttool get test-results summary --path "$test_result" || true
+  fi
+  exit "$test_status"
+}
 xcrun simctl shutdown "$simulator_id"
 xcrun simctl delete "$simulator_id"
 trap - EXIT
