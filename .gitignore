@@ -47,3 +47,4 @@ app.*.map.json
 node_modules/
 native/catpaw/android-sdk/
 native/catpaw/ios-sdk/
+ios/RunnerTests/CatPawRuntime/
