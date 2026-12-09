@@ -253,6 +253,15 @@ jobs:
           $env:PATH = "$env:DTV_TVBOX_SMOKE_ROOT;$env:PATH"
           $env:DTV_CATPAW_NODE = Join-Path $env:DTV_TVBOX_SMOKE_ROOT 'catpaw/node.exe'
           flutter test --no-pub --reporter expanded test/windows_tvbox_runtime_test.dart test/video_playback_test.dart test/catpaw_service_test.dart test/catpaw_search_test.dart
+      - name: Test native Windows mouse capture cleanup
+        shell: pwsh
+        run: |
+          cmake -S test/windows_input -B build/windows-input-tests -G "Visual Studio 17 2022" -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'Could not configure Windows input tests' }
+          cmake --build build/windows-input-tests --config Release
+          if ($LASTEXITCODE -ne 0) { throw 'Could not compile Windows input tests' }
+          ctest --test-dir build/windows-input-tests -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Windows input capture test failed' }
       - name: Verify DTV Windows launch and package it
         shell: pwsh
         run: |
