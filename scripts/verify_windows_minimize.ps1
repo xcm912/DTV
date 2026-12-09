@@ -34,6 +34,9 @@ public static class DtvWindowCheck
     public static extern bool IsIconic(IntPtr window);
 
     [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+    [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
@@ -48,6 +51,31 @@ public static class DtvWindowCheck
     public static bool Minimize(IntPtr window)
     {
         return PostMessage(window, 0x0112, new UIntPtr(0xF020), IntPtr.Zero);
+    }
+
+    public static bool Restore(IntPtr window)
+    {
+        return PostMessage(window, 0x0112, new UIntPtr(0xF120), IntPtr.Zero);
+    }
+
+    public static bool Pointer(IntPtr window, bool right, bool down)
+    {
+        IntPtr view = GetWindow(window, 5); // GW_CHILD: the embedded Flutter view.
+        if (view == IntPtr.Zero) throw new InvalidOperationException("Flutter view is missing");
+        uint message = right ? (down ? 0x0204u : 0x0205u) : (down ? 0x0201u : 0x0202u);
+        return PostMessage(view, message, new UIntPtr(down ? (right ? 2u : 1u) : 0u),
+                           new IntPtr((10 << 16) | 10));
+    }
+
+    public static void CheckCapture(IntPtr window)
+    {
+        uint process;
+        uint thread = GetWindowThreadProcessId(window, out process);
+        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf(typeof(GuiThreadInfo)) };
+        if (thread == 0 || !GetGUIThreadInfo(thread, ref info))
+            throw new InvalidOperationException("DTV window thread could not be inspected");
+        if (info.Capture != IntPtr.Zero)
+            throw new InvalidOperationException("DTV retained mouse capture without a held button");
     }
 
     public static void CheckInput(IntPtr window, Rect previousBounds)
@@ -78,10 +106,28 @@ $bounds = [DtvWindowCheck+Rect]::new()
 if ($Window -eq [IntPtr]::Zero -or ![DtvWindowCheck]::GetWindowRect($Window, [ref]$bounds)) {
     throw 'Could not read the DTV window before minimize'
 }
+[DtvWindowCheck]::CheckCapture($Window)
+foreach ($rightButton in @($false, $true)) {
+    # Exercise only the new DTV process's view; no desktop input injection.
+    if (![DtvWindowCheck]::Pointer($Window, $rightButton, $true)) { throw 'Could not post pointer press' }
+    try {
+        Start-Sleep -Milliseconds 300
+        [DtvWindowCheck]::CheckCapture($Window)
+    } finally {
+        [DtvWindowCheck]::Pointer($Window, $rightButton, $false) | Out-Null
+    }
+}
 if (![DtvWindowCheck]::Minimize($Window)) { throw 'Could not request DTV minimize' }
 for ($attempt = 0; $attempt -lt 30 -and ![DtvWindowCheck]::IsIconic($Window); $attempt++) {
     Start-Sleep -Milliseconds 100
 }
 if (![DtvWindowCheck]::IsIconic($Window)) { throw 'DTV did not minimize' }
 [DtvWindowCheck]::CheckInput($Window, $bounds)
-Write-Output 'DTV minimized and released desktop input.'
+if (![DtvWindowCheck]::Restore($Window)) { throw 'Could not request DTV restore' }
+for ($attempt = 0; $attempt -lt 30 -and [DtvWindowCheck]::IsIconic($Window); $attempt++) {
+    Start-Sleep -Milliseconds 100
+}
+if ([DtvWindowCheck]::IsIconic($Window)) { throw 'DTV did not restore' }
+Start-Sleep -Milliseconds 200
+[DtvWindowCheck]::CheckCapture($Window)
+Write-Output 'DTV left/right input, minimize and restore did not retain mouse capture.'

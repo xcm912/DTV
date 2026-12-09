@@ -1,0 +1,16 @@
+PASS: never release another process's capture
+PASS: preserve drag while a mouse button is held
+PASS: preserve native menu and move/resize loops
+PASS: deactivation cancels app input even with held buttons
+PASS: reproduce capture outside main window owner chain
+PASS: previous owner-chain guard misses helper capture
+PASS: minimize releases helper capture
+PASS: non-client deactivation releases view capture
+PASS: hide releases unowned helper capture
+PASS: release before plugin consumes minimize
+PASS: switching apps releases capture
+PASS: cancel mode releases input
+PASS: lost button-up releases without activation event
+PASS: timer clears stale capture while minimized
+PASS: shutdown releases capture and stops timer
+RESULT: 15 passed, 0 failed

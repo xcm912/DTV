@@ -7,12 +7,13 @@
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() { DtvInputGuardStop(&input_guard_); }
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
   }
+  DtvInputGuardStart(&input_guard_, GetHandle());
 
   RECT frame = GetClientArea();
 
@@ -40,6 +41,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  DtvInputGuardStop(&input_guard_);
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -51,22 +53,16 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  // The window manager handles minimize before the runner's normal handler.
-  // Clear capture from the app and its overlays when the window becomes inactive.
-  if ((message == WM_ACTIVATEAPP && !wparam) ||
-      (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE) ||
-      (message == WM_SIZE && wparam == SIZE_MINIMIZED)) {
-    const HWND capture = GetCapture();
-    if (capture && GetAncestor(capture, GA_ROOTOWNER) == hwnd) {
-      ReleaseCapture();
-    }
-  }
+  // Minimize and hide can be consumed by plugins. Clean up before delegation.
+  if (DtvInputGuardHandleMessage(&input_guard_, message, wparam)) return 0;
 
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
                                                       lparam);
+    // A delegated handler may itself change capture or window visibility.
+    DtvInputGuardHandleMessage(&input_guard_, message, wparam);
     if (result) {
       return *result;
     }
