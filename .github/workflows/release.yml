@@ -288,6 +288,7 @@ jobs:
               Start-Sleep -Seconds 1
             }
             if ($app.MainWindowTitle -ne 'DTV') { throw 'DTV window did not appear' }
+            & ./scripts/verify_windows_minimize.ps1 -Window $app.MainWindowHandle
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id }
           }
