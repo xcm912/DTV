@@ -6,7 +6,9 @@ String describePlaybackError(Object? error) {
   final message = error.toString().toLowerCase();
   if (message.contains('长时间没有进度')) return '播放长时间没有进度，请重试或切换线路';
   if (error is TimeoutException || message.contains('timed out') ||
-      message.contains('timeout')) return '视频连接超时，请重试或切换线路';
+      message.contains('timeout')) {
+    return '视频连接超时，请重试或切换线路';
+  }
   if (RegExp(r'\b(?:401|403)\b').hasMatch(message)) {
     return '源站拒绝访问（401/403），请重试或切换线路';
   }
@@ -36,13 +38,28 @@ class ResilientVideoController extends VideoPlayerController {
   Timer? _seekTimer;
   Duration? _seekTarget;
   Duration? _seekOrigin;
+  Duration? _seekSample;
+  Future<void>? _pendingSeek;
   bool _recovering = false;
   bool _released = false;
   int _recoveryId = 0;
 
+  /// seekTo publishes the requested position before the decoder reaches it.
+  bool get isSeeking => _seekTarget != null;
+
+  void _finishSeek() {
+    _seekTimer?.cancel();
+    _seekTarget = null;
+    _seekOrigin = null;
+    _seekSample = null;
+  }
+
   @override
   Future<void> seekTo(Duration position) async {
     if (_released || !value.isInitialized) return;
+    if (_pendingSeek != null && position == _seekTarget) {
+      return _pendingSeek!;
+    }
     if (_recovering) {
       _recoveryId++;
       _recoveryTimer?.cancel();
@@ -52,12 +69,21 @@ class ResilientVideoController extends VideoPlayerController {
     _seekOrigin = value.position;
     _seekTarget = position < Duration.zero ? Duration.zero :
         position > value.duration ? value.duration : position;
+    _seekSample = null;
     _seekTimer?.cancel();
-    _seekTimer = Timer(const Duration(seconds: 8), () {
-      _seekTarget = null;
-      _seekOrigin = null;
+    _seekTimer = Timer(const Duration(seconds: 15), () {
+      _finishSeek();
+      value = value;
     });
-    await super.seekTo(position);
+    final pending = _pendingSeek = super.seekTo(position);
+    try {
+      await pending;
+    } catch (_) {
+      _finishSeek();
+      rethrow;
+    } finally {
+      if (identical(_pendingSeek, pending)) _pendingSeek = null;
+    }
   }
 
   @override
@@ -73,17 +99,25 @@ class ResilientVideoController extends VideoPlayerController {
       super.value = previous.copyWith(errorDescription: null);
       _recoveryTimer = Timer(
         const Duration(milliseconds: 400),
-        () => unawaited(_checkProgress(id, previous.position, 8, next.errorDescription!)),
+        () => unawaited(_checkProgress(id, previous.position,
+            isSeeking ? 30 : 8, next.errorDescription!)),
       );
       return;
     }
     super.value = next;
+    final target = _seekTarget;
+    if (target != null && next.position > target + const Duration(milliseconds: 250) &&
+        (next.position - target).abs() < const Duration(seconds: 4)) {
+      _finishSeek();
+    }
     if (_released || !watchForStalls || _recovering || !next.isInitialized ||
+        isSeeking ||
         !next.isPlaying || next.isCompleted || next.hasError ||
         next.position != previous.position) {
       _clearStallTimer();
     }
     if (!_released && watchForStalls && !_recovering && next.isInitialized &&
+        !isSeeking &&
         next.isPlaying && !next.isCompleted && !next.hasError) {
       _stallTimer ??= Timer(const Duration(seconds: 20), _reportStall);
     }
@@ -122,12 +156,19 @@ class ResilientVideoController extends VideoPlayerController {
     if (_released || id != _recoveryId) return;
     final target = _seekTarget;
     final origin = _seekOrigin;
+    final previousSample = _seekSample;
+    if (position != null && target != null &&
+        (position - target).abs() <= const Duration(seconds: 4)) {
+      _seekSample = position;
+    }
     final progressed = position != null && (target == null || origin == null
         ? position > before
-        : position != origin &&
+        : previousSample != null && position > previousSample &&
+            position != origin &&
             (position - target).abs() <= const Duration(seconds: 4));
     if (position != null && progressed && (value.isPlaying || target != null)) {
       _recovering = false;
+      _finishSeek();
       super.value = value.copyWith(position: position, errorDescription: null);
       // Restore video_player's position timer, cancelled by its error handler.
       try {

@@ -218,8 +218,10 @@ void main() {
     expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
       'https://fixture.test/cms.mp4');
     expect(gate.isCompleted, isFalse);
+    expect(quality.tokens.any((token) => token.isCancelled), isTrue);
     gate.complete();
     await tester.pumpAndSettle();
+    expect(quality.measured.where((url) => url.contains('/tvbox.mp4')), hasLength(1));
   });
 
   testWidgets('manual source selection wins while automatic probes are pending', (tester) async {
@@ -369,10 +371,12 @@ class _FixtureQuality extends VideoQualityService {
 
   final Future<void>? waitForTvBox;
   final measured = <String>[];
+  final tokens = <CancelToken>[];
 
   @override
-  Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}, bool measureSpeed = true}) async {
+  Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}, bool measureSpeed = true, CancelToken? cancelToken}) async {
     measured.add(url);
+    if (cancelToken != null) tokens.add(cancelToken);
     expect(measureSpeed, isTrue);
     final tvbox = Uri.parse(url).path.endsWith('/tvbox.mp4');
     if (tvbox) {

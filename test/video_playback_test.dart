@@ -57,6 +57,8 @@ void main() {
     Future<TvBoxPlayback?> Function(Uri)? playbackFallback,
     double? initialPosition,
     bool cms = false,
+    SkipConfig? skipConfig,
+    Function(Duration position, Duration duration, {bool isFinal})? onProgress,
     IduanJuVideoSettings? enhanced,
   }) async {
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -87,6 +89,8 @@ void main() {
               enhancedGestures: enhanced != null,
               resolvePlaybackFallback: playbackFallback,
               initialPosition: initialPosition,
+              skipConfig: skipConfig,
+              onProgress: onProgress,
             ),
           ),
         ),
@@ -214,6 +218,25 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('CMS failure never sends a Liangzi share page to the decoder', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+      'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+      (_) async => const StandardMessageCodec().encodeMessage([null]),
+    );
+    final source = _cmsFixture([
+      PlayGroup(name: 'lzm3u8', urls: ['https://fixture.test/broken.mp4'], titles: ['第1集']),
+      PlayGroup(name: 'liangzi', urls: ['https://fixture.test/share/page'], titles: ['第1集']),
+    ]);
+    await tester.pumpWidget(ProviderScope(child: MaterialApp(home: _cmsDetail(source))));
+    await tester.pump();
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'HTTP 404'));
+    await tester.pump();
+    await tester.pump();
+    expect(video.sources, hasLength(1));
+    expect(find.text('重试'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a decoder warning preserves metadata when native playback advances', (tester) async {
     await showPlayer(tester, 'https://fixture.test/video.mp4');
     video.ready(0);
@@ -311,6 +334,86 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('slow resume has its own budget after playlist initialization', (tester) async {
+    video.pendingSeek = Completer<void>();
+    await showPlayer(tester, 'https://fixture.test/slow-resume.m3u8', cms: true, initialPosition: 21);
+    await tester.pump(const Duration(seconds: 18));
+    video.ready(0);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    expect(video.sources, hasLength(1));
+    expect(find.text('播放出错'), findsNothing);
+    video.pendingSeek!.complete();
+    await tester.pump();
+    expect(find.byType(Chewie), findsOneWidget);
+    expect(video.seeks, [const Duration(seconds: 21)]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('intro skip submits one request while a native seek is pending', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/intro.mp4',
+        skipConfig: SkipConfig(enable: true, introTime: 10));
+    video.ready(0);
+    await tester.pump();
+    video.pendingSeek = Completer<void>();
+    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    for (var i = 1; i <= 4; i++) {
+      controller.value = controller.value.copyWith(position: Duration(seconds: i));
+      await tester.pump();
+    }
+    expect(video.seeks, [const Duration(seconds: 10)]);
+    video.pendingSeek!.complete();
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('resume target alone does not recover a stalled decoder', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/resume.mp4', initialPosition: 12);
+    video.ready(0);
+    await tester.pump();
+    video.position = const Duration(seconds: 12);
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Decoder waiting for seek data'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(video.playCalls, [0]);
+    video.position = const Duration(seconds: 13);
+    await tester.pump(const Duration(milliseconds: 500));
+    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    expect(controller.value.hasError, isFalse);
+    expect(video.playCalls, [0, 0]);
+    expect(video.sources, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('failed resume cannot reopen repeatedly from its optimistic position', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/resume-stalled.mp4', initialPosition: 12);
+    video.ready(0);
+    await tester.pump();
+    video.position = const Duration(seconds: 12);
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Decoder stopped'));
+    await tester.pump();
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(video.sources, hasLength(1));
+    expect(find.text('点击重试'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 40));
+    expect(video.sources, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('closing an unstarted resume cannot overwrite history with zero', (tester) async {
+    final saved = <Duration>[];
+    await showPlayer(tester, 'https://fixture.test/history.mp4', initialPosition: 12,
+        onProgress: (position, duration, {isFinal = false}) => saved.add(position));
+    video.ready(0);
+    await tester.pump();
+    video.position = Duration.zero;
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(saved, isEmpty);
+  });
+
   testWidgets('silent VOD stalls show retry while a paused player can wait', (tester) async {
     await showPlayer(tester, 'https://fixture.test/video.mp4');
     video.ready(0);
@@ -391,7 +494,8 @@ void main() {
         video.position = resume;
         video.ready(0);
         await tester.pump();
-        await tester.pump(const Duration(seconds: 12));
+        // A resume seek gets a grace period before changing decoders.
+        await tester.pump(const Duration(seconds: 20));
       } else {
         video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Unsupported codec'));
       }
@@ -1194,11 +1298,13 @@ class _VideoPlatform extends VideoPlayerPlatform {
   final sources = <DataSource>[];
   final seeks = <Duration>[];
   final played = <int>{};
+  final playCalls = <int>[];
   final seeksWhilePlaying = <Duration>[];
   final events = <int, StreamController<VideoEvent>>{};
   final disposed = <int>{};
   bool failSeek = false;
   Completer<void>? pendingPause;
+  Completer<void>? pendingSeek;
   Duration position = Duration.zero;
 
   void ready(int id, {Size size = const Size(640, 360)}) => events[id]!.add(
@@ -1249,6 +1355,7 @@ class _VideoPlatform extends VideoPlayerPlatform {
   @override
   Future<void> play(int playerId) async {
     played.add(playerId);
+    playCalls.add(playerId);
   }
 
   @override
@@ -1260,6 +1367,7 @@ class _VideoPlatform extends VideoPlayerPlatform {
     if (failSeek) throw PlatformException(code: 'SeekUnavailable');
     seeks.add(position);
     if (played.contains(playerId)) seeksWhilePlaying.add(position);
+    await pendingSeek?.future;
   }
 
   @override

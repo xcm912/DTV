@@ -113,6 +113,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _retryIosCompatibilityOnError = false;
   bool _canSwitchStartupLine = false;
   bool _reopenedAfterError = false;
+  bool _introSkipped = false;
+  bool _retryScheduled = false;
+  bool _startupAdvanced = false;
   bool _playingOrigin = false;
   bool _usingCompatibility = false;
   bool _endNotified = false;
@@ -128,6 +131,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Timer? _captionTimer, _pipTimer;
   bool _resumeAfterBackground = false;
   IosPlaybackEngine _playbackEngine = IosPlaybackEngine.automatic;
+
+  bool get _isSeeking => _videoController is ResilientVideoController &&
+      (_videoController! as ResilientVideoController).isSeeking;
 
   @override
   bool get wantKeepAlive => true;
@@ -170,7 +176,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _fallbackPlayback = null;
       _reopenedAfterError = false;
       final previous = _videoController?.value;
-      if (previous?.isInitialized == true) {
+      if (previous?.isInitialized == true && _startupAdvanced && !_isSeeking) {
         oldWidget.onProgress?.call(previous!.position, previous.duration, isFinal: true);
       }
       scheduleMicrotask(() {
@@ -182,6 +188,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       unawaited(_loadDanmaku());
     }
     if (!oldWidget.isResolving && widget.isResolving) {
+      ++_requestId;
+      _cancelOpening();
+      _startupWatchdog?.cancel();
+      _retryDirectOnError = false;
+      _retryIosCompatibilityOnError = false;
+      _canSwitchStartupLine = false;
       final previous = _videoController;
       scheduleMicrotask(() => previous?.pause());
     }
@@ -209,6 +221,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _retryDirectOnError = false;
     _retryIosCompatibilityOnError = false;
     _canSwitchStartupLine = false;
+    _retryScheduled = false;
+    _startupAdvanced = false;
+    _introSkipped = false;
     _endNotified = false;
     _playingOrigin = direct;
     _playbackStart =
@@ -398,6 +413,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _retryIosCompatibilityOnError =
           allowAutomaticCompatibility && !usingCompatibility && (!usingProxy || cmsHls);
       _canSwitchStartupLine = !sameRoute && widget.onStartupFailure != null;
+      // A resume command updates value.position optimistically. Require
+      // movement past that target before declaring startup successful.
       _playbackStart = controller.value.position;
       final watchSourceStartup = (widget.probeTvBoxMedia || cmsHls) && !widget.isLive;
       if (_retryDirectOnError ||
@@ -413,11 +430,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             : _canSwitchStartupLine
             ? 8
             : 20;
-        _startupWatchdog = Timer(Duration(seconds: wait), () {
+        final startupWait = requestedStart > Duration.zero && wait < 20 ? 20 : wait;
+        _startupWatchdog = Timer(Duration(seconds: startupWait), () {
           final value = controller.value;
           if (isCurrent() &&
-              (value.isPlaying || value.isBuffering) &&
-              value.position <= _playbackStart) {
+              !_startupAdvanced &&
+              (value.isPlaying || value.isBuffering)) {
             if (!_retryStartup() && watchSourceStartup) {
               setState(() => _errorMessage = '线路未能开始播放，请重试或切换线路');
               unawaited(controller.pause().catchError((Object _) {}));
@@ -559,13 +577,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _openingControllers[controller] = cancelled;
     try {
       await Future.any<void>([
-        (() async {
-          await controller.initialize();
-          _checkOpening(controller, requestId);
-          await _startVideo(controller, volume, startAt, requestId, restoreState: restoreState);
-        })(),
+        controller.initialize(),
         cancelled.future.then((_) => throw StateError('Playback request superseded')),
       ]).timeout(timeout);
+      _checkOpening(controller, requestId);
+      await Future.any<void>([
+        _startVideo(controller, volume, startAt, requestId, restoreState: restoreState),
+        cancelled.future.then((_) => throw StateError('Playback request superseded')),
+      ]).timeout(const Duration(seconds: 12));
       return controller;
     } catch (_) {
       if (_openingControllers.remove(controller) != null) unawaited(_releaseVideo(controller));
@@ -620,7 +639,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
     if (startAt > Duration.zero && startAt < controller.value.duration) {
       try {
-        await controller.seekTo(startAt).timeout(const Duration(seconds: 2));
+        await controller.seekTo(startAt).timeout(const Duration(seconds: 8));
       } catch (_) {
         // Continue from the current position if the resume seek fails.
       }
@@ -875,10 +894,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   }
 
   bool _retryStartup() {
+    if (_retryScheduled) return true;
     final compatibility = _retryIosCompatibilityOnError;
     final direct = _retryDirectOnError || _playingOrigin;
     final reopen = _retryDirectOnError || compatibility;
     if (!reopen && !_canSwitchStartupLine) return false;
+    _retryScheduled = true;
     _retryDirectOnError = false;
     _retryIosCompatibilityOnError = false;
     _canSwitchStartupLine = false;
@@ -896,6 +917,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             _videoController?.value.hasError != true) {
           setState(() => _errorMessage = '线路未能开始播放，请重试或切换线路');
         }
+        _retryScheduled = false;
       }
     });
     return true;
@@ -932,8 +954,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final value = _videoController!.value;
     _reportVideoSize(value.size);
 
-    if ((_retryDirectOnError || _retryIosCompatibilityOnError || _canSwitchStartupLine) &&
-        value.position > _playbackStart) {
+    final seeking = _isSeeking;
+    if (!value.hasError && !value.isBuffering && !seeking &&
+        value.position > _playbackStart + const Duration(milliseconds: 250)) {
+      _startupAdvanced = true;
       _retryDirectOnError = false;
       _retryIosCompatibilityOnError = false;
       _canSwitchStartupLine = false;
@@ -941,7 +965,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
     if (value.hasError) {
       if (_retryStartup()) return;
-      if (!widget.isLive && !_reopenedAfterError &&
+      if (!widget.isLive && _startupAdvanced && !_reopenedAfterError &&
           value.position > Duration.zero && value.position < value.duration) {
         _reopenedAfterError = true;
         final request = _requestId;
@@ -961,7 +985,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     // 进度回调
     // 进度回调 (每秒最多回调一次，且在播放时回调)
-    if (widget.onProgress != null && value.isPlaying) {
+    if (widget.onProgress != null && value.isPlaying && !seeking && _startupAdvanced) {
       final currentPos = value.position;
       if (_lastProgressSaveTime == null ||
           (currentPos.inSeconds != _lastProgressSaveTime!.inSeconds)) {
@@ -978,11 +1002,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       final duration = value.duration.inSeconds;
 
       // 跳过片头
-      if (widget.skipConfig!.introTime > 0 &&
+      if (!_introSkipped && !seeking && widget.skipConfig!.introTime > 0 &&
           position < widget.skipConfig!.introTime) {
-        _videoController!.seekTo(
+        _introSkipped = true;
+        unawaited(_videoController!.seekTo(
           Duration(seconds: widget.skipConfig!.introTime),
-        );
+        ).catchError((Object _) {}));
         debugPrint('🛡️ 已跳过片头: ${widget.skipConfig!.introTime}s');
       }
 
@@ -1029,7 +1054,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     // 销毁前保存最后进度
     if (_videoController != null && widget.onProgress != null) {
       final value = _videoController!.value;
-      if (value.isInitialized) {
+      if (value.isInitialized && _startupAdvanced && !_isSeeking) {
         widget.onProgress!(value.position, value.duration, isFinal: true);
       }
     }

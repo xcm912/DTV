@@ -414,6 +414,10 @@ class CmsService {
       line.trim().toLowerCase() == 'feifan' &&
       Uri.tryParse(url)?.path.startsWith('/share/') == true;
 
+  static bool isCmsShare(String line, String url) =>
+      const {'feifan', 'liangzi'}.contains(line.trim().toLowerCase()) &&
+          Uri.tryParse(url)?.path.startsWith('/share/') == true;
+
   VideoDetail _parseVideoItem(Map<String, dynamic> item, SiteConfig site) {
     List<PlayGroup> playGroups = [];
     final String playFrom = (item['vod_play_from'] ?? '').toString();
@@ -440,7 +444,8 @@ class CmsService {
       }
     }
 
-    // 非凡同时发布网页分享和 HLS。只有 HLS 覆盖全部同集时，才合并重复线路。
+    // Non-media share pages cannot serve as a decoder fallback. Keep unique
+    // episodes visible, but prefer HLS wherever it covers the same episodes.
     bool isHls(String url) {
       final uri = Uri.tryParse(url);
       return uri != null && const {'http', 'https'}.contains(uri.scheme) &&
@@ -448,11 +453,11 @@ class CmsService {
     }
 
     final directEpisodes = {
-      for (final line in playGroups.where((line) => line.name.trim().toLowerCase() == 'ffm3u8'))
+      for (final line in playGroups)
         for (final (index, url) in line.urls.indexed)
           if (isHls(url)) line.titles[index],
     };
-    bool isShareLine(PlayGroup line) => line.urls.every((url) => isFeifanShare(line.name, url));
+    bool isShareLine(PlayGroup line) => line.urls.every((url) => isCmsShare(line.name, url));
     if (directEpisodes.isNotEmpty) {
       playGroups.removeWhere((line) => isShareLine(line) && line.titles.every(directEpisodes.contains));
     }

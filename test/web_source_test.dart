@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:dio/dio.dart';
 
 import 'package:echotv/models/movie.dart';
 import 'package:echotv/models/site.dart';
@@ -158,7 +159,7 @@ class _WebQuality extends VideoQualityService {
   final calls = <({String url, String? referer})>[];
 
   @override
-  Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}, bool measureSpeed = true}) async {
+  Future<VideoQualityInfo> detectQuality(String url, {Map<String, String> headers = const {}, bool measureSpeed = true, CancelToken? cancelToken}) async {
     expect(measureSpeed, isTrue);
     calls.add((url: url, referer: headers['referer']));
     return VideoQualityInfo(quality: '未知', loadSpeed: '900 KB/s', pingTime: 100);

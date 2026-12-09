@@ -55,8 +55,15 @@ class VideoQualityService {
     String videoUrl, {
     Map<String, String> headers = const {},
     bool measureSpeed = true,
+    CancelToken? cancelToken,
   }) async {
     final token = CancelToken();
+    if (cancelToken?.isCancelled == true) return VideoQualityInfo.error();
+    if (cancelToken != null) {
+      unawaited(cancelToken.whenCancel.then((_) {
+        if (!token.isCancelled) token.cancel('Quality probe cancelled');
+      }));
+    }
     final timeout = Timer(const Duration(seconds: 4), token.cancel);
     final clock = Stopwatch()..start();
     int? firstByte;
@@ -122,6 +129,7 @@ class VideoQualityService {
       return VideoQualityInfo.error();
     } finally {
       timeout.cancel();
+      if (!token.isCancelled) token.cancel('Quality probe completed');
     }
   }
 

@@ -9,6 +9,42 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('resume reuses a completed VOD playlist and live playlists stay fresh', () async {
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final proxy = container.read(adBlockServiceProvider);
+    await proxy.init();
+    addTearDown(proxy.dispose);
+    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => upstream.close(force: true));
+    final requests = <String, int>{};
+    upstream.listen((request) async {
+      requests.update(request.uri.path, (value) => value + 1, ifAbsent: () => 1);
+      request.response.write('#EXTM3U\n#EXTINF:4,\npart.ts\n'
+          '${request.uri.path == '/vod.m3u8' ? '#EXT-X-ENDLIST' : ''}');
+      await request.response.close();
+    });
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    Future<String> fetch(String url) async => utf8.decoder.bind(
+        await (await client.getUrl(Uri.parse(url))).close()).join();
+    final origin = 'http://127.0.0.1:${upstream.port}/vod.m3u8';
+    final first = proxy.getProxyUrl(origin, headers: {'Referer': 'https://fixture.test/'});
+    final second = proxy.getProxyUrl(origin, headers: {'referer': 'https://fixture.test/'});
+    expect(second, first);
+    final initial = await fetch(first);
+    expect(await fetch(second), initial);
+    expect(requests['/vod.m3u8'], 1);
+    final authenticated = proxy.getProxyUrl(origin, headers: {'Authorization': 'other-source'});
+    await fetch(authenticated);
+    expect(requests['/vod.m3u8'], 2);
+    final live = proxy.getProxyUrl('http://127.0.0.1:${upstream.port}/live.m3u8');
+    await fetch(live);
+    await fetch(live);
+    expect(requests['/live.m3u8'], 2);
+  });
+
   test(
     'retries a disconnected HLS playlist and transient segment response',
     () async {

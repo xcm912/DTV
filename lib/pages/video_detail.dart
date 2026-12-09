@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:dio/dio.dart';
 import '../models/movie.dart';
 import '../models/site.dart';
 import '../services/cms_service.dart';
@@ -87,6 +88,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   final _autoAttempted = <VideoDetail>{};
   final _probeQueue = <VideoDetail>[];
   final _probes = <VideoDetail>{};
+  final _probeTokens = <VideoDetail, CancelToken>{};
+  bool _manualProbing = false;
   final _tvBoxDetails = <VideoDetail, Future<VideoDetail>>{};
   
   final GlobalKey<EchoVideoPlayerState> _playerKey = GlobalKey<EchoVideoPlayerState>();
@@ -395,6 +398,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   void _queueProbes(Iterable<VideoDetail> sources, {bool refresh = false}) {
+    if (refresh) _manualProbing = true;
+    if (_currentSource != null && !_manualProbing) return;
     for (final source in sources) {
       if (_probes.contains(source) || _probeQueue.contains(source) ||
           !refresh && _qualityInfoMap.containsKey(source)) {
@@ -424,12 +429,14 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Future<void> _runProbe(VideoDetail source) async {
+    final token = _probeTokens[source] = CancelToken();
     var quality = VideoQualityInfo.error();
     try {
       final detail = await _getSourceDetail(source);
-      if (!mounted) return;
+      if (!mounted || token.isCancelled) return;
       final service = ref.read(videoQualityServiceProvider);
       for (var lineIndex = 0; lineIndex < detail.playGroups.length; lineIndex++) {
+        if (token.isCancelled) return;
         final group = detail.playGroups[lineIndex];
         if (group.urls.isEmpty) continue;
         final episode = _currentEpisodeIndex >= 0 && _currentEpisodeIndex < group.urls.length
@@ -441,11 +448,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               ? await ((active ? _tvBoxPlayback : null) ??
                   _resolveSource(detail, group, episode))
               : (url: Uri.parse(group.urls[episode]), headers: const <String, String>{});
-          if (!mounted) return;
+          if (!mounted || token.isCancelled) return;
           final measured = await service.detectQuality(
-            playback.url.toString(), headers: playback.headers,
+            playback.url.toString(), headers: playback.headers, cancelToken: token,
           );
-          if (!mounted) return;
+          if (!mounted || token.isCancelled) return;
           if (!measured.hasError && (quality.hasError ||
               measured.speedKBps > quality.speedKBps ||
               measured.speedKBps == quality.speedKBps &&
@@ -463,14 +470,25 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     } finally {
       if (mounted) {
         _probes.remove(source);
-        _qualityInfoMap[source] = quality;
+        _probeTokens.remove(source);
+        if (!token.isCancelled || !quality.hasError) _qualityInfoMap[source] = quality;
         final scores = ref.read(sourceOptimizerServiceProvider).scores(_qualityInfoMap);
         _scoreMap
           ..clear()
           ..addAll(scores);
         _queueProbes(const []);
+        if (_probes.isEmpty && _probeQueue.isEmpty) _manualProbing = false;
       }
     }
+  }
+
+  void _stopProbes() {
+    _probeQueue.clear();
+    _manualProbing = false;
+    for (final token in _probeTokens.values) {
+      if (!token.isCancelled) token.cancel('Playback takes priority');
+    }
+    _isOptimizing = false;
   }
 
   bool _needsPlaybackResolution(VideoDetail video) => video.needsSourceDetail;
@@ -629,6 +647,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         if (_selectedLine?.urls[_currentEpisodeIndex] != group.urls[episode]) _videoSize = null;
         _failedPlaybackUrls.clear();
         _currentSource = detail;
+        _stopProbes();
         _lineIndex = line;
         _boundEpisodeIndex(detail);
         _prepareTvBoxPlayback(sample: playback);
@@ -735,7 +754,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
           ? 0
           : line.titles.indexWhere((value) => label(value) == title);
       if (next < 0 || next >= line.urls.length || _failedPlaybackUrls.contains(line.urls[next])) continue;
-      if (CmsService.isFeifanShare(line.name, line.urls[next])) continue;
+      if (CmsService.isCmsShare(line.name, line.urls[next])) continue;
       final uri = Uri.tryParse(line.urls[next]);
       if (uri == null || !const {'http', 'https'}.contains(uri.scheme) || uri.host.isEmpty) continue;
       setState(() {
@@ -779,6 +798,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   @override
   void dispose() {
+    _stopProbes();
     _autoSelectionTimer?.cancel();
     _readySourceTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);

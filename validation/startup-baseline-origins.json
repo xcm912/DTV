@@ -1,0 +1,7 @@
+{
+  "lib/widgets/video_player.dart": "DTV-1.1.9-ios-simulator-ci-fix.zip",
+  "lib/services/resilient_video_controller.dart": "DTV-1.1.9-full.zip",
+  "lib/services/ad_block_service.dart": "DTV-1.1.9-ios-simulator-ci-fix.zip",
+  "lib/pages/video_detail.dart": "DTV-1.1.9-ios-simulator-ci-fix.zip",
+  "lib/services/video_quality_service.dart": "DTV-1.1.9-full.zip"
+}
