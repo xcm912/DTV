@@ -72,29 +72,63 @@ read -r device_type runtime <<< "$simulator_config"
 
 flutter build ios --simulator --debug --no-pub
 simulator_id=$(xcrun simctl create 'DTV smoke test' "$device_type" "$runtime")
-trap 'xcrun simctl shutdown "$simulator_id" || true; xcrun simctl delete "$simulator_id"' EXIT
+trap 'xcrun simctl shutdown "$simulator_id" || true; xcrun simctl delete "$simulator_id" || true' EXIT
 xcrun simctl boot "$simulator_id"
 xcrun simctl bootstatus "$simulator_id" -b
 xcrun simctl install "$simulator_id" build/ios/iphonesimulator/Runner.app
 xcrun simctl launch "$simulator_id" "$bundle_id"
 test_result_dir=$(mktemp -d "$PWD/build/ios/test-results.XXXXXX")
-test_result="$test_result_dir/Runner.xcresult"
-test_log="$test_result_dir/test.log"
-xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
-  -destination "platform=iOS Simulator,id=$simulator_id" \
-  -resultBundlePath "$test_result" \
-  -parallel-testing-enabled NO -only-testing:RunnerTests test 2>&1 | tee "$test_log" || {
-  test_status=$?
+xcrun simctl terminate "$simulator_id" "$bundle_id"
+xctest_options=(
+  -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug
+  -destination "platform=iOS Simulator,id=$simulator_id"
+)
+xcodebuild "${xctest_options[@]}" build-for-testing 2>&1 | tee "$test_result_dir/build-for-testing.log"
+
+run_ios_tests() {
+  local group="$1"
+  shift
+
+  # XCTest launches a new host for each group. NodeMobile stays running for the
+  # lifetime of the host that executes the CatPaw test.
+  xcrun simctl terminate "$simulator_id" "$bundle_id" >/dev/null 2>&1 || true
+  printf '\nRunning iOS XCTest group %s\n' "$group"
+  xcodebuild "${xctest_options[@]}" -parallel-testing-enabled NO \
+    -resultBundlePath "$test_result_dir/$group.xcresult" "$@" test-without-building \
+    2>&1 | tee "$test_result_dir/$group.log"
+}
+
+report_ios_test_failure() {
+  local group="$1"
+  local status="$2"
+  local test_result="$test_result_dir/$group.xcresult"
+  local test_log="$test_result_dir/$group.log"
+
+  printf '\n::error title=iOS XCTest %s::xcodebuild exited with status %s\n' "$group" "$status"
   if [[ -d "$test_result" ]]; then
     xcrun xcresulttool get test-results summary --path "$test_result" || true
   fi
-  if [[ -f "$test_log" ]]; then
-    printf '\nCatPaw XCTest output\n'
-    sed -nE '/Test Case .*testCatPawImportsAndSearchesWithEmbeddedJitlessNode.* started\./,/^Restarting after unexpected exit|Test Case .*testCatPawImportsAndSearchesWithEmbeddedJitlessNode.* (passed|failed) /p' \
-      "$test_log" | tail -n 60 || true
-  fi
-  exit "$test_status"
+  grep -n -A 4 -E 'Test Case .* failed|^Failing tests:|^Testing failed:|^xcodebuild: error:|Restarting after unexpected exit|XCTAssert' \
+    "$test_log" | tail -n 100 || true
 }
+
+catpaw_test=RunnerTests/RunnerTests/testCatPawImportsAndSearchesWithEmbeddedJitlessNode
+runner_status=0
+catpaw_status=0
+run_ios_tests runner "-skip-testing:$catpaw_test" || runner_status=$?
+run_ios_tests catpaw "-only-testing:$catpaw_test" || catpaw_status=$?
+if (( runner_status != 0 )); then
+  report_ios_test_failure runner "$runner_status"
+fi
+if (( catpaw_status != 0 )); then
+  report_ios_test_failure catpaw "$catpaw_status"
+fi
+if (( runner_status != 0 )); then
+  exit "$runner_status"
+fi
+if (( catpaw_status != 0 )); then
+  exit "$catpaw_status"
+fi
 xcrun simctl shutdown "$simulator_id"
 xcrun simctl delete "$simulator_id"
 trap - EXIT
