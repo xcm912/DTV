@@ -150,7 +150,12 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  ShowWindow(window_handle_, SW_SHOWNORMAL);
+  // A launcher can override the first ShowWindow call with SW_HIDE.
+  if (!IsWindowVisible(window_handle_)) {
+    ShowWindow(window_handle_, SW_SHOWNOACTIVATE);
+  }
+  return IsWindowVisible(window_handle_) != FALSE;
 }
 
 // static
