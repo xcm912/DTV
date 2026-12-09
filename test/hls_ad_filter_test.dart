@@ -62,6 +62,34 @@ String _filter(
 );
 
 void main() {
+  test('removes both copies of the identified Shark CDN insertion', () {
+    const playlist = '''
+#EXTM3U
+#EXT-X-KEY:METHOD=NONE
+#EXTINF:3,
+/20261009/RCP0FQBQ/9622kb/hls/insert.ts
+#EXT-X-DISCONTINUITY
+#EXT-X-KEY:METHOD=NONE
+#EXTINF:3.637,
+/movie/2000kb/hls/feature1.ts
+#EXT-X-DISCONTINUITY
+#EXT-X-KEY:METHOD=NONE
+#EXTINF:3,
+/20261009/RCP0FQBQ/9622kb/hls/insert.ts
+#EXT-X-DISCONTINUITY
+#EXT-X-KEY:METHOD=NONE
+#EXTINF:3.337,
+/movie/9622kb/hls/feature2.ts
+#EXT-X-ENDLIST
+''';
+    final source = Uri.parse('https://v2024.sysybf.com/movie/index.m3u8');
+    final filtered = _filter(playlist, uri: source);
+    expect(_segments(filtered), ['feature1.ts', 'feature2.ts']);
+    expect(filtered, contains('#EXT-X-DISCONTINUITY\n'));
+    expect(_segments(_filter(playlist, uri: _otherUri)),
+        ['insert.ts', 'feature1.ts', 'insert.ts', 'feature2.ts']);
+  });
+
   test('removes an SCTE-35 range only at its declared program time', () {
     const playlist = '''
 #EXTM3U

@@ -106,6 +106,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _restoreFullscreen = false;
   bool _isInitializing = false;
   bool _isDisposed = false;
+  bool _leavingPage = false;
+  ModalRoute<void>? _closingFullScreenRoute;
   int _requestId = 0;
   bool _retryDirectOnError = false;
   bool _retryIosCompatibilityOnError = false;
@@ -199,9 +201,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     bool sameRoute = false,
     Duration? resumeAt,
   }) async {
-    if (_isDisposed) return;
+    if (_isDisposed || _leavingPage) return;
     final requestId = ++_requestId;
-    bool isCurrent() => !_isDisposed && requestId == _requestId;
+    bool isCurrent() => !_isDisposed && !_leavingPage && requestId == _requestId;
 
     _startupWatchdog?.cancel();
     _retryDirectOnError = false;
@@ -693,7 +695,22 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   void _popFullScreen() {
     final route = _fullScreenRoute;
-    if (route != null && route.isCurrent) route.navigator?.pop();
+    if (route == null || !route.isCurrent || route == _closingFullScreenRoute) return;
+    _closingFullScreenRoute = route;
+    route.navigator?.pop();
+  }
+
+  void pauseForNavigation() {
+    if (_leavingPage || _isDisposed) return;
+    _leavingPage = true;
+    _requestId++;
+    _startupWatchdog?.cancel();
+    _cancelOpening();
+    final video = _videoController ?? _chewieController?.videoPlayerController;
+    video?.removeListener(_videoListener);
+    if (video?.value.isPlaying == true) {
+      unawaited(video!.pause().catchError((Object _) {}));
+    }
   }
 
   Widget _buildFullScreen(
@@ -708,6 +725,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       widget.onFullscreenChanged?.call(true);
       unawaited(
         route.completed.then((_) {
+          if (identical(_closingFullScreenRoute, route)) {
+            _closingFullScreenRoute = null;
+          }
           if (identical(_fullScreenRoute, route)) {
             _fullScreenRoute = null;
             if (mounted) widget.onFullscreenChanged?.call(false);
@@ -718,6 +738,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final body = ValueListenableBuilder<int>(
       valueListenable: _fullscreenRevision,
       builder: (context, _, __) {
+        if (_isDisposed) return const SizedBox.shrink();
         final placeholder = _playbackPlaceholder();
         if (placeholder != null) return placeholder;
         final chewie = _chewieController!;
@@ -1035,6 +1056,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_isDisposed || _leavingPage) return;
     final settings = widget.enhancedSettings;
     if (settings != null) {
       final video = _videoController;

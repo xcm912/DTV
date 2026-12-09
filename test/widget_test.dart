@@ -12,6 +12,34 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('iOS moves categories below the content on phones and portrait iPads', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [androidTvProvider.overrideWith((ref) => false)],
+      child: MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: const MainLayout(currentPath: '/', child: Text('内容')),
+      ),
+    ));
+
+    for (final (viewport, sidebar) in [
+      (const Size(390, 844), false),
+      (const Size(932, 430), false),
+      (const Size(1024, 1366), false),
+      (const Size(1366, 1024), true),
+      (const Size(1024, 1366), false),
+    ]) {
+      tester.view.physicalSize = viewport;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pc_sidebar')), sidebar ? findsOneWidget : findsNothing);
+      expect(find.byKey(const ValueKey('mobile_bottom_nav')), sidebar ? findsNothing : findsOneWidget);
+      expect(find.text('内容'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('shows the terms on first launch', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final messenger = tester.binding.defaultBinaryMessenger;

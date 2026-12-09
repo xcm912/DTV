@@ -24,6 +24,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
@@ -767,6 +768,109 @@ void main() {
     await tester.tap(find.byIcon(LucideIcons.chevronLeft));
     await tester.pumpAndSettle();
     expect(find.text('打开播放'), findsOneWidget);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(video.disposed, {0});
+    expect(tester.takeException(), isNull);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('iOS detail keeps one player through rotation and returns while native pause is pending', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+      'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+      (_) async => const StandardMessageCodec().encodeMessage([null]),
+    );
+    final source = _cmsFixture([
+      PlayGroup(name: '正片', urls: ['https://fixture.test/episode.mp4'], titles: ['第 1 集']),
+    ]);
+    await tester.pumpWidget(ProviderScope(child: MaterialApp(
+      home: Builder(builder: (context) => Scaffold(body: TextButton(
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => VideoDetailPage(
+            subject: DoubanSubject(id: '', title: '测试影片', rate: '', cover: '', description: '测试影片简介'),
+            preferredSource: source,
+            searchResults: [source],
+          ),
+        )),
+        child: const Text('返回的列表'),
+      ))),
+    )));
+    await tester.tap(find.text('返回的列表'));
+    await tester.pump();
+    for (var attempt = 0; attempt < 6 && video.sources.isEmpty; attempt++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(video.sources, hasLength(1));
+    video.ready(0);
+    await tester.pumpAndSettle();
+
+    final inlinePlayer = find.byType(EchoVideoPlayer);
+    final player = tester.widget<Chewie>(find.byType(Chewie)).controller;
+    for (final (size, sideBySide) in [
+      (const Size(390, 844), false),
+      (const Size(932, 430), false),
+      (const Size(1024, 1366), false),
+      (const Size(1366, 1024), true),
+      (const Size(1024, 1366), false),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      final bounds = tester.getRect(inlinePlayer);
+      final episodeTab = tester.getCenter(find.text('选集').last);
+      if (sideBySide) {
+        expect(episodeTab.dx, greaterThan(bounds.right));
+        expect(episodeTab.dy, lessThan(bounds.bottom));
+      } else {
+        expect(episodeTab.dy, greaterThan(bounds.bottom));
+      }
+      expect(find.text('测试影片简介'), findsOneWidget);
+      expect(tester.widget<Chewie>(find.byType(Chewie)).controller, same(player));
+      expect(video.sources, hasLength(1));
+      expect(tester.takeException(), isNull);
+    }
+
+    final pause = Completer<void>();
+    video.pendingPause = pause;
+    await tester.tap(find.byIcon(LucideIcons.chevronLeft));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(find.text('返回的列表'), findsOneWidget);
+    expect(video.disposed, {0});
+    pause.complete();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('iOS back from a directly opened playback page returns home', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+      'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+      (_) async => const StandardMessageCodec().encodeMessage([null]),
+    );
+    final router = GoRouter(initialLocation: '/play', routes: [
+      GoRoute(path: '/', builder: (_, _) => const Scaffold(body: Text('首页测试'))),
+      GoRoute(path: '/play', builder: (_, _) => const PlayPage(
+        title: '直达播放', videoUrl: 'https://fixture.test/video.mp4', isLive: false,
+      )),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ProviderScope(child: MaterialApp.router(routerConfig: router)));
+    await tester.pump();
+    video.ready(0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(LucideIcons.chevronLeft));
+    await tester.pumpAndSettle();
+    expect(find.text('首页测试'), findsOneWidget);
+    expect(find.byType(PlayPage), findsNothing);
     expect(tester.takeException(), isNull);
     debugDefaultTargetPlatformOverride = null;
   });
@@ -1017,6 +1121,15 @@ void main() {
       await windowEvent('unmaximize');
       await tester.pumpAndSettle();
       expect(caption('最大化'), findsOneWidget);
+
+      chewie.enterFullScreen();
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(fullScreen, isFalse);
+      expect(transitions, [true, false, true, false, true, false]);
+      expect(caption('最大化'), findsOneWidget);
       await tester.tap(caption('最小化'));
       await tester.tap(caption('关闭'));
       expect(captionActions, ['maximize', 'unmaximize', 'minimize', 'close']);
@@ -1085,6 +1198,7 @@ class _VideoPlatform extends VideoPlayerPlatform {
   final events = <int, StreamController<VideoEvent>>{};
   final disposed = <int>{};
   bool failSeek = false;
+  Completer<void>? pendingPause;
   Duration position = Duration.zero;
 
   void ready(int id, {Size size = const Size(640, 360)}) => events[id]!.add(
@@ -1138,7 +1252,9 @@ class _VideoPlatform extends VideoPlayerPlatform {
   }
 
   @override
-  Future<void> pause(int playerId) async {}
+  Future<void> pause(int playerId) async {
+    await pendingPause?.future;
+  }
   @override
   Future<void> seekTo(int playerId, Duration position) async {
     if (failSeek) throw PlatformException(code: 'SeekUnavailable');

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/iduanju_video.dart';
@@ -56,6 +57,7 @@ class PlayPage extends ConsumerStatefulWidget {
 }
 
 class _PlayPageState extends ConsumerState<PlayPage> {
+  final _playerKey = GlobalKey<EchoVideoPlayerState>();
   TvBoxPlayback? _playback;
   late int _episode = widget.initialEpisode;
   int _playbackAttempt = 0;
@@ -134,6 +136,21 @@ class _PlayPageState extends ConsumerState<PlayPage> {
     }
   }
 
+  void _leavePlayback() {
+    final route = ModalRoute.of(context);
+    if (route?.isCurrent != true) return;
+    final navigator = route!.navigator;
+    if (navigator?.canPop() == true) {
+      _playerKey.currentState?.pauseForNavigation();
+      navigator!.pop();
+      return;
+    }
+    final router = GoRouter.maybeOf(context);
+    if (router == null) return;
+    _playerKey.currentState?.pauseForNavigation();
+    router.go('/');
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = _episode;
@@ -151,6 +168,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
           children: [
             Positioned.fill(
               child: EchoVideoPlayer(
+                        key: _playerKey,
                         playbackRevision: attempt,
                         isResolving: _reloading,
                         resolveError: _reloadError,
@@ -198,10 +216,15 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                             : '',
                       ),
             ),
-            Positioned(top: 40, left: 20, right: 20,
-              child: _enhanced == null ? _pageActions(context) :
-                ListenableBuilder(listenable: _enhanced, builder: (context, _) =>
-                  _enhanced.inPictureInPicture ? const SizedBox.shrink() : _pageActions(context))),
+            Positioned(top: 0, left: 0, right: 0,
+              child: SafeArea(
+                bottom: false,
+                minimum: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: _enhanced == null ? _pageActions(context) :
+                  ListenableBuilder(listenable: _enhanced, builder: (context, _) =>
+                    _enhanced.inPictureInPicture ? const SizedBox.shrink() : _pageActions(context)),
+              ),
+            ),
           ],
         ),
       ),
@@ -210,7 +233,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
 
   Widget _pageActions(BuildContext context) => Row(children: [
     IconButton(icon: const Icon(LucideIcons.chevronLeft, size: 28, color: Colors.white),
-      onPressed: () => Navigator.maybePop(context)),
+      onPressed: _leavePlayback),
     const Spacer(),
     if (widget.enhancedGestures && !widget.isLive)
       PopupMenuButton<int>(

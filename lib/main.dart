@@ -64,11 +64,11 @@ void main() async {
       exit(0);
     }
 
-    const windowOptions = WindowOptions(
-      minimumSize: Size(1000, 700),
-      size: Size(1280, 720),
+    final windowOptions = WindowOptions(
+      minimumSize: const Size(1000, 700),
+      size: const Size(1280, 720),
       center: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: Platform.isWindows ? null : Colors.transparent,
       skipTaskbar: false,
       titleBarStyle: TitleBarStyle.hidden,
     );

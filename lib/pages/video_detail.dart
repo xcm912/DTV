@@ -809,24 +809,39 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       });
     }
     final theme = Theme.of(context);
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isPC = screenWidth > 960;
-    final horizontalPadding = isPC ? 48.0 : 24.0;
+    final viewport = MediaQuery.sizeOf(context);
+    final isIOS = theme.platform == TargetPlatform.iOS;
+    final tabletLandscape = viewport.shortestSide >= 600 &&
+        viewport.width > viewport.height;
+    final horizontalPadding = isIOS
+        ? (viewport.shortestSide < 600 ? 16.0 : 24.0)
+        : (viewport.width > 960 ? 48.0 : 24.0);
 
     return ZenScaffold(
       body: Stack(
         children: [
-          Positioned.fill(child: Opacity(opacity: 0.1, child: CoverImage(imageUrl: widget.subject.cover))),
-          Positioned.fill(child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 80, sigmaY: 80), child: Container(color: Colors.transparent))),
-          CustomScrollView(
-            slivers: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: 0.1,
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  child: CoverImage(imageUrl: widget.subject.cover),
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            top: false,
+            bottom: false,
+            child: CustomScrollView(slivers: [
               SliverAppBar(
                 backgroundColor: Colors.transparent,
                 floating: true,
-                pinned: false,
+                pinned: isIOS,
                 leading: IconButton(
                   icon: const Icon(LucideIcons.chevronLeft, size: 24),
-                  onPressed: () => Navigator.maybePop(context),
+                  onPressed: _leaveDetails,
                 ),
                 title: Text(
                   widget.subject.title,
@@ -839,39 +854,72 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildPlayerAndEpisodeSection(theme, isPC, screenWidth),
-                      const SizedBox(height: 24),
-                      _buildDetailSection(theme, isPC),
-                      const SizedBox(height: 80),
-                    ],
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final sideBySide = isIOS
+                          ? tabletLandscape && constraints.maxWidth >= 710
+                          : viewport.width > 960;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildPlayerAndEpisodeSection(
+                            theme, sideBySide, viewport, constraints.maxWidth,
+                          ),
+                          const SizedBox(height: 24),
+                          _buildDetailSection(theme, sideBySide),
+                          const SizedBox(height: 80),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
-            ],
+            ]),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildPlayerAndEpisodeSection(ThemeData theme, bool isPC, double screenWidth) {
+  void _leaveDetails() {
+    final route = ModalRoute.of(context);
+    if (route?.isCurrent != true) return;
+    final navigator = route!.navigator;
+    if (navigator?.canPop() != true) return;
+    _playerKey.currentState?.pauseForNavigation();
+    navigator!.pop();
+  }
+
+  Widget _buildPlayerAndEpisodeSection(
+    ThemeData theme, bool isPC, Size viewport, double availableWidth,
+  ) {
+    final isIOS = theme.platform == TargetPlatform.iOS;
     if (!isPC) {
-      return Column(children: [_buildVideoPlayer(theme, false), const SizedBox(height: 20), _buildEpisodePanel(theme, 360)]);
+      final panelHeight = isIOS ? (viewport.height * .4).clamp(220.0, 340.0) : 360.0;
+      return Column(children: [
+        _buildVideoPlayer(theme),
+        const SizedBox(height: 20),
+        _buildEpisodePanel(theme, panelHeight),
+      ]);
     }
+    final panelWidth = isIOS
+        ? (availableWidth * .34).clamp(252.0, 360.0)
+        : (viewport.width > 1400 ? 400.0 : 360.0);
+    final playerWidth = availableWidth - 24 - (_isEpisodeSelectorCollapsed ? 0 : panelWidth);
+    final playerHeight = isIOS
+        ? math.min(playerWidth * 9 / 16, viewport.height * .7)
+        : _calculatePlayerHeight(viewport.width);
     return Column(
       children: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(flex: 7, child: _buildVideoPlayer(theme, true)),
+            Expanded(child: _buildVideoPlayer(theme, wideHeight: playerHeight)),
             const SizedBox(width: 24),
             AnimatedContainer(
               duration: const Duration(milliseconds: 300),
-              width: _isEpisodeSelectorCollapsed ? 0 : (screenWidth > 1400 ? 400 : 360),
-              child: _isEpisodeSelectorCollapsed ? const SizedBox() : _buildEpisodePanel(theme, _calculatePlayerHeight(screenWidth)),
+              width: _isEpisodeSelectorCollapsed ? 0 : panelWidth,
+              child: _isEpisodeSelectorCollapsed ? const SizedBox() : _buildEpisodePanel(theme, playerHeight),
             ),
           ],
         ),
@@ -907,7 +955,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     return 640;
   }
 
-  Widget _buildVideoPlayer(ThemeData theme, bool isPC) {
+  Widget _buildVideoPlayer(ThemeData theme, {double? wideHeight}) {
     Widget content;
     
     if (_currentSource == null) {
@@ -1048,10 +1096,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         ? size.width / size.height : null;
     return LayoutBuilder(builder: (context, constraints) {
       final width = constraints.maxWidth;
-      final landscapeHeight = isPC ? _calculatePlayerHeight(viewport.width) : width / (16 / 9);
+      final compactHeight = theme.platform == TargetPlatform.iOS
+          ? math.min(width * 9 / 16, viewport.height * .68)
+          : width * 9 / 16;
+      final landscapeHeight = wideHeight ?? compactHeight;
       final height = portraitRatio == null ? landscapeHeight : math.min(
         width / portraitRatio,
-        isPC ? landscapeHeight : math.max(landscapeHeight, viewport.height * .68),
+        wideHeight ?? math.max(landscapeHeight, viewport.height * .68),
       );
       return Align(
         alignment: Alignment.topCenter,

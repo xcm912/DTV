@@ -51,6 +51,17 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // The window manager handles minimize before the runner's normal handler.
+  // Clear capture from the app and its overlays when the window becomes inactive.
+  if ((message == WM_ACTIVATEAPP && !wparam) ||
+      (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE) ||
+      (message == WM_SIZE && wparam == SIZE_MINIMIZED)) {
+    const HWND capture = GetCapture();
+    if (capture && GetAncestor(capture, GA_ROOTOWNER) == hwnd) {
+      ReleaseCapture();
+    }
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

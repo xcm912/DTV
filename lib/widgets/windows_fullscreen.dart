@@ -209,10 +209,12 @@ class WindowsFullscreenVideo extends StatefulWidget {
   State<WindowsFullscreenVideo> createState() => _WindowsFullscreenVideoState();
 }
 
-class _WindowsFullscreenVideoState extends State<WindowsFullscreenVideo> {
+class _WindowsFullscreenVideoState extends State<WindowsFullscreenVideo>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     HardwareKeyboard.instance.addHandler(_handleEscape);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _windowFullscreen.enterVideo(this);
@@ -221,9 +223,18 @@ class _WindowsFullscreenVideoState extends State<WindowsFullscreenVideo> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     HardwareKeyboard.instance.removeHandler(_handleEscape);
     scheduleMicrotask(() => _windowFullscreen.leaveVideo(this));
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      widget.onExit();
+    }
   }
 
   bool _handleEscape(KeyEvent event) {

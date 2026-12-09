@@ -35,6 +35,12 @@ class HlsAdRules {
         _hlsDurationPattern(['6.033333', '3.333333', '5.766667', '2.233333']),
       ],
     ),
+    HlsAdRule._(
+      '鲨鱼资源',
+      const ['v2024.sysybf.com'],
+      const [],
+      const [r'/20261009/RCP0FQBQ/9622kb/hls/[^/?#]+\.ts(?:[?#]|$)'],
+    ),
   ], const []);
 
   static String _hlsDurationPattern(List<String> durations) {

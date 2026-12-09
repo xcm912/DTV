@@ -201,7 +201,7 @@ class AdBlockService {
     final token = CancelToken();
     final deadline = media
         ? null
-        : Timer(const Duration(seconds: 12), token.cancel);
+        : Timer(const Duration(seconds: 18), token.cancel);
     try {
       final parameters = request.uri.queryParameters;
       final target = utf8.decode(base64Url.decode(parameters['url'] ?? ''));
@@ -225,16 +225,20 @@ class AdBlockService {
       final referer = session == null && encodedReferer != null
           ? utf8.decode(base64Url.decode(encodedReferer))
           : null;
-      final upstream = await _fetch(
-        uri,
-        origin: session?.origin ?? uri,
-        headers: {
-          ...?session?.headers,
-          if (referer != null) 'referer': referer,
-        },
-        range: media ? request.headers.value(HttpHeaders.rangeHeader) : null,
-        ifRange: media ? request.headers.value('if-range') : null,
-        head: media && head,
+      final (upstream, playlistBytes) = await _fetchWithRetry(
+        () => _fetch(
+          uri,
+          origin: session?.origin ?? uri,
+          headers: {
+            ...?session?.headers,
+            if (referer != null) 'referer': referer,
+          },
+          range: media ? request.headers.value(HttpHeaders.rangeHeader) : null,
+          ifRange: media ? request.headers.value('if-range') : null,
+          head: media && head,
+          token: token,
+        ),
+        readPlaylist: !media,
         token: token,
       );
       downstream.statusCode = upstream.statusCode ?? HttpStatus.badGateway;
@@ -263,14 +267,7 @@ class AdBlockService {
         }
         return;
       }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in body) {
-        bytes.add(chunk);
-        if (bytes.length > 4 * 1024 * 1024) {
-          throw const FormatException('HLS playlist is too large');
-        }
-      }
-      final data = bytes.takeBytes();
+      final data = playlistBytes!;
       final content = utf8.decode(data, allowMalformed: true);
       if (downstream.statusCode < 200 ||
           downstream.statusCode >= 300 ||
@@ -314,6 +311,50 @@ class AdBlockService {
       } catch (_) {}
     }
   }
+
+  Future<(Response<ResponseBody>, List<int>?)> _fetchWithRetry(
+    Future<Response<ResponseBody>> Function() request, {
+    required bool readPlaylist,
+    required CancelToken token,
+  }) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        final response = await request();
+        final stream = response.data?.stream;
+        if (attempt == 0 &&
+            !token.isCancelled &&
+            const {408, 500, 502, 503, 504}.contains(response.statusCode)) {
+          await stream?.listen(null).cancel();
+          continue;
+        }
+        if (!readPlaylist || stream == null) return (response, null);
+
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in stream) {
+          bytes.add(chunk);
+          if (bytes.length > 4 * 1024 * 1024) {
+            throw const FormatException('HLS playlist is too large');
+          }
+        }
+        return (response, bytes.takeBytes());
+      } catch (error) {
+        if (attempt != 0 || token.isCancelled || !_canRetry(error)) rethrow;
+      }
+    }
+  }
+
+  bool _canRetry(Object error) => switch (error) {
+    SocketException() || HttpException() || TimeoutException() => true,
+    DioException(
+      type: DioExceptionType.connectionError ||
+          DioExceptionType.connectionTimeout ||
+          DioExceptionType.receiveTimeout,
+    ) =>
+      true,
+    DioException(type: DioExceptionType.unknown, error: final cause?) =>
+      cause is SocketException || cause is HttpException,
+    _ => false,
+  };
 
   Future<Response<ResponseBody>> _fetch(
     Uri initial, {

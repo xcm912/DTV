@@ -158,10 +158,16 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     final theme = Theme.of(context);
     final isTv = ref.watch(androidTvProvider).value ?? false;
     final currentPath = widget.currentPath;
+    final viewport = MediaQuery.sizeOf(context);
+    final tabletLandscape =
+        viewport.shortestSide >= 600 && viewport.width > viewport.height;
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isPC = isTv || constraints.maxWidth > 800;
+        final isPC =
+            isTv ||
+            constraints.maxWidth > 800 &&
+                (theme.platform != TargetPlatform.iOS || tabletLandscape);
         // Some TV boxes report a normal Android device. A visible sidebar must
         // support directional input regardless of the native TV classification.
         _sidebar.directionalTraversalEdgeBehavior = isPC

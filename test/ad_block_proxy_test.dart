@@ -9,6 +9,91 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test(
+    'retries a disconnected HLS playlist and transient segment response',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final proxy = container.read(adBlockServiceProvider);
+      await proxy.init();
+      addTearDown(proxy.dispose);
+
+      final source = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => source.close(force: true));
+      var variantRequests = 0;
+      var segmentRequests = 0;
+      var deniedRequests = 0;
+      source.listen((request) async {
+        final response = request.response;
+        switch (request.uri.path) {
+          case '/master.m3u8':
+            response.write(
+              '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvariant.m3u8',
+            );
+          case '/variant.m3u8':
+            if (++variantRequests == 1) {
+              final socket = await response.detachSocket(writeHeaders: false);
+              socket.destroy();
+              return;
+            }
+            response.write(
+              '#EXTM3U\n#EXTINF:4,\npart.ts\n#EXTINF:4,\ndenied.ts\n#EXT-X-ENDLIST',
+            );
+          case '/part.ts':
+            if (++segmentRequests == 1) {
+              response.statusCode = HttpStatus.serviceUnavailable;
+            } else {
+              expect(request.headers.value('referer'), 'https://fixture.test/');
+              expect(request.headers.value('range'), 'bytes=0-3');
+              response.statusCode = HttpStatus.partialContent;
+              response.headers.set('content-range', 'bytes 0-3/10');
+              response.write('data');
+            }
+          case '/denied.ts':
+            deniedRequests++;
+            response.statusCode = HttpStatus.forbidden;
+          default:
+            response.statusCode = HttpStatus.notFound;
+        }
+        await response.close();
+      });
+
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      Future<String> fetch(String url) async {
+        final response = await (await client.getUrl(Uri.parse(url))).close();
+        expect(response.statusCode, HttpStatus.ok);
+        return utf8.decoder.bind(response).join();
+      }
+
+      final master = await fetch(
+        proxy.getProxyUrl(
+          'http://127.0.0.1:${source.port}/master.m3u8',
+          referer: 'https://fixture.test/',
+        ),
+      );
+      final variant = await fetch(master.split('\n').last);
+      final segments = variant
+          .split('\n')
+          .where((line) => !line.startsWith('#'))
+          .toList();
+      final segment = await client.getUrl(Uri.parse(segments.first));
+      segment.headers.set('range', 'bytes=0-3');
+      final response = await segment.close();
+      expect(response.statusCode, HttpStatus.partialContent);
+      expect(await utf8.decoder.bind(response).join(), 'data');
+      final denied = await (await client.getUrl(
+        Uri.parse(segments.last),
+      )).close();
+      expect(denied.statusCode, HttpStatus.forbidden);
+      await denied.drain<void>();
+      expect(variantRequests, 2);
+      expect(segmentRequests, 2);
+      expect(deniedRequests, 1);
+    },
+  );
+
   for (final externalAudio in [false, true]) {
     test(
       'redirected master keeps the right timeline (external audio: $externalAudio)',
