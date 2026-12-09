@@ -36,6 +36,14 @@ jobs:
       - name: Prepare, test and build unsigned IPA
         run: bash scripts/build_ios_ipa.sh
 
+      - name: Upload iOS simulator diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-simulator-diagnostics
+          path: build/ios/test-results.*/
+          if-no-files-found: ignore
+
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
