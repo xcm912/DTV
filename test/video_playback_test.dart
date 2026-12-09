@@ -369,6 +369,51 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  for (final stalled in [false, true]) {
+    testWidgets('iOS CMS fallback keeps the authenticated HLS route (stalled: $stalled)', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final compatibility = _VideoPlatform();
+      VideoPlayerPlatform.instance = IosVideoBackend(video, () => compatibility);
+      const origin = 'https://fixture.test/cms.m3u8';
+      const resume = Duration(seconds: 12);
+      const cookie = 'session=fixture';
+      await showPlayer(tester, origin, cms: true, initialPosition: 12,
+        sourceHeaders: const {'Cookie': cookie});
+
+      final service = ProviderScope.containerOf(tester.element(find.byType(EchoVideoPlayer)))
+          .read(adBlockServiceProvider) as _TestAdBlockService;
+      final proxy = video.sources.single.uri;
+      expect(proxy, startsWith('http://127.0.0.1:1234/'));
+      expect(video.sources.single.httpHeaders, isEmpty);
+      if (stalled) {
+        video.position = resume;
+        video.ready(0);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 12));
+      } else {
+        video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Unsupported codec'));
+      }
+      await tester.pump();
+
+      final fallback = compatibility.sources.single;
+      expect(fallback.uri, proxy);
+      expect(fallback.formatHint, VideoFormat.hls);
+      expect(fallback.httpHeaders, isEmpty);
+      for (final request in service.requests) {
+        expect(request.url, origin);
+        expect(request.headers['cookie'], cookie);
+      }
+      expect(service.requests, hasLength(stalled ? 2 : 1));
+      compatibility.ready(0);
+      await tester.pump();
+      expect(compatibility.seeks, [resume]);
+      expect(find.byType(Chewie), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
   for (final playing in [true, false]) {
     testWidgets('iOS switches 4K backend retaining fullscreen, position, speed and playing=$playing', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -889,27 +934,41 @@ void main() {
   );
 
   testWidgets(
-    'Windows player exits to its previous application fullscreen state',
+    'Windows caption maximizes independently of video fullscreen',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       var fullScreen = false;
+      var maximized = false;
       final transitions = <bool>[];
       final captionActions = <String>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel('window_manager'),
-        (call) async {
-          if (call.method == 'isFullScreen') return fullScreen;
-          if (call.method == 'setFullScreen') {
-            fullScreen = call.arguments['isFullScreen'] as bool;
-            transitions.add(fullScreen);
-          }
-          if (call.method == 'minimize' || call.method == 'close') {
-            captionActions.add(call.method);
-          }
-          return null;
-        },
+      Finder caption(String label) => find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == label,
       );
+      const channel = MethodChannel('window_manager');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      Future<void> windowEvent(String event) async {
+        await messenger.handlePlatformMessage(channel.name,
+          const StandardMethodCodec().encodeMethodCall(MethodCall('onEvent', {'eventName': event})),
+          (_) {});
+      }
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'isFullScreen') return fullScreen;
+        if (call.method == 'isMaximized') return maximized;
+        if (call.method == 'setFullScreen') {
+          fullScreen = call.arguments['isFullScreen'] as bool;
+          transitions.add(fullScreen);
+        }
+        if (['maximize', 'unmaximize', 'minimize', 'close'].contains(call.method)) {
+          captionActions.add(call.method);
+          if (call.method == 'maximize' || call.method == 'unmaximize') {
+            maximized = call.method == 'maximize';
+            await windowEvent(call.method);
+          }
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await showPlayer(
         tester,
         'https://example.test/episode.mp4',
@@ -930,27 +989,37 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(WindowsFullscreenVideo), findsNothing);
         expect(find.byType(Chewie), findsOneWidget);
+        expect(fullScreen, isFalse);
       }
 
       await visitFullscreen();
       expect(transitions, [true, false]);
-      await tester.tap(find.byIcon(LucideIcons.square));
+      await tester.tap(caption('最大化'));
       await tester.pumpAndSettle();
-      await visitFullscreen();
-      expect(transitions, [true, false, true]);
-      await tester.tap(find.byIcon(LucideIcons.copy));
-      await tester.pumpAndSettle();
-      expect(transitions, [true, false, true, false]);
-      await tester.tap(find.byIcon(LucideIcons.minus));
-      await tester.tap(find.byIcon(LucideIcons.x));
-      expect(captionActions, ['minimize', 'close']);
-      await tester.tap(find.byIcon(LucideIcons.square));
-      await tester.pumpAndSettle();
-      expect(fullScreen, isTrue);
-      await tester.tap(find.byIcon(LucideIcons.minus));
-      await tester.pumpAndSettle();
+      expect(caption('还原窗口'), findsOneWidget);
       expect(fullScreen, isFalse);
-      expect(captionActions.last, 'minimize');
+      expect(transitions, [true, false]);
+      await visitFullscreen();
+      expect(maximized, isTrue);
+      expect(caption('还原窗口'), findsOneWidget);
+      expect(transitions, [true, false, true, false]);
+      await tester.tap(caption('还原窗口'));
+      await tester.pumpAndSettle();
+      expect(maximized, isFalse);
+      expect(caption('最大化'), findsOneWidget);
+      expect(transitions, [true, false, true, false]);
+
+      maximized = true;
+      await windowEvent('maximize');
+      await tester.pumpAndSettle();
+      expect(caption('还原窗口'), findsOneWidget);
+      maximized = false;
+      await windowEvent('unmaximize');
+      await tester.pumpAndSettle();
+      expect(caption('最大化'), findsOneWidget);
+      await tester.tap(caption('最小化'));
+      await tester.tap(caption('关闭'));
+      expect(captionActions, ['maximize', 'unmaximize', 'minimize', 'close']);
       await tester.pumpWidget(const SizedBox.shrink());
       debugDefaultTargetPlatformOverride = null;
     },
@@ -970,10 +1039,13 @@ VideoDetailPage _cmsDetail(VideoDetail source) => VideoDetailPage(
 
 class _TestAdBlockService extends AdBlockService {
   _TestAdBlockService(super.ref);
+  final requests = <({String url, Map<String, String> headers})>[];
 
   @override
-  String getProxyUrl(String originalUrl, {String? referer}) =>
-      'http://127.0.0.1:1234/proxy/index.m3u8';
+  String getProxyUrl(String originalUrl, {String? referer, Map<String, String> headers = const {}}) {
+    requests.add((url: originalUrl, headers: headers));
+    return 'http://127.0.0.1:1234/proxy/index.m3u8';
+  }
 }
 
 class _TvBoxHlsProbe extends LivePlaybackService {

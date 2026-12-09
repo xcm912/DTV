@@ -64,7 +64,7 @@ void main() async {
       exit(0);
     }
 
-    WindowOptions windowOptions = const WindowOptions(
+    const windowOptions = WindowOptions(
       minimumSize: Size(1000, 700),
       size: Size(1280, 720),
       center: true,
@@ -72,10 +72,15 @@ void main() async {
       skipTaskbar: false,
       titleBarStyle: TitleBarStyle.hidden,
     );
-    windowManager.waitUntilReadyToShow(windowOptions, () async {
-      await windowManager.show();
-      await windowManager.focus();
-    });
+    if (Platform.isWindows) {
+      // The runner shows the window on the first frame.
+      await windowManager.waitUntilReadyToShow(windowOptions);
+    } else {
+      windowManager.waitUntilReadyToShow(windowOptions, () async {
+        await windowManager.show();
+        await windowManager.focus();
+      });
+    }
   }
 
   final container = ProviderContainer();
@@ -149,6 +154,7 @@ class _EchoTVAppState extends ConsumerState<EchoTVApp> with WindowListener, Tray
 
   @override
   void onWindowRestore() async {
+    if (Platform.isWindows) return;
     await windowManager.show();
     await windowManager.focus();
   }

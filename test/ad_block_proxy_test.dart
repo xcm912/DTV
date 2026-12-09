@@ -9,39 +9,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  test(
-    'proxy follows a redirected master and filters its media playlist',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      final store = container.read(configServiceProvider);
-      await store.saveHlsAdRules(
-        HlsAdRules.parse(r'''
-    {"rules":[{"hosts":["127.0.0.1"],"regex":["drop\\.ts$","drop\\.ts$"]}]}
+  for (final externalAudio in [false, true]) {
+    test(
+      'redirected master keeps the right timeline (external audio: $externalAudio)',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final store = container.read(configServiceProvider);
+        await store.saveHlsAdRules(
+          HlsAdRules.parse(r'''
+    {"rules":[{"hosts":["127.0.0.1"],"regex":["drop\\.(ts|aac)$","drop\\.(ts|aac)$"]}]}
     '''),
-      );
-      expect((await store.getHlsAdRules()).rules.single.patterns, hasLength(1));
+        );
+        expect(
+          (await store.getHlsAdRules()).rules.single.patterns,
+          hasLength(1),
+        );
 
-      const referer = 'https://example.test/watch';
-      final requests = <String>[];
-      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(() => upstream.close(force: true));
-      upstream.listen((request) async {
-        requests.add(request.headers.value('referer') ?? '');
-        if (request.uri.path == '/start.m3u8') {
-          await request.response.redirect(Uri.parse('/redirect/master.m3u8'));
-          return;
-        }
-        if (request.uri.path == '/redirect/master.m3u8') {
-          request.response.write('''
-#EXTM3U
-#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Audio",URI="audio/index.m3u8"
-#EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO="audio"
-tracks/index.m3u8
-''');
-        } else if (request.uri.path == '/redirect/tracks/index.m3u8') {
-          request.response.write('''
+        const referer = 'https://example.test/watch';
+        const videoPlaylist = '''
 #EXTM3U
 #EXTINF:8,
 keep1.ts
@@ -50,49 +37,247 @@ drop.ts
 #EXTINF:8,
 keep2.ts
 #EXT-X-ENDLIST
-''');
-        } else {
-          request.response.statusCode = HttpStatus.notFound;
+''';
+        final requests = <String>[];
+        final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => upstream.close(force: true));
+        upstream.listen((request) async {
+          requests.add(request.headers.value('referer') ?? '');
+          if (request.uri.path == '/start.m3u8') {
+            await request.response.redirect(Uri.parse('/redirect/master.m3u8'));
+            return;
+          }
+          if (request.uri.path == '/redirect/master.m3u8') {
+            request.response.write(
+              [
+                '#EXTM3U',
+                if (externalAudio)
+                  '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Audio",URI="audio/index.m3u8"',
+                '#EXT-X-STREAM-INF:BANDWIDTH=1000${externalAudio ? ',AUDIO="audio"' : ''}',
+                'tracks/index.m3u8',
+              ].join('\n'),
+            );
+          } else if (request.uri.path == '/redirect/tracks/index.m3u8') {
+            request.response.write(videoPlaylist);
+          } else if (request.uri.path == '/redirect/audio/index.m3u8') {
+            request.response.write(videoPlaylist.replaceAll('.ts', '.aac'));
+          } else if (request.uri.path == '/redirect/tracks/keep1.ts') {
+            request.response.write('segment');
+          } else {
+            request.response.statusCode = HttpStatus.notFound;
+          }
+          await request.response.close();
+        });
+
+        final service = container.read(adBlockServiceProvider);
+        await service.init();
+        addTearDown(service.dispose);
+        final client = HttpClient();
+        addTearDown(() => client.close(force: true));
+        Future<String> fetch(String url) async {
+          final request = await client.getUrl(Uri.parse(url));
+          final response = await request.close();
+          expect(response.statusCode, HttpStatus.ok);
+          return utf8.decoder.bind(response).join();
         }
+
+        List<String> segmentsOf(String manifest) => manifest
+            .split('\n')
+            .where((line) => line.isNotEmpty && !line.startsWith('#'))
+            .toList();
+        String targetOf(String url) => utf8.decode(
+          base64Url.decode(Uri.parse(url).queryParameters['url']!),
+        );
+
+        final port = upstream.port;
+        final origin = 'http://127.0.0.1:$port';
+        final masterUrl = service.getProxyUrl(
+          '$origin/start.m3u8',
+          referer: referer,
+        );
+        expect(Uri.parse(masterUrl).path, endsWith('.m3u8'));
+        final master = await fetch(masterUrl);
+        if (externalAudio) {
+          final audio = RegExp(r'URI="([^"]+)"').firstMatch(master)!.group(1)!;
+          final audioUrl = Uri.parse(audio);
+          expect(audioUrl.path, endsWith('.m3u8'));
+          expect(targetOf(audio), '$origin/redirect/audio/index.m3u8');
+          final audioPlaylist = await fetch(audio);
+          expect(segmentsOf(audioPlaylist).map(targetOf), [
+            '$origin/redirect/audio/keep1.aac',
+            '$origin/redirect/audio/drop.aac',
+            '$origin/redirect/audio/keep2.aac',
+          ]);
+        }
+        final mediaUrl = master.trim().split('\n').last;
+        expect(Uri.parse(mediaUrl).path, endsWith('.m3u8'));
+        final media = await fetch(mediaUrl);
+        final segments = segmentsOf(media);
+
+        expect(segments.map(targetOf), [
+          '$origin/redirect/tracks/keep1.ts',
+          if (externalAudio) '$origin/redirect/tracks/drop.ts',
+          '$origin/redirect/tracks/keep2.ts',
+        ]);
+        expect(
+          RegExp('#EXTINF:8,').allMatches(media),
+          hasLength(externalAudio ? 3 : 2),
+        );
+        if (!externalAudio) {
+          expect(
+            media,
+            contains('#EXT-X-DISCONTINUITY\n#EXTINF:8,\n${segments.last}'),
+          );
+        }
+        expect(media, endsWith('#EXT-X-ENDLIST'));
+        expect(await fetch(segments.first), 'segment');
+        expect(requests, List.filled(externalAudio ? 5 : 4, referer));
+      },
+    );
+  }
+
+  test(
+    'authenticated HLS relays keys, media HEAD and ranges with scoped headers',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final proxy = container.read(adBlockServiceProvider);
+      await proxy.init();
+      addTearDown(proxy.dispose);
+
+      const cookie = 'session=fixture';
+      const authorization = 'Bearer fixture';
+      const referer = 'https://example.test/watch';
+      final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => origin.close(force: true));
+      addTearDown(() => cdn.close(force: true));
+      final requests = <String>[];
+      final crossOriginHeaders = <String?>[];
+      cdn.listen((request) async {
+        crossOriginHeaders.addAll([
+          request.headers.value('cookie'),
+          request.headers.value('authorization'),
+          request.headers.value('referer'),
+        ]);
+        request.response.write('cdn');
         await request.response.close();
       });
+      origin.listen((request) async {
+        final path = request.uri.path;
+        final response = request.response;
+        requests.add('${request.method} $path');
+        if (request.headers.value('cookie') != cookie ||
+            request.headers.value('authorization') != authorization ||
+            request.headers.value('referer') != referer) {
+          response.statusCode = HttpStatus.forbidden;
+        } else if (path == '/master.m3u8') {
+          response.write('''
+#EXTM3U
+#EXT-X-SESSION-KEY:METHOD=AES-128,URI="keys/asset"
+#EXT-X-STREAM-INF:BANDWIDTH=1000
+media.m3u8
+''');
+        } else if (path == '/media.m3u8') {
+          response.write('''
+#EXTM3U
+#EXT-X-KEY:METHOD=AES-128,URI="keys/asset",IV=0x00000000000000000000000000000000
+#EXT-X-MAP:URI="init.mp4"
+#EXTINF:8,
+segment.m4s
+#EXTINF:8,
+redirect.m4s
+#EXT-X-ENDLIST
+''');
+        } else if (path == '/redirect.m4s') {
+          await response.redirect(
+            Uri.http('127.0.0.1:${cdn.port}', '/segment.m4s'),
+          );
+          return;
+        } else if (path == '/segment.m4s') {
+          response.headers.contentType = ContentType('video', 'mp4');
+          response.headers.set('accept-ranges', 'bytes');
+          if (request.headers.value('range') == 'bytes=2-4' &&
+              request.headers.value('if-range') == '"v1"') {
+            response.statusCode = HttpStatus.partialContent;
+            response.headers.set('content-range', 'bytes 2-4/10');
+            response.write('234');
+          } else {
+            response.contentLength = 10;
+            if (request.method != 'HEAD') response.write('0123456789');
+          }
+        } else if (path == '/keys/asset' || path == '/init.mp4') {
+          response.write(path);
+        } else {
+          response.statusCode = HttpStatus.notFound;
+        }
+        await response.close();
+      });
 
-      final service = container.read(adBlockServiceProvider);
-      await service.init();
-      addTearDown(service.dispose);
       final client = HttpClient();
       addTearDown(() => client.close(force: true));
       Future<String> fetch(String url) async {
-        final request = await client.getUrl(Uri.parse(url));
-        final response = await request.close();
+        final response = await (await client.getUrl(Uri.parse(url))).close();
         expect(response.statusCode, HttpStatus.ok);
         return utf8.decoder.bind(response).join();
       }
 
-      final port = upstream.port;
-      final origin = 'http://127.0.0.1:$port';
-      final masterUrl = service.getProxyUrl(
-        '$origin/start.m3u8',
-        referer: referer,
+      final start = proxy.getProxyUrl(
+        'http://127.0.0.1:${origin.port}/master.m3u8',
+        headers: {
+          'Cookie': cookie,
+          'Authorization': authorization,
+          'Referer': referer,
+        },
       );
-      expect(Uri.parse(masterUrl).path, endsWith('.m3u8'));
-      final master = await fetch(masterUrl);
-      final audio = RegExp(r'URI="([^"]+)"').firstMatch(master)!.group(1)!;
-      final audioTarget = Uri.parse(audio).queryParameters['url']!;
       expect(
-        utf8.decode(base64Url.decode(audioTarget)),
-        '$origin/redirect/audio/index.m3u8',
+        Uri.parse(start).queryParameters.keys,
+        unorderedEquals(['url', 'session', 'signature']),
       );
-      final mediaUrl = master.trim().split('\n').last;
-      expect(Uri.parse(audio).path, endsWith('.m3u8'));
-      expect(Uri.parse(mediaUrl).path, endsWith('.m3u8'));
-      final media = await fetch(mediaUrl);
+      final master = await fetch(start);
+      final uriAttribute = RegExp(r'URI="([^"]+)"');
+      expect(
+        await fetch(uriAttribute.firstMatch(master)!.group(1)!),
+        '/keys/asset',
+      );
+      final media = await fetch(master.split('\n').last);
+      final resources = uriAttribute
+          .allMatches(media)
+          .map((m) => m.group(1)!)
+          .toList();
+      expect(await fetch(resources[0]), '/keys/asset');
+      expect(await fetch(resources[1]), '/init.mp4');
+      final segments = media
+          .split('\n')
+          .where((line) => !line.startsWith('#'))
+          .toList();
+      final segment = Uri.parse(segments.first);
+      expect(segment.path, endsWith('.m4s'));
+      final head = await (await client.headUrl(segment)).close();
+      expect(head.statusCode, HttpStatus.ok);
+      expect(head.contentLength, 10);
+      expect(await utf8.decoder.bind(head).join(), isEmpty);
 
-      expect(media, contains('$origin/redirect/tracks/keep1.ts'));
-      expect(media, contains('$origin/redirect/tracks/keep2.ts'));
-      expect(media, isNot(contains('drop.ts')));
-      expect(media, endsWith('#EXT-X-ENDLIST'));
-      expect(requests, [referer, referer, referer]);
+      final rangeRequest = await client.getUrl(segment);
+      rangeRequest.headers.set('range', 'bytes=2-4');
+      rangeRequest.headers.set('if-range', '"v1"');
+      final ranged = await rangeRequest.close();
+      expect(ranged.statusCode, HttpStatus.partialContent);
+      expect(ranged.headers.value('content-range'), 'bytes 2-4/10');
+      expect(await utf8.decoder.bind(ranged).join(), '234');
+      expect(await fetch(segments.last), 'cdn');
+      expect(crossOriginHeaders, [null, null, referer]);
+      expect(requests, [
+        'GET /master.m3u8',
+        'GET /keys/asset',
+        'GET /media.m3u8',
+        'GET /keys/asset',
+        'GET /init.mp4',
+        'HEAD /segment.m4s',
+        'GET /segment.m4s',
+        'GET /redirect.m4s',
+      ]);
     },
   );
 }

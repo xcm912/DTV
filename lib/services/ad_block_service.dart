@@ -1,181 +1,455 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data' show BytesBuilder;
+
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:dio/dio.dart';
+
 import '../providers/settings_provider.dart';
 import 'config_service.dart';
 import 'hls_ad_filter.dart';
+import 'live_playback_service.dart' show mediaHeadersFor;
 
-final adBlockServiceProvider = Provider((ref) {
-  final service = AdBlockService(ref);
-  return service;
-});
+final adBlockServiceProvider = Provider((ref) => AdBlockService(ref));
+
+typedef _PlaybackHeaders = ({Uri origin, Map<String, String> headers});
 
 class AdBlockService {
-  final Ref _ref;
-  HttpServer? _server;
-  int? _port;
-  final Dio _dio = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 10),
-    receiveTimeout: const Duration(seconds: 15),
-    validateStatus: (status) => true,
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36',
-    },
-  ));
-
   AdBlockService(this._ref);
 
-  Future<void> init() async {
-    if (_server != null) return;
+  final Ref _ref;
+  HttpServer? _server;
+  Future<void>? _binding;
+  final _sessions = <String, _PlaybackHeaders>{};
+  final _random = Random.secure();
+  late final _signer = Hmac(
+    sha256,
+    List.generate(32, (_) => _random.nextInt(256)),
+  );
+  final Dio _dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 7),
+      receiveTimeout: const Duration(seconds: 12),
+      validateStatus: (status) => true,
+      headers: {
+        'user-agent':
+            'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36',
+      },
+    ),
+  );
+
+  Future<void> init() {
+    if (_server != null) return Future.value();
+    return _binding ??= _bind().whenComplete(() => _binding = null);
+  }
+
+  Future<void> _bind() async {
     try {
-      _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      _port = _server!.port;
-      debugPrint('🛡️ AdBlock Proxy Server running on port $_port');
-      
-      _server!.listen((HttpRequest request) async {
-        try {
-          if (request.uri.path == '/proxy/index.m3u8' ||
-              request.uri.path == '/proxy') {
-            await _handleProxyRequest(request);
-          } else {
-            request.response.statusCode = HttpStatus.notFound;
-            await request.response.close();
-          }
-        } catch (e) {
-          debugPrint('❌ Proxy Request Error: $e');
-          try {
-            request.response.statusCode = HttpStatus.internalServerError;
-            await request.response.close();
-          } catch (_) {}
-        }
-      }, onError: (e) => debugPrint('⚠️ Server Listen Error: $e'));
-    } catch (e) {
-      debugPrint('❌ Failed to start AdBlock Server: $e');
+      final server = _server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      server.listen(
+        _handle,
+        onError: (Object error) {
+          debugPrint('HLS proxy listener: ${error.runtimeType}');
+        },
+      );
+    } catch (error) {
+      debugPrint('HLS proxy bind: ${error.runtimeType}');
     }
   }
 
-  String getProxyUrl(String originalUrl, {String? referer}) {
-    if (_port == null) return originalUrl;
-    final encodedUrl = base64Url.encode(utf8.encode(originalUrl));
-    String proxyUrl = 'http://127.0.0.1:$_port/proxy/index.m3u8?url=$encodedUrl';
-    if (referer != null && referer.isNotEmpty) {
-      final encodedReferer = base64Url.encode(utf8.encode(referer));
-      proxyUrl += '&referer=$encodedReferer';
+  String getProxyUrl(
+    String originalUrl, {
+    String? referer,
+    Map<String, String> headers = const {},
+  }) {
+    final origin = _httpUri(originalUrl);
+    if (_server == null || origin == null) return originalUrl;
+    final forwarded = <String, String>{
+      for (final entry in headers.entries)
+        if (_headerName.hasMatch(entry.key) &&
+            !_hopHeaders.contains(entry.key.toLowerCase()) &&
+            !entry.value.contains(RegExp(r'[\r\n]')))
+          entry.key.toLowerCase(): entry.value,
+    };
+    if (referer != null &&
+        referer.isNotEmpty &&
+        !referer.contains(RegExp(r'[\r\n]'))) {
+      forwarded.putIfAbsent('referer', () => referer);
     }
-    return proxyUrl;
+    if (forwarded.isEmpty) return _proxyUrl(originalUrl);
+    // Keep source credentials in memory and sign the URLs issued to the player.
+    final session = base64Url.encode(
+      List.generate(18, (_) => _random.nextInt(256)),
+    );
+    if (_sessions.length >= 64) _sessions.remove(_sessions.keys.first);
+    _sessions[session] = (origin: origin, headers: forwarded);
+    return _proxyUrl(originalUrl, session: session);
   }
 
-  Future<void> _handleProxyRequest(HttpRequest request) async {
-    final encodedUrl = request.uri.queryParameters['url'];
-    final encodedReferer = request.uri.queryParameters['referer'];
-    
-    if (encodedUrl == null) {
-      request.response.statusCode = HttpStatus.badRequest;
-      await request.response.close();
+  static final _headerName = RegExp(r'^[a-zA-Z0-9_-]+$');
+  static const _hopHeaders = {
+    'host',
+    'connection',
+    'content-length',
+    'transfer-encoding',
+    'upgrade',
+    'keep-alive',
+    'proxy-authorization',
+    'range',
+    'if-range',
+  };
+  static const _responseHeaders = {
+    'content-type',
+    'content-range',
+    'accept-ranges',
+    'cache-control',
+    'etag',
+    'last-modified',
+    'retry-after',
+  };
+  static const _playlistPath = '/proxy/index.m3u8';
+  static const _mediaPath = '/proxy/media.';
+  static const _mediaExtensions = {
+    'ts',
+    'm2ts',
+    'm4s',
+    'mp4',
+    'm4a',
+    'aac',
+    'mp3',
+    'ac3',
+    'ec3',
+    'vtt',
+    'webvtt',
+    'jpg',
+    'jpeg',
+    'png',
+    'key',
+    'bin',
+  };
+
+  static Uri? _httpUri(String value) {
+    final uri = Uri.tryParse(value);
+    return uri != null &&
+            const {'http', 'https'}.contains(uri.scheme) &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty
+        ? uri
+        : null;
+  }
+
+  String _sign(String session, String path, String target, bool keepTimeline) =>
+      _signer
+          .convert(utf8.encode('$session\n$path\n$keepTimeline\n$target'))
+          .toString();
+
+  String _proxyUrl(
+    String target, {
+    String? referer,
+    String? session,
+    String? mediaExtension,
+    bool keepTimeline = false,
+  }) {
+    final port = _server?.port;
+    if (port == null || target.contains(r'{$') || _httpUri(target) == null) {
+      return target;
+    }
+    final path = mediaExtension == null
+        ? _playlistPath
+        : '$_mediaPath$mediaExtension';
+    return Uri(
+      scheme: 'http',
+      host: '127.0.0.1',
+      port: port,
+      path: path,
+      queryParameters: {
+        'url': base64Url.encode(utf8.encode(target)),
+        if (referer != null && referer.isNotEmpty)
+          'referer': base64Url.encode(utf8.encode(referer)),
+        if (keepTimeline) 'timeline': '1',
+        if (session != null) ...{
+          'session': session,
+          'signature': _sign(session, path, target, keepTimeline),
+        },
+      },
+    ).toString();
+  }
+
+  Future<void> _handle(HttpRequest request) async {
+    final downstream = request.response;
+    final path = request.uri.path;
+    final media = path.startsWith(_mediaPath);
+    final head = request.method == 'HEAD';
+    if (!media && path != _playlistPath && path != '/proxy') {
+      downstream.statusCode = HttpStatus.notFound;
+      await downstream.close();
+      return;
+    }
+    if (!head && request.method != 'GET') {
+      downstream.statusCode = HttpStatus.methodNotAllowed;
+      await downstream.close();
       return;
     }
 
-    final String originalUrl = utf8.decode(base64Url.decode(encodedUrl));
-    final String? referer = encodedReferer != null ? utf8.decode(base64Url.decode(encodedReferer)) : null;
-    final uri = Uri.parse(originalUrl);
-    
+    final token = CancelToken();
+    final deadline = media
+        ? null
+        : Timer(const Duration(seconds: 12), token.cancel);
     try {
-      final response = await _dio.get<dynamic>(
-        originalUrl,
+      final parameters = request.uri.queryParameters;
+      final target = utf8.decode(base64Url.decode(parameters['url'] ?? ''));
+      final uri = _httpUri(target);
+      if (uri == null) throw const FormatException('Invalid HLS URL');
+      final keepTimeline = parameters['timeline'] == '1';
+      final sessionId = parameters['session'];
+      final session = _sessions[sessionId];
+      if ((media || sessionId != null) &&
+          (session == null ||
+              parameters['signature'] !=
+                  _sign(sessionId!, path, target, keepTimeline))) {
+        downstream.statusCode = HttpStatus.forbidden;
+        return;
+      }
+      if (session != null) {
+        _sessions.remove(sessionId);
+        _sessions[sessionId!] = session;
+      }
+      final encodedReferer = parameters['referer'];
+      final referer = session == null && encodedReferer != null
+          ? utf8.decode(base64Url.decode(encodedReferer))
+          : null;
+      final upstream = await _fetch(
+        uri,
+        origin: session?.origin ?? uri,
+        headers: {
+          ...?session?.headers,
+          if (referer != null) 'referer': referer,
+        },
+        range: media ? request.headers.value(HttpHeaders.rangeHeader) : null,
+        ifRange: media ? request.headers.value('if-range') : null,
+        head: media && head,
+        token: token,
+      );
+      downstream.statusCode = upstream.statusCode ?? HttpStatus.badGateway;
+      for (final name in _responseHeaders) {
+        for (final value in upstream.headers[name] ?? const <String>[]) {
+          downstream.headers.add(name, value);
+        }
+      }
+      if (session == null) {
+        downstream.headers.set('Access-Control-Allow-Origin', '*');
+      }
+      final body = upstream.data?.stream;
+      if (body == null) return;
+      if (media) {
+        final length = int.tryParse(
+          upstream.headers.value('content-length') ?? '',
+        );
+        if (length != null &&
+            upstream.headers.value('content-encoding') == null) {
+          downstream.contentLength = length;
+        }
+        if (head) {
+          await body.listen(null).cancel();
+        } else {
+          await downstream.addStream(body);
+        }
+        return;
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in body) {
+        bytes.add(chunk);
+        if (bytes.length > 4 * 1024 * 1024) {
+          throw const FormatException('HLS playlist is too large');
+        }
+      }
+      final data = bytes.takeBytes();
+      final content = utf8.decode(data, allowMalformed: true);
+      if (downstream.statusCode < 200 ||
+          downstream.statusCode >= 300 ||
+          !content.trimLeft().startsWith('#EXTM3U')) {
+        downstream.contentLength = data.length;
+        if (!head) downstream.add(data);
+        return;
+      }
+      final baseUri = upstream.requestOptions.uri;
+      final playlist = await _rewrite(
+        content,
+        baseUri,
+        uri,
+        keepTimeline: keepTimeline,
+        referer: referer,
+        session: sessionId,
+      );
+      downstream.headers.contentType = ContentType(
+        'application',
+        'vnd.apple.mpegurl',
+        charset: 'utf-8',
+      );
+      downstream.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+      final output = utf8.encode(playlist);
+      downstream.contentLength = output.length;
+      if (!head) downstream.add(output);
+    } on FormatException catch (error) {
+      debugPrint('HLS proxy format: ${error.message}');
+      downstream.statusCode = HttpStatus.badRequest;
+    } catch (error) {
+      debugPrint('HLS proxy fetch: ${error.runtimeType}');
+      try {
+        downstream.statusCode = HttpStatus.badGateway;
+      } catch (_) {
+        // A partial resource response has already sent its status.
+      }
+    } finally {
+      deadline?.cancel();
+      try {
+        await downstream.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<Response<ResponseBody>> _fetch(
+    Uri initial, {
+    required Uri origin,
+    required Map<String, String> headers,
+    required String? range,
+    required String? ifRange,
+    required bool head,
+    required CancelToken token,
+  }) async {
+    var uri = initial;
+    for (var redirect = 0; redirect <= 5; redirect++) {
+      final response = await _dio.requestUri<ResponseBody>(
+        uri,
+        cancelToken: token,
         options: Options(
-          responseType: ResponseType.bytes,
+          method: head ? 'HEAD' : 'GET',
+          responseType: ResponseType.stream,
+          followRedirects: false,
           headers: {
-            if (referer != null) 'Referer': referer,
+            ...mediaHeadersFor(origin, uri, headers),
+            if (range != null) 'range': range,
+            if (range != null && ifRange != null) 'if-range': ifRange,
           },
         ),
       );
-      
-      final List<int> bytes = response.data ?? [];
-      final playlistUri = response.redirects.fold(
-        uri,
-        (currentUri, redirect) => currentUri.resolveUri(redirect.location),
-      );
-      request.response.statusCode = response.statusCode ?? HttpStatus.ok;
-
-      // 透传所有源站返回的 headers (排除敏感的)
-      response.headers.forEach((name, values) {
-        if (name != 'content-length' && name != 'transfer-encoding' && name != 'content-encoding') {
-          for (var value in values) {
-            request.response.headers.add(name, value);
-          }
-        }
-      });
-      
-      if (bytes.isEmpty) {
-        await request.response.close();
-        return;
+      final location = response.headers.value('location');
+      if (location == null ||
+          !const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+        return response;
       }
-
-      final content = utf8.decode(bytes, allowMalformed: true);
-      request.response.headers.add('Access-Control-Allow-Origin', '*');
-
-      if (content.contains('#EXTM3U')) {
-        request.response.headers.contentType = ContentType('application', 'vnd.apple.mpegurl', charset: 'utf-8');
-        if (content.contains('#EXT-X-STREAM-INF') ||
-            content.contains('#EXT-X-I-FRAME-STREAM-INF')) {
-          request.response.write(
-            _proxyMasterPlaylist(content, playlistUri, referer: referer),
-          );
-        } else if (content.contains('#EXTINF')) {
-          final rules = await _ref.read(hlsAdRulesProvider.future);
-          request.response.write(
-            filterHlsAds(
-              content,
-              playlistUri,
-              originalUri: uri,
-              adKeywords: _ref.read(adBlockKeywordsProvider),
-              whitelist: _ref.read(adBlockWhitelistProvider),
-              sourceRules: rules,
-            ),
-          );
-        } else {
-          request.response.write(content);
-        }
-      } else {
-        request.response.add(bytes);
-      }
-    } catch (e) {
-      debugPrint('❌ AdBlock Proxy Fetch Error: $e URL: $originalUrl');
-      try {
-        request.response.statusCode = HttpStatus.badGateway;
-      } catch (_) {}
-    } finally {
-      try {
-        await request.response.close();
-      } catch (_) {}
+      await response.data?.stream.listen(null).cancel();
+      final next = _httpUri(uri.resolve(location).toString());
+      if (next == null) throw const FormatException('Invalid HLS redirect');
+      uri = next;
     }
+    throw const FormatException('Too many HLS redirects');
   }
 
-  String _proxyMasterPlaylist(String content, Uri baseUri, {String? referer}) {
-    String wrap(String url) =>
-        url.contains(r'{$') ? url : getProxyUrl(url, referer: referer);
-    final result = <String>[];
-    for (final line in content.split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed.isEmpty) continue;
-      if (trimmed.startsWith('#EXT-X-MEDIA:') ||
-          trimmed.startsWith('#EXT-X-I-FRAME-STREAM-INF:')) {
-        result.add(rewriteHlsUris(trimmed, baseUri, wrap: wrap));
-      } else if (trimmed.startsWith('#')) {
-        result.add(rewriteHlsUris(trimmed, baseUri));
-      } else {
-        result.add(wrap(resolveHlsUrl(baseUri, trimmed)));
-      }
+  String _mediaUrl(String url, String? session, String fallbackExtension) {
+    if (session == null) return url;
+    final path = Uri.tryParse(url)?.path.toLowerCase();
+    final suffix = path?.split('.').last;
+    final extension = _mediaExtensions.contains(suffix)
+        ? suffix!
+        : fallbackExtension;
+    return _proxyUrl(url, session: session, mediaExtension: extension);
+  }
+
+  Future<String> _rewrite(
+    String content,
+    Uri baseUri,
+    Uri originalUri, {
+    required bool keepTimeline,
+    required String? referer,
+    required String? session,
+  }) async {
+    final lines = content.split('\n').map((line) => line.trim());
+    final master =
+        content.contains('#EXT-X-STREAM-INF') ||
+        content.contains('#EXT-X-I-FRAME-STREAM-INF');
+    if (master) {
+      final preserve =
+          keepTimeline ||
+          lines.any(
+            (line) =>
+                line.startsWith('#EXT-X-MEDIA:') &&
+                RegExp(r'[:,]TYPE=AUDIO(?:,|$)').hasMatch(line) &&
+                line.contains('URI="'),
+          );
+      String wrap(String url) => _proxyUrl(
+        url,
+        referer: referer,
+        session: session,
+        keepTimeline: preserve,
+      );
+      return [
+        for (final line in lines)
+          if (line.isNotEmpty)
+            if (line.startsWith('#EXT-X-MEDIA:') ||
+                line.startsWith('#EXT-X-I-FRAME-STREAM-INF:'))
+              rewriteHlsUris(line, baseUri, wrap: wrap)
+            else if (line.startsWith('#EXT-X-SESSION-KEY:'))
+              rewriteHlsUris(
+                line,
+                baseUri,
+                wrap: (url) => _mediaUrl(url, session, 'key'),
+              )
+            else if (line.startsWith('#'))
+              rewriteHlsUris(line, baseUri)
+            else
+              wrap(resolveHlsUrl(baseUri, line)),
+      ].join('\n');
     }
-    return result.join('\n');
+    final playlist = content.contains('#EXTINF') && !keepTimeline
+        ? filterHlsAds(
+            content,
+            baseUri,
+            originalUri: originalUri,
+            adKeywords: _ref.read(adBlockKeywordsProvider),
+            whitelist: _ref.read(adBlockWhitelistProvider),
+            sourceRules: await _ref.read(hlsAdRulesProvider.future),
+          )
+        : content;
+    final segmentExtension = playlist.contains('#EXT-X-MAP:') ? 'mp4' : 'ts';
+    String mediaUrl(String url) => _mediaUrl(url, session, segmentExtension);
+    return [
+      for (final line in playlist.split('\n').map((line) => line.trim()))
+        if (line.startsWith('#EXT-X-RENDITION-REPORT:'))
+          rewriteHlsUris(
+            line,
+            baseUri,
+            wrap: (url) => _proxyUrl(
+              url,
+              referer: referer,
+              session: session,
+              keepTimeline: keepTimeline,
+            ),
+          )
+        else if (line.startsWith('#EXT-X-KEY:'))
+          rewriteHlsUris(
+            line,
+            baseUri,
+            wrap: (url) => _mediaUrl(url, session, 'key'),
+          )
+        else if (line.startsWith('#'))
+          rewriteHlsUris(line, baseUri, wrap: mediaUrl)
+        else if (line.isNotEmpty)
+          mediaUrl(resolveHlsUrl(baseUri, line)),
+    ].join('\n');
   }
 
   Future<void> dispose() async {
+    await _binding;
     await _server?.close(force: true);
     _server = null;
-    _port = null;
+    _sessions.clear();
   }
 }

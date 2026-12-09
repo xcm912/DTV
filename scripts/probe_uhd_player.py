@@ -72,7 +72,7 @@ def main():
             mpv.mpv_free(ptr)
 
     properties = {
-        'video-sync': 'audio', 'framedrop': 'vo', 'hr-seek-framedrop': 'yes',
+        'video-sync': 'audio', 'framedrop': 'decoder+vo', 'hr-seek-framedrop': 'yes',
         'demuxer-max-bytes': str(128 * 1024 * 1024),
         'demuxer-max-back-bytes': str(32 * 1024 * 1024),
         'cache': 'yes', 'cache-secs': '30', 'demuxer-readahead-secs': '30',
@@ -134,6 +134,9 @@ def main():
                     break
                 time.sleep(.1)
             assert samples and samples[-1]['time'] >= 3, (name, samples[-3:])
+            avsync = [abs(float(sample['avsync'])) for sample in samples
+                      if sample['avsync'] is not None]
+            assert avsync and max(avsync) <= 0.1, (name, avsync)
             entry = {
                 'name': name, 'bytes': clip.stat().st_size,
                 'sha256': hashlib.sha256(clip.read_bytes()).hexdigest(),
@@ -142,7 +145,7 @@ def main():
                 'pixel_format': get(handle, 'video-params/pixelformat'),
                 'hwdec': get(handle, 'hwdec-current'),
                 'progress_seconds': samples[-1]['time'],
-                'max_abs_avsync_seconds': max(abs(float(s['avsync'] or 0)) for s in samples),
+                'max_abs_avsync_seconds': max(avsync),
                 'applied_properties': accepted,
                 'passed': True,
             }

@@ -15,7 +15,7 @@ enum IosPlaybackEngine {
 /// decoding remains enabled by media_kit_video's VideoController.
 Map<String, String> mpvPlaybackProperties({required bool isLive}) => {
   'video-sync': 'audio',
-  'framedrop': 'vo',
+  'framedrop': isLive ? 'vo' : 'decoder+vo',
   'hr-seek-framedrop': 'yes',
   if (!isLive) ...{
     'demuxer-max-bytes': '${128 * 1024 * 1024}',

@@ -112,6 +112,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _canSwitchStartupLine = false;
   bool _reopenedAfterError = false;
   bool _playingOrigin = false;
+  bool _usingCompatibility = false;
   bool _endNotified = false;
   Timer? _startupWatchdog;
   Duration _playbackStart = Duration.zero;
@@ -235,7 +236,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         (name, value) => MapEntry(name.toLowerCase(), value),
       );
       final referer = suppliedHeaders['referer'] ?? widget.referer;
-      final headers = {
+      var headers = {
         if (!widget.probeTvBoxMedia) 'user-agent':
             'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36',
         if (referer?.isNotEmpty == true) 'referer': referer!,
@@ -246,6 +247,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         if (liveFormat == LiveMediaFormat.unknown) {
           final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
           if (!isCurrent()) return;
+          headers = mediaHeadersFor(uri, route.uri, headers);
           uri = route.uri;
           liveFormat = route.format;
         }
@@ -259,34 +261,39 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
         if (!isCurrent()) return;
         liveFormat = route.format;
-        if (liveFormat != LiveMediaFormat.unknown) uri = route.uri;
+        if (liveFormat != LiveMediaFormat.unknown) {
+          headers = mediaHeadersFor(uri, route.uri, headers);
+          uri = route.uri;
+        }
       }
       final path = uri.path.toLowerCase();
       final isM3u8 = path.endsWith('.m3u8') || liveFormat == LiveMediaFormat.hls;
+      final cmsHls = widget.isCms && isM3u8;
+      final requiresCmsProxy = cmsHls && !widget.isLive && isAdBlockEnabled;
       final requiresHeaders = suppliedHeaders.keys.any(
         (name) => name != 'referer',
       );
-      final proxyUri =
-          !direct &&
-              !widget.isLive &&
-              isAdBlockEnabled &&
-              isM3u8 &&
-              (!widget.probeTvBoxMedia || suppliedHeaders.isNotEmpty) &&
-              !requiresHeaders
-          ? Uri.parse(
-              ref
-                  .read(adBlockServiceProvider)
-                  .getProxyUrl(uri.toString(), referer: referer),
-            )
-          : uri;
+      var proxyUri = uri;
+      if (requiresCmsProxy ||
+          (!direct && !widget.isLive && isAdBlockEnabled && isM3u8 &&
+              (!widget.probeTvBoxMedia ||
+                  (suppliedHeaders.isNotEmpty && !requiresHeaders)))) {
+        final proxy = ref.read(adBlockServiceProvider);
+        Uri getProxyUri() => Uri.parse(
+          proxy.getProxyUrl(uri.toString(), headers: headers),
+        );
+        proxyUri = getProxyUri();
+        if (requiresCmsProxy && proxyUri == uri) {
+          await proxy.init();
+          if (!isCurrent()) return;
+          proxyUri = getProxyUri();
+          if (proxyUri == uri) throw const FormatException('采集源去广告代理未就绪');
+        }
+      }
       final useHlsHint =
           isM3u8 ||
           widget.isLive && liveFormat != LiveMediaFormat.progressive &&
               !['.mp4', '.mov', '.mpd', '.mkv', '.webm'].any(path.endsWith);
-      final cmsHls = widget.isCms && isM3u8;
-      if (cmsHls && isAdBlockEnabled && proxyUri == uri) {
-        throw const FormatException('采集源去广告代理未就绪');
-      }
       final double volume = restoreState?.volume ?? ref.read(playerVolumeProvider);
       final requestedStart = _playbackStart;
       var usingProxy = proxyUri != uri;
@@ -295,17 +302,21 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       final allowAutomaticCompatibility = canUseCompatibility &&
           _playbackEngine == IosPlaybackEngine.automatic;
       var usingCompatibility = canUseCompatibility &&
-          (compatibility || _playbackEngine == IosPlaybackEngine.compatibility);
+          (_playbackEngine == IosPlaybackEngine.compatibility ||
+              (allowAutomaticCompatibility && compatibility));
       Uri backendUrl(Uri address) => usingCompatibility
           ? IosVideoBackend.compatibilityUrl(address) : address;
-      Future<VideoPlayerController> openOrigin() async {
+      Future<VideoPlayerController> openWithFallback(
+        Uri address,
+        Map<String, String> requestHeaders, {
+        required bool hlsHint,
+        required Duration systemTimeout,
+      }) async {
         if (!usingCompatibility) {
           try {
             return await _openVideo(
-              uri, headers, useHlsHint, volume, requestedStart, requestId,
-              timeout: Duration(
-                seconds: cmsHls ? 20 : canUseCompatibility ? 9 : widget.onStartupFailure != null ? 12 : 20,
-              ),
+              address, requestHeaders, hlsHint, volume, requestedStart, requestId,
+              timeout: systemTimeout,
               restoreState: restoreState,
             );
           } catch (_) {
@@ -314,25 +325,31 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           }
         }
         return _openVideo(
-          IosVideoBackend.compatibilityUrl(uri),
-          headers, useHlsHint, volume, requestedStart, requestId,
+          backendUrl(address),
+          requestHeaders, hlsHint, volume, requestedStart, requestId,
           timeout: const Duration(seconds: 15),
           restoreState: restoreState,
         );
       }
 
+      Future<VideoPlayerController> openOrigin() => openWithFallback(
+        uri, headers, hlsHint: useHlsHint,
+        systemTimeout: Duration(
+          seconds: cmsHls ? 20 : allowAutomaticCompatibility ? 9 : widget.onStartupFailure != null ? 12 : 20,
+        ),
+      );
+
       VideoPlayerController controller;
       try {
         if (usingProxy && cmsHls) {
-          controller = await _openVideo(
-            backendUrl(proxyUri), headers, true, volume, requestedStart, requestId,
-            timeout: const Duration(seconds: 20),
-            restoreState: restoreState,
+          controller = await openWithFallback(
+            proxyUri, const {}, hlsHint: true,
+            systemTimeout: const Duration(seconds: 20),
           );
         } else if (usingProxy) {
           try {
             controller = await _openVideo(
-              backendUrl(proxyUri), headers, useHlsHint, volume, requestedStart, requestId,
+              backendUrl(proxyUri), const {}, useHlsHint, volume, requestedStart, requestId,
               timeout: Duration(seconds: isIOS || widget.probeTvBoxMedia ? 3 : 5),
               restoreState: restoreState,
             );
@@ -357,11 +374,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               (route.uri == uri && route.format != LiveMediaFormat.hls)) {
             rethrow;
           }
-          controller = await _openVideo(
-            backendUrl(route.uri), headers, route.format == LiveMediaFormat.hls,
-            volume, requestedStart, requestId,
-            timeout: const Duration(seconds: 20),
-            restoreState: restoreState,
+          controller = await openWithFallback(
+            route.uri, mediaHeadersFor(uri, route.uri, headers),
+            hlsHint: route.format == LiveMediaFormat.hls,
+            systemTimeout: const Duration(seconds: 20),
           );
         } else {
           rethrow;
@@ -374,13 +390,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
       _videoController = controller;
       _reportVideoSize(controller.value.size);
-      _playingOrigin = direct || (proxyUri != uri && !usingProxy);
+      _playingOrigin = !usingProxy && (direct || proxyUri != uri);
+      _usingCompatibility = usingCompatibility;
       _retryDirectOnError = usingProxy && !sameRoute && !cmsHls;
       _retryIosCompatibilityOnError =
-          allowAutomaticCompatibility && !usingProxy && !usingCompatibility;
+          allowAutomaticCompatibility && !usingCompatibility && (!usingProxy || cmsHls);
       _canSwitchStartupLine = !sameRoute && widget.onStartupFailure != null;
       _playbackStart = controller.value.position;
-      final watchSourceStartup = widget.probeTvBoxMedia && !widget.isLive;
+      final watchSourceStartup = (widget.probeTvBoxMedia || cmsHls) && !widget.isLive;
       if (_retryDirectOnError ||
           _retryIosCompatibilityOnError ||
           _canSwitchStartupLine ||
@@ -426,7 +443,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           adBlockingStatus: !isAdBlockEnabled
               ? null
               : usingProxy
-              ? '正在使用 HLS 分片过滤'
+              ? '正在使用 HLS 播放代理'
               : isM3u8 && (direct || proxyUri != uri)
               ? '已回退到原始线路，广告可能保留'
               : '当前线路未启用分片过滤',
@@ -616,7 +633,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Future<void> _switchPlaybackEngine(IosPlaybackEngine engine) async {
     final controller = _videoController;
     if (_isDisposed || _isInitializing || controller == null ||
-        _playbackEngine == engine) return;
+        _playbackEngine == engine) {
+      return;
+    }
     final state = controller.value;
     final previousEngine = _playbackEngine;
     _playbackEngine = engine;
@@ -836,6 +855,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   bool _retryStartup() {
     final compatibility = _retryIosCompatibilityOnError;
+    final direct = _retryDirectOnError || _playingOrigin;
     final reopen = _retryDirectOnError || compatibility;
     if (!reopen && !_canSwitchStartupLine) return false;
     _retryDirectOnError = false;
@@ -847,7 +867,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       if (!_isDisposed && requestId == _requestId) {
         if (reopen) {
           _initializePlayer(
-            direct: true, compatibility: compatibility, resumeAt: _playbackStart,
+            direct: direct,
+            compatibility: compatibility || _usingCompatibility,
+            resumeAt: _playbackStart,
           );
         } else if (widget.onStartupFailure?.call() != true &&
             _videoController?.value.hasError != true) {
@@ -907,6 +929,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             unawaited(_initializePlayer(
               resumeAt: value.position,
               direct: _playingOrigin,
+              compatibility: _usingCompatibility,
               sameRoute: true,
             ));
           }

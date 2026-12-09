@@ -263,11 +263,27 @@ String filterHlsAds(
     ...removedCues,
     for (final segment in removed) ...[segment.durationLine, segment.uriLine],
   };
+  final timestampJumps = <int>{};
+  var keptSegment = false;
+  var skippedSegment = false;
+  for (final segment in segments) {
+    if (removed.contains(segment)) {
+      skippedSegment = keptSegment;
+    } else {
+      if (skippedSegment) timestampJumps.add(segment.durationLine);
+      keptSegment = true;
+      skippedSegment = false;
+    }
+  }
   final result = <String>[];
   var afterBreak = false;
   var hasSegment = false;
   for (final (index, line) in lines.indexed) {
     if (line.isEmpty || discardedLines.contains(index)) continue;
+    if (timestampJumps.contains(index) && !afterBreak) {
+      result.add(_discontinuity);
+      afterBreak = true;
+    }
     if (line == _discontinuity && removed.isNotEmpty) {
       if (afterBreak || !hasSegment) continue;
       afterBreak = true;

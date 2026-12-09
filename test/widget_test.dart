@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:echotv/main.dart';
 import 'package:echotv/pages/home.dart';
 import 'package:echotv/providers/android_tv_provider.dart';
@@ -13,12 +15,15 @@ void main() {
   testWidgets('shows the terms on first launch', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final messenger = tester.binding.defaultBinaryMessenger;
-    for (final channel in const [
-      MethodChannel('window_manager'),
-      MethodChannel('tray_manager'),
-    ]) {
-      messenger.setMockMethodCallHandler(channel, (_) async => null);
-    }
+    const windowChannel = MethodChannel('window_manager');
+    final windowCalls = <String>[];
+    messenger.setMockMethodCallHandler(windowChannel, (call) async {
+      windowCalls.add(call.method);
+      return call.method == 'isMaximized' ? false : null;
+    });
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('tray_manager'), (_) async => null,
+    );
 
     await tester.pumpWidget(
       ProviderScope(
@@ -49,6 +54,19 @@ void main() {
     expect(find.text('用户条款'), findsNothing);
     expect(find.byType(HomePage), findsOneWidget);
     expect(focused('首页'), isTrue);
+
+    if (Platform.isWindows) {
+      await messenger.handlePlatformMessage(
+        windowChannel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('onEvent', {'eventName': 'restore'}),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      expect(windowCalls, isNot(contains('show')));
+      expect(windowCalls, isNot(contains('focus')));
+    }
   });
 
   testWidgets('TV hands off focus from the terms to content, navigation and settings', (tester) async {

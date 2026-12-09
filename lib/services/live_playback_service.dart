@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 final livePlaybackServiceProvider = Provider((ref) => LivePlaybackService());
 
 enum LiveMediaFormat { hls, flv, progressive, unknown }
+
+Map<String, String> mediaHeadersFor(
+  Uri origin,
+  Uri target,
+  Map<String, String> headers,
+) {
+  if (origin.scheme == target.scheme &&
+      origin.host == target.host &&
+      origin.port == target.port) {
+    return headers;
+  }
+  return {
+    for (final entry in headers.entries)
+      if (const {
+        'referer',
+        'user-agent',
+        'accept',
+      }.contains(entry.key.toLowerCase()))
+        entry.key: entry.value,
+  };
+}
 
 class LivePlaybackService {
   final _http = Dio();
@@ -36,6 +58,11 @@ class LivePlaybackService {
     bool refresh = false,
   }) async {
     var uri = initial;
+    if (!const {'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return (uri: uri, format: format(uri));
+    }
     final token = CancelToken();
     final timer = Timer(const Duration(seconds: 4), token.cancel);
     try {
@@ -48,19 +75,28 @@ class LivePlaybackService {
           options: Options(
             responseType: ResponseType.stream,
             followRedirects: false,
-            headers: {...headers, if (refresh) 'cache-control': 'no-cache'},
+            headers: {
+              ...mediaHeadersFor(initial, uri, headers),
+              if (refresh) 'cache-control': 'no-cache',
+            },
             validateStatus: (status) => status != null && status < 400,
           ),
         );
-        await response.data?.stream.listen(null).cancel();
+        final stream = response.data?.stream;
         final location = response.headers.value('location');
         if (location == null ||
             !const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
-          return (
-            uri: uri,
-            format: format(uri, response.headers.value('content-type') ?? ''),
+          final declared = format(
+            uri,
+            response.headers.value('content-type') ?? '',
           );
+          if (declared != LiveMediaFormat.unknown || stream == null) {
+            await stream?.listen(null).cancel();
+            return (uri: uri, format: declared);
+          }
+          return (uri: uri, format: await _probePrefix(stream));
         }
+        await stream?.listen(null).cancel();
         final redirected = uri.resolve(location);
         if (!const {'http', 'https'}.contains(redirected.scheme) ||
             redirected.host.isEmpty ||
@@ -75,5 +111,38 @@ class LivePlaybackService {
       timer.cancel();
     }
     return (uri: uri, format: format(uri));
+  }
+
+  static Future<LiveMediaFormat> _probePrefix(Stream<List<int>> stream) async {
+    final iterator = StreamIterator(stream);
+    final bytes = <int>[];
+    try {
+      while (bytes.length < 4096 &&
+          await iterator.moveNext().timeout(
+            const Duration(milliseconds: 750),
+          )) {
+        bytes.addAll(iterator.current.take(4096 - bytes.length));
+        if (bytes.length >= 3 &&
+            bytes[0] == 70 &&
+            bytes[1] == 76 &&
+            bytes[2] == 86) {
+          return LiveMediaFormat.flv;
+        }
+        if (bytes.length >= 8 && String.fromCharCodes(bytes, 4, 8) == 'ftyp') {
+          return LiveMediaFormat.progressive;
+        }
+        if (utf8
+            .decode(bytes, allowMalformed: true)
+            .trimLeft()
+            .startsWith('#EXTM3U')) {
+          return LiveMediaFormat.hls;
+        }
+      }
+    } on TimeoutException {
+      // Opening the player can continue even if the format probe times out.
+    } finally {
+      await iterator.cancel();
+    }
+    return LiveMediaFormat.unknown;
   }
 }

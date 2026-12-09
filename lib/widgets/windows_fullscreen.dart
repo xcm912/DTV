@@ -8,28 +8,8 @@ import 'package:window_manager/window_manager.dart';
 final _windowFullscreen = _WindowFullscreen();
 
 class _WindowFullscreen extends ChangeNotifier {
-  bool appFullscreen = false;
   Object? videoRoute;
   Future<void> _pending = Future.value();
-
-  void toggleApp() {
-    appFullscreen = !appFullscreen;
-    _updateWindow();
-  }
-
-  void minimize() {
-    if (appFullscreen) {
-      appFullscreen = false;
-      _updateWindow();
-    }
-    _pending = _pending.then((_) async {
-      try {
-        await windowManager.minimize();
-      } on PlatformException catch (error) {
-        debugPrint('Windows minimize: ${error.message}');
-      }
-    });
-  }
 
   void enterVideo(Object route) {
     videoRoute = route;
@@ -47,7 +27,7 @@ class _WindowFullscreen extends ChangeNotifier {
     _pending = _pending.then((_) async {
       try {
         final current = await windowManager.isFullScreen();
-        final requested = appFullscreen || videoRoute != null;
+        final requested = videoRoute != null;
         if (current != requested) await windowManager.setFullScreen(requested);
       } on PlatformException catch (error) {
         debugPrint('Windows fullscreen: ${error.message}');
@@ -56,18 +36,75 @@ class _WindowFullscreen extends ChangeNotifier {
   }
 }
 
-class WindowsFullscreenFrame extends StatelessWidget {
+class WindowsFullscreenFrame extends StatefulWidget {
   const WindowsFullscreenFrame({super.key, required this.child});
 
   final Widget child;
 
   @override
+  State<WindowsFullscreenFrame> createState() => _WindowsFullscreenFrameState();
+}
+
+class _WindowsFullscreenFrameState extends State<WindowsFullscreenFrame>
+    with WindowListener {
+  bool _isMaximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+    unawaited(_refreshMaximized());
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  Future<void> _refreshMaximized() async {
+    try {
+      final maximized = await windowManager.isMaximized();
+      if (mounted) _setMaximized(maximized);
+    } on PlatformException catch (error) {
+      debugPrint('Windows window state: ${error.message}');
+    }
+  }
+
+  void _setMaximized(bool maximized) {
+    if (_isMaximized != maximized) setState(() => _isMaximized = maximized);
+  }
+
+  @override
+  void onWindowMaximize() => _setMaximized(true);
+
+  @override
+  void onWindowUnmaximize() => _setMaximized(false);
+
+  @override
+  void onWindowRestore() => unawaited(_refreshMaximized());
+
+  @override
+  void onWindowLeaveFullScreen() => unawaited(_refreshMaximized());
+
+  Future<void> _toggleMaximized() async {
+    try {
+      if (await windowManager.isMaximized()) {
+        await windowManager.unmaximize();
+      } else {
+        await windowManager.maximize();
+      }
+    } on PlatformException catch (error) {
+      debugPrint('Windows maximize: ${error.message}');
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: _windowFullscreen,
-      child: child,
+      child: widget.child,
       builder: (context, child) {
-        final fullscreen = _windowFullscreen.appFullscreen;
         return Column(
           children: [
             if (_windowFullscreen.videoRoute == null)
@@ -77,22 +114,20 @@ class WindowsFullscreenFrame extends StatelessWidget {
                   height: 36,
                   child: Row(
                     children: [
-                      Expanded(
-                        child: fullscreen
-                            ? const SizedBox.expand()
-                            : const DragToMoveArea(child: SizedBox.expand()),
+                      const Expanded(
+                        child: DragToMoveArea(child: SizedBox.expand()),
                       ),
                       _CaptionButton(
                         label: '最小化',
                         icon: LucideIcons.minus,
-                        onPressed: _windowFullscreen.minimize,
+                        onPressed: windowManager.minimize,
                       ),
                       _CaptionButton(
-                        label: fullscreen ? '退出全屏' : '全屏',
-                        icon: fullscreen
+                        label: _isMaximized ? '还原窗口' : '最大化',
+                        icon: _isMaximized
                             ? LucideIcons.copy
                             : LucideIcons.square,
-                        onPressed: _windowFullscreen.toggleApp,
+                        onPressed: _toggleMaximized,
                       ),
                       _CaptionButton(
                         label: '关闭',

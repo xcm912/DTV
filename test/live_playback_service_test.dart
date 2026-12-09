@@ -67,6 +67,35 @@ void main() {
     },
   );
 
+  test('detects media without a matching filename or content type', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      final body = switch (request.uri.path) {
+        '/playlist' => '#EXTM3U\n#EXTINF:4,\npart.ts\n'.codeUnits,
+        '/progressive' => [0, 0, 0, 24, ...'ftyp'.codeUnits],
+        '/flash' => 'FLV'.codeUnits,
+        _ => '<html>'.codeUnits,
+      };
+      request.response.headers.contentType = ContentType.binary;
+      request.response.add(body);
+      await request.response.close();
+    });
+    final resolver = LivePlaybackService();
+    for (final (path, expected) in [
+      ('/playlist', LiveMediaFormat.hls),
+      ('/progressive', LiveMediaFormat.progressive),
+      ('/flash', LiveMediaFormat.flv),
+      ('/html', LiveMediaFormat.unknown),
+    ]) {
+      final address = Uri.http('127.0.0.1:${server.port}', path);
+      expect(await resolver.resolve(address, const {}), (
+        uri: address,
+        format: expected,
+      ));
+    }
+  });
+
   test(
     'identifies redirected HLS and FLV and carries the channel headers',
     () async {

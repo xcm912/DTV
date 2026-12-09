@@ -20,6 +20,8 @@ void main() {
     final live = mpvPlaybackProperties(isLive: true);
     expect(vod['demuxer-max-bytes'], '${128 * 1024 * 1024}');
     expect(vod['video-sync'], 'audio');
+    expect(vod['framedrop'], 'decoder+vo');
+    expect(live['framedrop'], 'vo');
     expect(live, isNot(contains('cache-secs')));
     expect(live, isNot(contains('demuxer-readahead-secs')));
   });
