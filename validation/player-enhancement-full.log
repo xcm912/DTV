@@ -1,0 +1,223 @@
+00:00 +0: loading D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart
+00:00 +0: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: resume reuses a completed VOD playlist and live playlists stay fresh
+00:00 +1: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: retries a disconnected HLS playlist and transient segment response
+00:00 +2: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: redirected master keeps the right timeline (external audio: false)
+00:00 +3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: redirected master keeps the right timeline (external audio: true)
+00:00 +4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: authenticated HLS relays keys, media HEAD and ranges with scoped headers
+00:07 +5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_settings_test.dart: saves source rules from the ad-block settings page
+00:09 +6: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:09 +7: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:09 +8: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:11 +9: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:11 +10: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:11 +11: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:11 +12: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:11 +13: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:11 +14: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:11 +15: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:12 +16: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:12 +17: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:13 +18: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:13 +19: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:13 +20: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:14 +21: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:15 +22: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:16 +23: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:18 +24: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:19 +25: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:20 +26: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:21 +27: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:22 +28: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:22 +29: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:23 +30: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:23 +31: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:24 +32: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:25 +33: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:25 +34: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:26 +35: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:27 +36: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:27 +37: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +38: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +39: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +40: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:29 +41: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:29 +41 ~1: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:29 +41 ~2: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:29 +41 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +42 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +43 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +44 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +45 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +46 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +47 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +48 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +49 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +50 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +51 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +52 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +53 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +54 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +55 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +56 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +57 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:33 +58 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:33 +59 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:33 +60 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:33 +61 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:33 +62 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:33 +63 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:34 +64 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:34 +65 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:34 +66 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:34 +67 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:34 +68 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:35 +69 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:36 +70 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:36 +71 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:36 +72 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:37 +73 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:38 +74 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_music_test.dart: iDuanJu music opens playlists and resolves tracks by song ID
+00:38 +75 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_music_test.dart: iDuanJu music opens playlists and resolves tracks by song ID
+00:38 +76 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_music_test.dart: iDuanJu music opens playlists and resolves tracks by song ID
+00:38 +76 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_music_test.dart: iDuanJu music opens playlists and resolves tracks by song ID
+00:38 +77 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_music_test.dart: iDuanJu music opens playlists and resolves tracks by song ID
+00:38 +78 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_music_test.dart: iDuanJu music opens playlists and resolves tracks by song ID
+00:39 +79 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_music_test.dart: iDuanJu music opens playlists and resolves tracks by song ID
+00:39 +80 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/hiker_service_test.dart: imports, browses, searches globally, opens details and resolves episodes
+00:40 +81 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_service_test.dart: subscription resolves its real package layout and persists separately from installs
+00:40 +82 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_service_test.dart: plugin IDs, checksums, media domains and updates are enforced
+00:40 +83 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_transport_test.dart: Dart transport handles large gzip pages, redirects, cookies and binary POST
+00:40 +84 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_transport_test.dart: Dart transport handles large gzip pages, redirects, cookies and binary POST
+00:40 +85 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_service_test.dart: async plugin stores state and sandbox denies undeclared HTTP
+00:41 +86 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_service_test.dart: async plugin stores state and sandbox denies undeclared HTTP
+00:41 +87 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_video_test.dart: decodes and orders plugin, player JSON and Bilibili XML comments
+00:41 +88 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_service_test.dart: official HTTP contract passes typed JSON, binary payloads and request deadlines
+00:41 +89 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_service_test.dart: official HTTP contract passes typed JSON, binary payloads and request deadlines
+00:41 +90 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/live_guide_test.dart: live request identifiers reach the M3U and gzip XMLTV servers
+00:42 +91 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_service_test.dart: plugin fallbacks run after a real failure and parallel calls are not duplicated
+00:42 +92 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_service_test.dart: M3U converts into a searchable, playable live plugin
+00:43 +93 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/iduanju_service_test.dart: M3U converts into a searchable, playable live plugin
+00:43 +94 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/live_playback_service_test.dart: a reconnect obtains a new FLV redirect from the original channel
+00:43 +95 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/live_playback_service_test.dart: detects media without a matching filename or content type
+00:43 +96 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/live_playback_service_test.dart: identifies redirected HLS and FLV and carries the channel headers
+00:43 +97 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/playback_info_test.dart: information reports actual decoder and fractional source frame rate
+00:43 +98 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/playback_info_test.dart: current mpv packet bitrate is used when the legacy property is absent
+00:43 +99 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/playback_info_test.dart: unknown current bitrate falls back to known track metadata
+00:43 +100 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/playback_info_test.dart: software fallback and unavailable metadata never claim hardware or zero bitrate
+00:43 +101 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/playback_tuning_test.dart: optional mpv settings cannot prevent a supported video from playing
+Playback option framedrop unavailable: Unsupported operation: older libmpv
+00:43 +102 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/playback_tuning_test.dart: VOD buffers compressed packets and live playback avoids extra latency
+00:43 +103 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/playback_tuning_test.dart: UHD buffer is bounded and high-fps desktop tuning leaves mobile and live alone
+00:43 +104 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/playback_tuning_test.dart: native buffering targets the selected controller and tolerates missing platform support
+00:44 +105 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/subscription_service_test.dart: failed TLS refresh keeps the previous configuration and timestamp
+00:44 +106 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/subscription_service_test.dart: HTML and partially invalid configuration cannot replace cached data
+00:44 +107 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/subscription_service_test.dart: concurrent refreshes import a valid configuration once, Base58=false
+00:44 +108 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/subscription_service_test.dart: concurrent refreshes import a valid configuration once, Base58=true
+00:44 +109 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/subscription_service_test.dart: a response from a previous URL cannot replace the current configuration
+00:44 +110 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+00:45 +111 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+00:45 +112 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+00:45 +113 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+00:45 +114 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+00:45 +115 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+00:46 +116 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+00:46 +117 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+00:46 +118 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+00:46 +119 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:47 +120 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:47 +121 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:48 +121 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: resource numbers wrap while station names stay on the source tab
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:48 +122 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:48 +123 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:49 +124 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:49 +124 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: search opens the selected TVBox source
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:49 +125 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:50 +125 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: search starts the fastest measured source
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:50 +126 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:50 +127 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:50 +127 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: CMS with a ready playable URL starts while another measurement is pending
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:50 +128 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:50 +129 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:50 +129 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: manual source selection wins while automatic probes are pending
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:50 +130 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is false
+00:51 +131 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: general playback exposes aspect choices and media information in settings
+00:51 +132 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is true
+00:52 +133 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is true
+00:52 +134 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is true
+00:52 +135 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tv_remote_navigation_test.dart: remote reaches search and settings after terms when TV detection is true
+00:52 +136 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: portrait video keeps its display ratio (detail page: false)
+00:52 +137 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: a stalled Windows HLS proxy falls back before the long origin timeout
+00:52 +138 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: slow CMS filtering keeps the filtered route through startup
+00:53 +139 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: a stalled CMS start tries the same episode on the standby line
+00:53 +140 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: imports and deduplicates an HTML source and preserves its isolated cache
+00:53 +141 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: CMS failure never sends a Liangzi share page to the decoder
+00:53 +142 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: CMS failure never sends a Liangzi share page to the decoder
+00:53 +143 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: CMS failure never sends a Liangzi share page to the decoder
+EchoVideoPlayer error: PlatformException(VideoError, HTTP 404, null, null)
+00:53 +144 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:53 +145 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:53 +146 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +147 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +148 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +149 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +150 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +151 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +151 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: intro skip submits one request while a native seek is pending
+🛡️ 已跳过片头: 10s
+00:54 +152 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +153 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +154 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +155 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +156 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +157 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:54 +158 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:55 +159 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:55 +160 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:55 +161 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:55 +162 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:55 +162 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:55 +162 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: failed manual engine replacement keeps the original working player
+EchoVideoPlayer error: PlatformException(VideoError, Unsupported codec, null, null)
+00:55 +163 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: web sources are managed separately and disabled sources are hidden from the entry page
+00:55 +164 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: enabled web sources join homepage discovery and speed tests
+00:56 +165 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: enabled web sources join homepage discovery and speed tests
+00:56 +166 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: enabled web sources join homepage discovery and speed tests
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:56 +167 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:56 +168 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:56 +168 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: Windows can play an alternate TVBox URL after the first fails
+EchoVideoPlayer error: PlatformException(VideoError, HTTP 403, null, null)
+00:56 +169 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:56 +170 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:56 +171 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:56 +172 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:57 +173 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:57 +174 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:57 +175 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:57 +176 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:57 +177 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: iOS moves categories below the content on phones and portrait iPads
+00:58 +178 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: iOS detail keeps one player through rotation and returns while native pause is pending
+00:58 +179 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: shows the terms on first launch
+00:58 +180 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: shows the terms on first launch
+00:59 +181 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: episode picker changes episode inline and retains fullscreen
+00:59 +182 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/widget_test.dart: TV hands off focus from the terms to content, navigation and settings
+00:59 +183 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: source episodes advance once and respect the switch on TargetPlatform.android
+00:59 +184 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: source episodes advance once and respect the switch on TargetPlatform.iOS
+00:59 +185 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: source episodes advance once and respect the switch on TargetPlatform.windows
+01:00 +186 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: iOS escapes a stalled HLS proxy without waiting for a platform error
+01:00 +187 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: switching source discards the pending player and buffering can recover
+01:00 +188 ~5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: Windows caption maximizes independently of video fullscreen
+01:00 +189 ~5: All tests passed!

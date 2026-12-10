@@ -19,6 +19,7 @@ import 'package:echotv/services/tvbox_service.dart' show TvBoxPlayback;
 import 'package:echotv/widgets/video_player.dart';
 import 'package:echotv/widgets/iduanju_video.dart';
 import 'package:echotv/widgets/windows_fullscreen.dart';
+import 'package:echotv/widgets/video_presentation.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -130,6 +131,66 @@ void main() {
     settings.dispose();
   });
 
+  testWidgets('all picture modes affect inline and fullscreen without reopening or seeking', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/aspect.mp4');
+    video.ready(0);
+    await tester.pumpAndSettle();
+    final host = find.byWidgetPredicate((widget) => widget is Chewie);
+    final chewie = tester.widget<Chewie>(host).controller;
+    final controls = tester.widget<ZenVideoControls>(find.byType(ZenVideoControls));
+    final display = controls.displaySettings!;
+    final seeksBefore = video.seeks.length;
+    for (final fullscreen in [false, true]) {
+      if (fullscreen) {
+        chewie.enterFullScreen();
+        await tester.pumpAndSettle();
+      }
+      for (final mode in VideoAspectMode.values) {
+        display.setAspectMode(mode);
+        await tester.pump();
+        final surface = find.byType(VideoAspectSurface).last;
+        final fit = tester.widget<FittedBox>(find.descendant(of: surface, matching: find.byType(FittedBox)));
+        expect(fit.fit, mode == VideoAspectMode.crop ? BoxFit.cover
+            : mode == VideoAspectMode.stretch ? BoxFit.fill : BoxFit.contain);
+        if (mode.ratio != null) {
+          expect(tester.getSize(find.byType(VideoPlayer).last).aspectRatio, closeTo(mode.ratio!, .001));
+        }
+        expect(video.sources, hasLength(1));
+        expect(video.seeks.length, seeksBefore);
+      }
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(PlaybackDisplaySettings(prefs).aspectMode, VideoAspectMode.ratio239);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('general playback exposes aspect choices and media information in settings', (tester) async {
+    await showPlayer(tester, 'https://fixture.test/info.mp4');
+    video.ready(0);
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getCenter(find.byType(ZenVideoControls)));
+    await tester.pump();
+    await tester.tap(find.byIcon(LucideIcons.settings));
+    await tester.pump();
+    await tester.tap(find.text('画面比例'));
+    await tester.pump();
+    for (final mode in VideoAspectMode.values) {
+      expect(find.text(mode.label), findsWidgets);
+    }
+    await tester.tap(find.text('4:3'));
+    await tester.pump();
+    expect(tester.widget<VideoAspectSurface>(find.byType(VideoAspectSurface)).mode, VideoAspectMode.ratio4x3);
+    await tester.tap(find.text('播放信息'));
+    await tester.pump();
+    expect(find.textContaining('源帧率'), findsOneWidget);
+    expect(find.textContaining('暂不可用'), findsWidgets);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   for (final inline in [true, false]) {
     testWidgets('portrait video keeps its display ratio (detail page: $inline)', (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -153,7 +214,7 @@ void main() {
       final frame = tester.getSize(find.byType(VideoPlayer));
       expect(frame.aspectRatio, closeTo(9 / 16, .01));
       expect(frame.height, greaterThan(500));
-      final controller = tester.widget<Chewie>(find.byType(Chewie)).controller;
+      final controller = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller;
       expect(controller.deviceOrientationsOnEnterFullScreen, [DeviceOrientation.portraitUp]);
       controller.enterFullScreen();
       await tester.pumpAndSettle();
@@ -176,7 +237,7 @@ void main() {
     expect(video.sources.last.uri, url);
     video.ready(1);
     await tester.pump();
-    expect(find.byType(Chewie), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
@@ -189,7 +250,7 @@ void main() {
     video.ready(0);
     await tester.pump();
     expect(video.played, {0});
-    expect(find.byType(Chewie), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -241,7 +302,7 @@ void main() {
     await showPlayer(tester, 'https://fixture.test/video.mp4');
     video.ready(0);
     await tester.pump();
-    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    final controller = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller.videoPlayerController;
     final duration = controller.value.duration;
     video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Decoder warning'));
     await tester.pump();
@@ -275,7 +336,7 @@ void main() {
     await showPlayer(tester, 'https://fixture.test/video.mp4');
     video.ready(0);
     await tester.pump();
-    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    final controller = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller.videoPlayerController;
     video.position = const Duration(seconds: 32);
     await tester.pump(const Duration(milliseconds: 500));
     expect(controller.value.position.inSeconds, 32);
@@ -345,7 +406,7 @@ void main() {
     expect(find.text('播放出错'), findsNothing);
     video.pendingSeek!.complete();
     await tester.pump();
-    expect(find.byType(Chewie), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
     expect(video.seeks, [const Duration(seconds: 21)]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -356,7 +417,7 @@ void main() {
     video.ready(0);
     await tester.pump();
     video.pendingSeek = Completer<void>();
-    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    final controller = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller.videoPlayerController;
     for (var i = 1; i <= 4; i++) {
       controller.value = controller.value.copyWith(position: Duration(seconds: i));
       await tester.pump();
@@ -378,7 +439,7 @@ void main() {
     expect(video.playCalls, [0]);
     video.position = const Duration(seconds: 13);
     await tester.pump(const Duration(milliseconds: 500));
-    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    final controller = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller.videoPlayerController;
     expect(controller.value.hasError, isFalse);
     expect(video.playCalls, [0, 0]);
     expect(video.sources, hasLength(1));
@@ -418,7 +479,7 @@ void main() {
     await showPlayer(tester, 'https://fixture.test/video.mp4');
     video.ready(0);
     await tester.pump();
-    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    final controller = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller.videoPlayerController;
     await controller.pause();
     await tester.pump(const Duration(seconds: 21));
     expect(controller.value.hasError, isFalse);
@@ -444,7 +505,7 @@ void main() {
     expect(video.sources.last.uri, 'https://fixture.test/media/index.m3u8');
     video.ready(1);
     await tester.pump();
-    expect(find.byType(Chewie), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
@@ -466,8 +527,8 @@ void main() {
     });
     compatibility.ready(0);
     await tester.pump();
-    expect(find.byType(Chewie), findsOneWidget);
-    expect(tester.widget<Chewie>(find.byType(Chewie))
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
+    expect(tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie))
         .controller.videoPlayerController.value.isPlaying, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
@@ -513,7 +574,7 @@ void main() {
       compatibility.ready(0);
       await tester.pump();
       expect(compatibility.seeks, [resume]);
-      expect(find.byType(Chewie), findsOneWidget);
+      expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       debugDefaultTargetPlatformOverride = null;
     });
@@ -531,7 +592,7 @@ void main() {
       });
       video.ready(0, size: const Size(3840, 2160));
       await tester.pumpAndSettle();
-      final chewie = tester.widget<Chewie>(find.byType(Chewie)).controller;
+      final chewie = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller;
       final old = chewie.videoPlayerController;
       chewie.enterFullScreen();
       await tester.pumpAndSettle();
@@ -576,13 +637,13 @@ void main() {
     await showPlayer(tester, 'https://fixture.test/supported.mp4');
     video.ready(0);
     await tester.pumpAndSettle();
-    final old = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    final old = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller.videoPlayerController;
     tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
         .onPlaybackEngineChanged!(IosPlaybackEngine.compatibility);
     await tester.pump();
     compatibility.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Unsupported codec'));
     await tester.pumpAndSettle();
-    final next = tester.widget<Chewie>(find.byType(Chewie)).controller.videoPlayerController;
+    final next = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller.videoPlayerController;
     expect(next, same(old));
     expect(next.value.isPlaying, isTrue);
     expect(tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
@@ -671,7 +732,7 @@ void main() {
     expect(video.sources.last.httpHeaders['referer'], 'https://fixture.test/entry');
     video.ready(1);
     await tester.pump();
-    expect(find.byType(Chewie), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
@@ -693,7 +754,7 @@ void main() {
     expect(video.sources.last.httpHeaders['referer'], 'https://fixture.test/');
     video.ready(1);
     await tester.pump();
-    expect(find.byType(Chewie), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
@@ -705,7 +766,7 @@ void main() {
     await showPlayer(tester, 'https://fixture.test/cms.mp4', initialPosition: 25);
     video.ready(0);
     await tester.pump();
-    expect(find.byType(Chewie), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
     expect(video.sources, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
@@ -747,7 +808,7 @@ void main() {
     await showPlayer(tester, 'https://fixture.test/episode.mp4', androidTv: true);
     video.ready(0);
     await tester.pumpAndSettle();
-    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller;
+    final controller = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller;
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
     expect(controller.isFullScreen, isTrue);
@@ -779,7 +840,7 @@ void main() {
 
     video.ready(1);
     await tester.pump();
-    expect(find.byType(Chewie), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
@@ -805,10 +866,11 @@ void main() {
     await tester.pump();
     video.ready(0);
     await tester.pump();
-    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller;
+    final controller = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller;
     controller.enterFullScreen();
     await tester.pumpAndSettle();
-    expect(Navigator.of(tester.element(find.byType(Chewie, skipOffstage: false))).canPop(), isTrue);
+    expect(Navigator.of(tester.element(find.byWidgetPredicate((widget) => widget is Chewie,
+        skipOffstage: false))).canPop(), isTrue);
 
     tester.view.physicalSize = const Size(1050, 650);
     await tester.pumpAndSettle();
@@ -818,7 +880,7 @@ void main() {
 
     controller.exitFullScreen();
     await tester.pumpAndSettle();
-    expect(tester.widget<Chewie>(find.byType(Chewie)).controller, same(controller));
+    expect(tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller, same(controller));
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
@@ -853,7 +915,7 @@ void main() {
     video.ready(0);
     await tester.pumpAndSettle();
 
-    final controller = tester.widget<Chewie>(find.byType(Chewie)).controller;
+    final controller = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller;
     controller.enterFullScreen();
     await tester.pumpAndSettle();
     final arrow = find.byIcon(LucideIcons.chevronLeft);
@@ -867,7 +929,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(controller.isFullScreen, isFalse);
-    expect(tester.widget<Chewie>(find.byType(Chewie)).controller, same(controller));
+    expect(tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller, same(controller));
     expect(video.sources, hasLength(1));
     await tester.tap(find.byIcon(LucideIcons.chevronLeft));
     await tester.pumpAndSettle();
@@ -915,7 +977,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final inlinePlayer = find.byType(EchoVideoPlayer);
-    final player = tester.widget<Chewie>(find.byType(Chewie)).controller;
+    final player = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller;
     for (final (size, sideBySide) in [
       (const Size(390, 844), false),
       (const Size(932, 430), false),
@@ -934,7 +996,7 @@ void main() {
         expect(episodeTab.dy, greaterThan(bounds.bottom));
       }
       expect(find.text('测试影片简介'), findsOneWidget);
-      expect(tester.widget<Chewie>(find.byType(Chewie)).controller, same(player));
+      expect(tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller, same(player));
       expect(video.sources, hasLength(1));
       expect(tester.takeException(), isNull);
     }
@@ -1006,7 +1068,7 @@ void main() {
     video.ready(1);
     await tester.pumpAndSettle();
     expect(requested, [2]);
-    final inline = tester.widget<Chewie>(find.byType(Chewie)).controller;
+    final inline = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller;
     inline.enterFullScreen();
     await tester.pumpAndSettle();
     await tester.tap(find.text('选集'));
@@ -1105,7 +1167,7 @@ void main() {
       ]);
       video.ready(1);
       await tester.pump();
-      expect(find.byType(Chewie), findsOneWidget);
+      expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       debugDefaultTargetPlatformOverride = null;
     },
@@ -1126,13 +1188,13 @@ void main() {
         VideoEvent(eventType: VideoEventType.bufferingStart),
       );
       await tester.pump(const Duration(seconds: 16));
-      expect(find.byType(Chewie), findsOneWidget);
+      expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
       video.events[1]!.add(VideoEvent(eventType: VideoEventType.bufferingEnd));
       await tester.pump(const Duration(seconds: 5));
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(
         tester
-            .widget<Chewie>(find.byType(Chewie))
+            .widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie))
             .controller
             .videoPlayerController
             .dataSource,
@@ -1184,7 +1246,7 @@ void main() {
       );
       video.ready(0);
       await tester.pump();
-      final chewie = tester.widget<Chewie>(find.byType(Chewie)).controller;
+      final chewie = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller;
 
       Future<void> visitFullscreen() async {
         chewie.enterFullScreen();
@@ -1196,7 +1258,7 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(find.byType(WindowsFullscreenVideo), findsNothing);
-        expect(find.byType(Chewie), findsOneWidget);
+        expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
         expect(fullScreen, isFalse);
       }
 

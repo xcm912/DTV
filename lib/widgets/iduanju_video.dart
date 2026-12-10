@@ -12,6 +12,7 @@ import 'package:video_player/video_player.dart';
 import 'package:xml/xml.dart';
 
 import '../services/iduanju_device.dart';
+import 'video_presentation.dart';
 
 typedef Danmaku = ({Duration time, String text, Color color});
 typedef IduanJuSubtitle = ({String label, Future<ClosedCaptionFile> Function() load});
@@ -53,9 +54,8 @@ List<Danmaku> parseDanmaku(String data) {
   return rows..sort((a, b) => a.time.compareTo(b.time));
 }
 
-class IduanJuVideoSettings extends ChangeNotifier {
-  IduanJuVideoSettings(this._prefs) {
-    fill = _prefs.getBool('iduanju_fill') ?? false;
+class IduanJuVideoSettings extends PlaybackDisplaySettings {
+  IduanJuVideoSettings(this._prefs) : super(_prefs) {
     sharpness = (_prefs.getInt('iduanju_sharpness') ?? 0).clamp(0, 2);
     showDanmaku = _prefs.getBool('iduanju_danmaku') ?? true;
     danmakuSize = (_prefs.getDouble('iduanju_danmaku_size') ?? 22).clamp(14, 34);
@@ -63,7 +63,7 @@ class IduanJuVideoSettings extends ChangeNotifier {
   }
 
   final SharedPreferences _prefs;
-  late bool fill;
+  bool get fill => aspectMode == VideoAspectMode.crop;
   late int sharpness;
   late bool showDanmaku;
   late double danmakuSize;
@@ -78,10 +78,8 @@ class IduanJuVideoSettings extends ChangeNotifier {
   }
 
   void setFill(bool value) {
-    if (fill == value) return;
-    fill = value;
+    setAspectMode(value ? VideoAspectMode.crop : VideoAspectMode.fit);
     _prefs.setBool('iduanju_fill', value);
-    notifyListeners();
   }
 
   void setSharpness(int value) {
@@ -169,16 +167,11 @@ class _IduanJuVideoSurfaceState extends State<IduanJuVideoSurface> {
   @override
   Widget build(BuildContext context) {
     final video = widget.video;
-    final size = video.value.size;
     final settings = widget.settings;
     return ListenableBuilder(
       listenable: settings,
       builder: (context, _) {
-        Widget frame = ClipRect(child: SizedBox.expand(child: FittedBox(
-          fit: settings.fill ? BoxFit.cover : BoxFit.contain,
-          child: SizedBox(width: size.width > 0 ? size.width : 16,
-            height: size.height > 0 ? size.height : 9, child: VideoPlayer(video)),
-        )));
+        Widget frame = VideoAspectSurface(video: video, mode: settings.aspectMode);
         if (_shader case final shader? when settings.sharpness != 0) {
           shader.setFloat(2, settings.sharpness == 1 ? 0.35 : 0.8);
           frame = ImageFiltered(imageFilter: ui.ImageFilter.shader(shader), child: frame);

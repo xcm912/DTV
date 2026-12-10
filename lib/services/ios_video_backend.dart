@@ -4,7 +4,7 @@ import 'package:media_kit/media_kit.dart';
 // ignore: implementation_imports
 import 'package:video_player_media_kit/src/media_kit_video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
-import 'windows_video_backend.dart' show mediaKitPlayer;
+import 'windows_video_backend.dart' show mediaKitPlayer, mediaKitStretchView;
 
 /// Keeps AVFoundation as the iOS default and routes compatibility requests to
 /// libmpv without changing the backend of an existing controller.
@@ -98,9 +98,9 @@ class IosVideoBackend extends VideoPlayerPlatform {
 
   @override
   Widget buildViewWithOptions(VideoViewOptions options) =>
-      _platform(options.playerId).buildViewWithOptions(
+      mediaKitStretchView(_platform(options.playerId).buildViewWithOptions(
         VideoViewOptions(playerId: _playerId(options.playerId)),
-      );
+      ));
 
   @override
   Future<void> play(int playerId) => _platform(playerId).play(_playerId(playerId));

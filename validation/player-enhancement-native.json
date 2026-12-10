@@ -1,0 +1,78 @@
+{
+  "limitations": "Headless software decoding; no GPU, hardware decode, HDR or 4K60 frame-presentation validation.",
+  "samples": [
+    {
+      "name": "4k-h264.mp4",
+      "options": {
+        "video-sync": "audio",
+        "framedrop": "vo",
+        "hr-seek-framedrop": "yes",
+        "demuxer-max-bytes": "268435456",
+        "demuxer-max-back-bytes": "67108864",
+        "cache": "yes",
+        "cache-secs": "30.000000",
+        "demuxer-readahead-secs": "30.000000",
+        "scale": "bilinear",
+        "dscale": "bilinear",
+        "cscale": "bilinear",
+        "deband": "no",
+        "interpolation": "no"
+      },
+      "metadata": {
+        "hwdec-current": "no",
+        "video-format": "h264",
+        "video-codec": "h264 ((null))",
+        "width": "3840",
+        "height": "2160",
+        "container-fps": "24.000000",
+        "estimated-vf-fps": "24.000000",
+        "packet-video-bitrate": null,
+        "video-bitrate": null,
+        "decoder-frame-drop-count": "0",
+        "frame-drop-count": "0",
+        "video-params/primaries": "bt.709",
+        "video-params/gamma": "bt.1886",
+        "track-list/0/demux-bitrate": null
+      },
+      "position": 3.0,
+      "passed": true
+    },
+    {
+      "name": "4k-hevc10.mkv",
+      "options": {
+        "video-sync": "audio",
+        "framedrop": "vo",
+        "hr-seek-framedrop": "yes",
+        "demuxer-max-bytes": "268435456",
+        "demuxer-max-back-bytes": "67108864",
+        "cache": "yes",
+        "cache-secs": "30.000000",
+        "demuxer-readahead-secs": "30.000000",
+        "scale": "bilinear",
+        "dscale": "bilinear",
+        "cscale": "bilinear",
+        "deband": "no",
+        "interpolation": "no"
+      },
+      "metadata": {
+        "hwdec-current": "no",
+        "video-format": "hevc",
+        "video-codec": "hevc ((null))",
+        "width": "3840",
+        "height": "2160",
+        "container-fps": "24.000000",
+        "estimated-vf-fps": "24.000000",
+        "packet-video-bitrate": null,
+        "video-bitrate": null,
+        "decoder-frame-drop-count": "0",
+        "frame-drop-count": "0",
+        "video-params/primaries": "bt.709",
+        "video-params/gamma": "bt.1886",
+        "track-list/0/demux-bitrate": null
+      },
+      "position": 3.042,
+      "passed": true
+    }
+  ],
+  "mpv_version": "mpv v0.36.0-403-g652a1dd907"
+}

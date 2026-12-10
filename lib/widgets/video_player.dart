@@ -19,6 +19,8 @@ import 'video_controls.dart';
 import 'iduanju_video.dart';
 import 'windows_fullscreen.dart';
 import 'ios_flv_player.dart';
+import 'video_presentation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class EchoVideoPlayer extends ConsumerStatefulWidget {
   final String url;
@@ -131,6 +133,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Timer? _captionTimer, _pipTimer;
   bool _resumeAfterBackground = false;
   IosPlaybackEngine _playbackEngine = IosPlaybackEngine.automatic;
+  final _displaySettings = PlaybackDisplaySettings();
+  PlaybackDisplaySettings get _display => widget.enhancedSettings ?? _displaySettings;
 
   bool get _isSeeking => _videoController is ResilientVideoController &&
       (_videoController! as ResilientVideoController).isSeeking;
@@ -141,6 +145,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   @override
   void initState() {
     super.initState();
+    unawaited(SharedPreferences.getInstance().then((prefs) {
+      if (mounted && !_isDisposed) _displaySettings.restore(prefs);
+    }));
     _restoreFullscreen = widget.startFullscreen;
     WidgetsBinding.instance.addObserver(this);
     WakelockPlus.enable();
@@ -492,6 +499,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               ? () => _chooseEpisode() : null,
           enhancedGestures: widget.enhancedGestures,
           enhancedSettings: widget.enhancedSettings,
+          displaySettings: _display,
           onPictureInPicture: () => _startPictureInPicture(controller),
           onTrackSelected: (kind, id) => _selectTrack(controller, kind, id),
           onDanmakuLoaded: (comments) => _danmaku.value = comments,
@@ -763,8 +771,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         final chewie = _chewieController!;
         return ChewieControllerProvider(
           controller: chewie,
-          child: widget.enhancedSettings == null ? controls.child
-              : _enhancedBody(chewie, fullscreen: true),
+          child: _enhancedBody(chewie, fullscreen: true),
         );
       },
     );
@@ -823,14 +830,23 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   }
 
   Widget _enhancedBody(ChewieController chewie, {bool fullscreen = false}) {
-    final settings = widget.enhancedSettings!;
-    return ListenableBuilder(listenable: settings, builder: (context, _) {
+    final settings = widget.enhancedSettings;
+    return ListenableBuilder(listenable: _display, builder: (context, _) {
       final controls = chewie.customControls!;
       return Stack(fit: StackFit.expand, children: [
-        IduanJuVideoSurface(key: ObjectKey(chewie.videoPlayerController),
+        if (settings != null) IduanJuVideoSurface(key: ObjectKey(chewie.videoPlayerController),
           video: chewie.videoPlayerController, settings: settings,
-          danmaku: _danmaku, nativeCaption: _caption),
-        if (!settings.inPictureInPicture)
+          danmaku: _danmaku, nativeCaption: _caption)
+        else ...[
+          VideoAspectSurface(video: chewie.videoPlayerController, mode: _display.aspectMode),
+          IgnorePointer(child: Align(alignment: const Alignment(0, .68),
+            child: ValueListenableBuilder<VideoPlayerValue>(
+              valueListenable: chewie.videoPlayerController,
+              builder: (context, value, _) => ClosedCaption(text: value.caption.text),
+            ),
+          )),
+        ],
+        if (settings?.inPictureInPicture != true)
           fullscreen ? SafeArea(bottom: false, child: controls) : controls,
       ]);
     });
@@ -1074,6 +1090,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _caption.dispose();
       _danmaku.dispose();
       _fullscreenRevision.dispose();
+      _displaySettings.dispose();
     });
     WakelockPlus.disable();
     super.dispose();
@@ -1116,9 +1133,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     final placeholder = _playbackPlaceholder();
     final chewie = _chewieController;
-    final host = chewie == null ? null : widget.enhancedSettings != null
-        ? _IduanJuChewie(controller: chewie, child: _enhancedBody(chewie))
-        : Chewie(controller: chewie);
+    final host = chewie == null ? null
+        : _IduanJuChewie(controller: chewie, child: _enhancedBody(chewie));
     if (host == null) return placeholder ?? const SizedBox.shrink();
     return Stack(fit: StackFit.expand, children: [
       Offstage(offstage: placeholder != null, child: host),

@@ -13,6 +13,8 @@ import '../services/playback_tuning.dart';
 import 'iduanju_video.dart';
 import 'remote_action.dart';
 import 'zen_ui.dart';
+import 'video_presentation.dart';
+import 'playback_info_view.dart';
 
 class ZenVideoControls extends ConsumerStatefulWidget {
   final bool isAdBlockingEnabled;
@@ -37,6 +39,7 @@ class ZenVideoControls extends ConsumerStatefulWidget {
   final String? playbackEngineLabel;
   final IosPlaybackEngine playbackEngine;
   final ValueChanged<IosPlaybackEngine>? onPlaybackEngineChanged;
+  final PlaybackDisplaySettings? displaySettings;
 
   const ZenVideoControls({
     super.key,
@@ -62,6 +65,7 @@ class ZenVideoControls extends ConsumerStatefulWidget {
     this.playbackEngineLabel,
     this.playbackEngine = IosPlaybackEngine.automatic,
     this.onPlaybackEngineChanged,
+    this.displaySettings,
   });
 
   @override
@@ -76,6 +80,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   bool _displayToggles = false;
   bool _showSettings = false;
   bool _showSpeedSubMenu = false;
+  bool _showAspectSubMenu = false;
+  bool _showInfoSubMenu = false;
   bool _isBarHovered = false;
   double? _scrubPosition;
   bool _isLocked = false;
@@ -163,7 +169,9 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     if (_displayToggles || _showSettings ||
         previous?.isInitialized != value.isInitialized ||
         previous?.isBuffering != value.isBuffering ||
-        previous?.errorDescription != value.errorDescription) setState(() {});
+        previous?.errorDescription != value.errorDescription) {
+      setState(() {});
+    }
   }
 
   void _cancelAndRestartTimer() {
@@ -316,6 +324,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
               setState(() {
                 _showSettings = false;
                 _showSpeedSubMenu = false;
+                _showAspectSubMenu = false;
+                _showInfoSubMenu = false;
                 _startHideTimer();
               });
             } else if (_displayToggles) {
@@ -414,7 +424,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           data: ThemeData(brightness: Brightness.dark),
           child: Container(
             width: 220,
-            color: Colors.black.withOpacity(0.9),
+            color: Colors.black.withValues(alpha: 0.9),
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -425,8 +435,12 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                     children: [
                       InkWell(
                         onTap: () {
-                          if (_showSpeedSubMenu) {
-                            setState(() => _showSpeedSubMenu = false);
+                          if (_showSpeedSubMenu || _showAspectSubMenu || _showInfoSubMenu) {
+                            setState(() {
+                              _showSpeedSubMenu = false;
+                              _showAspectSubMenu = false;
+                              _showInfoSubMenu = false;
+                            });
                           } else {
                             setState(() {
                               _showSettings = false;
@@ -438,7 +452,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        _showSpeedSubMenu ? '播放倍速' : '播放设置',
+                        _showSpeedSubMenu ? '播放倍速' : _showAspectSubMenu ? '画面比例'
+                            : _showInfoSubMenu ? '播放信息' : '播放设置',
                         style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
                       ),
                     ],
@@ -446,7 +461,11 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                 ),
                 const Divider(color: Colors.white12, height: 1),
                 Expanded(
-                  child: _showSpeedSubMenu ? _buildSpeedList() : _buildMainSettingsList(),
+                  child: _showSpeedSubMenu ? _buildSpeedList()
+                      : _showAspectSubMenu ? _buildAspectList()
+                      : _showInfoSubMenu && _videoPlayerController != null
+                          ? PlaybackInfoView(video: _videoPlayerController!, detailed: true)
+                          : _buildMainSettingsList(),
                 ),
               ],
             ),
@@ -460,6 +479,16 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     return ListView(
       padding: EdgeInsets.zero,
       children: [
+        if (widget.displaySettings case final display?) ...[
+          _buildSettingItem(title: '画面比例', subtitle: display.aspectMode.label,
+            onTap: () => setState(() => _showAspectSubMenu = true)),
+          _buildSettingItem(title: '播放信息',
+            onTap: () => setState(() => _showInfoSubMenu = true)),
+          _buildSettingItem(title: '显示信息栏', trailing: Switch(
+            value: display.showPlaybackInfo,
+            onChanged: (value) => setState(() => display.setShowPlaybackInfo(value)),
+          )),
+        ],
         if (widget.onPlaybackEngineChanged != null)
           _buildSettingItem(title: '播放内核', subtitle: widget.playbackEngineLabel,
             onTap: _pickPlaybackEngine),
@@ -467,8 +496,6 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           if (_videoPlayerController case final video? when
               IduanJuDevice.supportsPip && IduanJuDevice.playerId(video) >= 0)
             _buildSettingItem(title: '系统画中画', onTap: _openPictureInPicture),
-          _buildSettingItem(title: '画面比例', subtitle: settings.fill ? '铺满' : '适应',
-            onTap: () => settings.setFill(!settings.fill)),
           if (supportsIduanJuSharpness)
             _buildSettingItem(title: '实时锐化', subtitle: ['关闭', '标准', '强效'][settings.sharpness],
               onTap: () => settings.setSharpness((settings.sharpness + 1) % 3)),
@@ -556,6 +583,18 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       ],
     );
   }
+
+  Widget _buildAspectList() => ListView(padding: EdgeInsets.zero, children: [
+    for (final mode in VideoAspectMode.values)
+      _buildSettingItem(title: mode.label,
+        trailing: widget.displaySettings?.aspectMode == mode
+            ? const Icon(Icons.check, size: 18, color: Colors.lightBlueAccent) : null,
+        onTap: () => setState(() {
+          widget.displaySettings?.setAspectMode(mode);
+          _showAspectSubMenu = false;
+        }),
+      ),
+  ]);
 
   Future<void> _pickPlaybackEngine() async {
     setState(() => _showSettings = false);
@@ -732,12 +771,16 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           gradient: LinearGradient(
             begin: Alignment.bottomCenter,
             end: Alignment.topCenter,
-            colors: [Colors.black.withOpacity(0.6), Colors.transparent],
+            colors: [Colors.black.withValues(alpha: 0.6), Colors.transparent],
           ),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (_displayToggles && widget.displaySettings?.showPlaybackInfo == true &&
+                _videoPlayerController != null)
+              Align(alignment: Alignment.centerLeft,
+                child: PlaybackInfoView(video: _videoPlayerController!)),
             _buildProgressBar(),
             const SizedBox(height: 8),
             if (!_isLocked)
@@ -751,10 +794,13 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                   const SizedBox(width: 8),
                   _buildPosition(context),
                   if (!compact) const Spacer(),
-                  if (!isLive || widget.enhancedSettings != null)
+                  if (!isLive || widget.displaySettings != null)
                     _buildIconBtn(LucideIcons.settings, () {
                       setState(() {
                         _showSettings = true;
+                        _showSpeedSubMenu = false;
+                        _showAspectSubMenu = false;
+                        _showInfoSubMenu = false;
                         _displayToggles = true;
                       });
                     }),
@@ -1176,7 +1222,7 @@ class _HoverableIconState extends State<_HoverableIcon> {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Icon(
               widget.icon,
-              color: _isHovered ? Colors.white : Colors.white.withOpacity(0.85),
+              color: _isHovered ? Colors.white : Colors.white.withValues(alpha: 0.85),
               size: widget.size,
             ),
           ),
