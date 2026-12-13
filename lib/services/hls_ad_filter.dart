@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'hls_ad_rules.dart';
+import 'ok_ad_detector.dart';
 
 const _discontinuity = '#EXT-X-DISCONTINUITY';
 const _endList = '#EXT-X-ENDLIST';
@@ -42,43 +43,77 @@ String filterHlsAds(
   final offsets = <int>[];
   var offset = 0;
   var durationLine = -1;
+  String? activeKey;
+  var valid = true;
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
     offsets.add(offset);
     offset += line.length + 1;
-    if (line == _discontinuity) {
+    if (line.startsWith('#EXT-X-KEY:')) {
+      activeKey = line;
+    } else if (line == _discontinuity) {
       if (groups.last.isNotEmpty) groups.add([]);
     } else if (line.startsWith('#EXTINF:')) {
+      if (durationLine >= 0) valid = false;
       durationLine = i;
     } else if (line.isNotEmpty && !line.startsWith('#') && durationLine >= 0) {
       final seconds = lines[durationLine].substring(8).split(',').first;
       final decimalPoint = seconds.indexOf('.');
-      final precision = decimalPoint < 0 ? 0 : seconds.length - decimalPoint - 1;
+      final precision = decimalPoint < 0
+          ? 0
+          : seconds.length - decimalPoint - 1;
       final segment = _Segment(
         durationLine,
         i,
         Uri.tryParse(resolveHlsUrl(baseUri, line)),
         _positiveSeconds(seconds),
         math.min(precision, 9),
+        activeKey,
       );
+      if (segment.duration <= 0 || segment.uri == null) valid = false;
       segments.add(segment);
       groups.last.add(segment);
       durationLine = -1;
+    } else if (line.isNotEmpty && !line.startsWith('#')) {
+      valid = false;
     }
   }
+  if (durationLine >= 0) valid = false;
   groups.removeWhere((group) => group.isEmpty);
 
-  // Removing entries changes sequence numbers and implicit byte offsets/IVs.
-  // Delta updates also depend on positions in the original playlist.
-  final canRemove = !lines.any((line) =>
-      line.startsWith('#EXT-X-BYTERANGE:') ||
-      line == '#EXT-X-GAP' ||
-      line.startsWith('#EXT-X-PART:') ||
-      line.startsWith('#EXT-X-SKIP:') ||
-      line.startsWith('#EXT-X-DEFINE:') ||
-      (line.startsWith('#EXT-X-KEY:') &&
-          line.contains('METHOD=AES-128') &&
-          !line.contains(',IV=')));
+  final sequenceText = lines
+      .where((line) => line.startsWith('#EXT-X-MEDIA-SEQUENCE:'))
+      .map((line) => line.substring('#EXT-X-MEDIA-SEQUENCE:'.length))
+      .toList();
+  final sequence = sequenceText.isEmpty
+      ? BigInt.zero
+      : BigInt.tryParse(sequenceText.first);
+  // Reconstruct implicit AES IVs from original ordinals after removal. Byte
+  // ranges and delta updates still require the original playlist positions.
+  final canRemove =
+      valid &&
+      lines.contains(_endList) &&
+      sequence != null &&
+      sequence >= BigInt.zero &&
+      sequence < (BigInt.one << 64) &&
+      sequenceText.length <= 1 &&
+      !lines.any(
+        (line) =>
+            line.startsWith('#EXT-X-STREAM-INF:') ||
+            line.startsWith('#EXT-X-I-FRAME-STREAM-INF:') ||
+            line.startsWith('#EXT-X-BYTERANGE:') ||
+            line == '#EXT-X-GAP' ||
+            line.startsWith('#EXT-X-PART:') ||
+            line.startsWith('#EXT-X-PRELOAD-HINT:') ||
+            line.startsWith('#EXT-X-SKIP:') ||
+            line.startsWith('#EXT-X-DEFINE:') ||
+            (line.startsWith('#EXT-X-KEY:') && _unsupportedKey(line)) ||
+            (line.startsWith('#EXT-X-MAP:') &&
+                segments.any(
+                  (segment) =>
+                      segment.key != null && _implicitAesKey(segment.key!),
+                )),
+      );
 
   final removed = <_Segment>{};
   final removedCues = <int>{};
@@ -88,25 +123,29 @@ String filterHlsAds(
       final host = _rootHost(segment.host);
       hostCounts.update(host, (count) => count + 1, ifAbsent: () => 1);
     }
-    final mainHost = hostCounts.entries.reduce(
-      (a, b) => a.value >= b.value ? a : b,
-    ).key;
+    final mainHost = hostCounts.entries
+        .reduce((a, b) => a.value >= b.value ? a : b)
+        .key;
     final allow = _normalizedKeywords(whitelist);
     final block = _normalizedKeywords(adKeywords);
-    final activeRules = [...HlsAdRules.builtIn.rules, ...sourceRules.rules].where(
-      (rule) =>
-          rule.appliesTo(baseUri) ||
-          (originalUri != null && rule.appliesTo(originalUri)),
-    ).toList();
+    final activeRules = [...HlsAdRules.builtIn.rules, ...sourceRules.rules]
+        .where(
+          (rule) =>
+              rule.appliesTo(baseUri) ||
+              (originalUri != null && rule.appliesTo(originalUri)),
+        )
+        .toList();
     final excludes = {
       for (final rule in activeRules)
         for (final pattern in rule.excludes) pattern: tryAdRegExp(pattern),
     };
     final eligible = segments.where((segment) {
       return !allow.any(segment.url.toLowerCase().contains) &&
-          !excludes.entries.any((entry) =>
-              segment.url.contains(entry.key) ||
-              (entry.value?.hasMatch(segment.url) ?? false));
+          !excludes.entries.any(
+            (entry) =>
+                segment.url.contains(entry.key) ||
+                (entry.value?.hasMatch(segment.url) ?? false),
+          );
     }).toSet();
 
     if (lines.contains(_endList)) {
@@ -115,8 +154,12 @@ String filterHlsAds(
         if (line == _cueOut || line.startsWith('$_cueOut:')) {
           cueStart = index;
         } else if (line == _cueIn && cueStart >= 0) {
-          final marked = segments.where((segment) =>
-              segment.durationLine > cueStart && segment.uriLine < index).toList();
+          final marked = segments
+              .where(
+                (segment) =>
+                    segment.durationLine > cueStart && segment.uriLine < index,
+              )
+              .toList();
           if (marked.isNotEmpty && marked.every(eligible.contains)) {
             removed.addAll(marked);
             removedCues.addAll([
@@ -138,7 +181,9 @@ String filterHlsAds(
           if (line == _discontinuity) programTime = null;
           const tag = '#EXT-X-PROGRAM-DATE-TIME:';
           if (line.startsWith(tag)) {
-            programTime = DateTime.tryParse(line.substring(tag.length))?.millisecondsSinceEpoch;
+            programTime = DateTime.tryParse(
+              line.substring(tag.length),
+            )?.millisecondsSinceEpoch;
           }
         }
         if (programTime != null) {
@@ -152,12 +197,23 @@ String filterHlsAds(
           continue;
         }
         final duration = double.tryParse(
-          RegExp(r'(?:[:,])DURATION=(\d+(?:\.\d+)?)(?:,|$)')
-              .firstMatch(line)?.group(1) ?? '',
+          RegExp(
+                r'(?:[:,])DURATION=(\d+(?:\.\d+)?)(?:,|$)',
+              ).firstMatch(line)?.group(1) ??
+              '',
         );
-        final dateText = RegExp(r'(?:[:,])START-DATE="([^"]+)"').firstMatch(line)?.group(1);
-        final start = dateText == null ? null : DateTime.tryParse(dateText)?.millisecondsSinceEpoch;
-        if (duration == null || !duration.isFinite || duration <= 0 || start == null) continue;
+        final dateText = RegExp(
+          r'(?:[:,])START-DATE="([^"]+)"',
+        ).firstMatch(line)?.group(1);
+        final start = dateText == null
+            ? null
+            : DateTime.tryParse(dateText)?.millisecondsSinceEpoch;
+        if (duration == null ||
+            !duration.isFinite ||
+            duration <= 0 ||
+            start == null) {
+          continue;
+        }
         final startIndex = segments.indexWhere((segment) {
           final time = programTimes[segment];
           return time != null && (time - start).abs() <= 50;
@@ -172,7 +228,8 @@ String filterHlsAds(
           total += segment.duration;
           if (total >= duration - .05) break;
         }
-        if (marked.isNotEmpty && (total - duration).abs() <= .05 &&
+        if (marked.isNotEmpty &&
+            (total - duration).abs() <= .05 &&
             marked.every(eligible.contains)) {
           removed.addAll(marked);
           removedCues.add(index);
@@ -182,17 +239,23 @@ String filterHlsAds(
 
     for (final (index, segment) in segments.indexed) {
       if (!eligible.contains(segment)) continue;
-      if (sourceRules.ads.any((pattern) => matchesSourceHost(segment.host, pattern))) {
+      if (sourceRules.ads.any(
+        (pattern) => matchesSourceHost(segment.host, pattern),
+      )) {
         removed.add(segment);
         continue;
       }
       final host = segment.host;
       final baseHost = baseUri.host;
       final otherHost = _rootHost(host) != mainHost;
-      final independent = otherHost && host != baseHost && !host.endsWith('.$baseHost');
+      final independent =
+          otherHost && host != baseHost && !host.endsWith('.$baseHost');
       if ((independent && block.any(segment.url.toLowerCase().contains)) ||
           (independent && segment.duration > 0 && segment.duration < 5) ||
-          (index < 5 && otherHost && segment.duration > 0 && segment.duration < 4)) {
+          (index < 5 &&
+              otherHost &&
+              segment.duration > 0 &&
+              segment.duration < 4)) {
         removed.add(segment);
       }
     }
@@ -210,22 +273,38 @@ String filterHlsAds(
           if (regex == null) continue;
           if (pattern.contains(_discontinuity) || pattern.contains('#EXTINF')) {
             final matches = regex.allMatches(playlist).toList();
-            removed.addAll(eligible.where((segment) =>
-                matches.any((match) =>
-                    match.start < offsets[segment.uriLine] + lines[segment.uriLine].length &&
-                    match.end > offsets[segment.durationLine])));
+            removed.addAll(
+              eligible.where(
+                (segment) => matches.any(
+                  (match) =>
+                      match.start <
+                          offsets[segment.uriLine] +
+                              lines[segment.uriLine].length &&
+                      match.end > offsets[segment.durationLine],
+                ),
+              ),
+            );
           } else {
-            removed.addAll(eligible.where((segment) =>
-                regex.hasMatch(segment.url) || regex.hasMatch(lines[segment.uriLine])));
+            removed.addAll(
+              eligible.where(
+                (segment) =>
+                    regex.hasMatch(segment.url) ||
+                    regex.hasMatch(lines[segment.uriLine]),
+              ),
+            );
           }
         }
       }
       if (durationPrefixes.isNotEmpty) {
         for (final group in groups.skip(1)) {
           final seconds = _duration(group);
-          final precision = group.map((segment) => segment.precision).reduce(math.max);
+          final precision = group
+              .map((segment) => segment.precision)
+              .reduce(math.max);
           if (group.every(eligible.contains) &&
-              durationPrefixes.any(seconds.toStringAsFixed(precision).startsWith)) {
+              durationPrefixes.any(
+                seconds.toStringAsFixed(precision).startsWith,
+              )) {
             removed.addAll(group);
           }
         }
@@ -234,24 +313,55 @@ String filterHlsAds(
 
     // A short run marked by breaks can use a different segment URL shape
     // even when the advertisement and the feature share a CDN.
-    if (lines.contains(_endList) && groups.length >= 3 && activeRules.isEmpty) {
+    if (groups.length >= 3 && activeRules.isEmpty) {
       for (var index = 1; index < groups.length - 1; index++) {
         final group = groups[index];
         final duration = _duration(group);
         final before = groups[index - 1];
         final after = groups[index + 1];
-        final limit = math.min(60, math.min(_duration(before), _duration(after)) / 3);
-        if (duration <= 0 || duration > limit || !group.every(eligible.contains)) {
+        final limit = math.min(
+          60,
+          math.min(_duration(before), _duration(after)) / 3,
+        );
+        if (duration <= 0 ||
+            duration > limit ||
+            !group.every(eligible.contains)) {
           continue;
         }
         final beforeShapes = before.map((segment) => segment.urlShape).toSet();
         final afterShapes = after.map((segment) => segment.urlShape).toSet();
         final commonShapes = beforeShapes.intersection(afterShapes);
         if (commonShapes.isNotEmpty &&
-            group.every((segment) => !commonShapes.contains(segment.urlShape))) {
+            group.every(
+              (segment) => !commonShapes.contains(segment.urlShape),
+            )) {
           removed.addAll(group);
         }
       }
+    }
+
+    // Always run the complete archived OK detector, including when a source
+    // has built-in or imported rules. A rule is extra evidence, not a bypass.
+    final ordinals = {
+      for (final (index, segment) in segments.indexed) segment: index,
+    };
+    final ok = detectOkHlsAds([
+      for (final group in groups)
+        [
+          for (final segment in group)
+            OkAdSegment(ordinals[segment]!, segment.uri!, segment.duration),
+        ],
+    ]);
+    final candidates = {
+      for (final group in groups)
+        if (group.every(eligible.contains) &&
+            group.every((segment) => ok.contains(ordinals[segment])))
+          ...group,
+    };
+    final union = {...removed, ...candidates};
+    if (union.length <= segments.length * .5 &&
+        union.length < segments.length) {
+      removed.addAll(candidates);
     }
   }
 
@@ -263,6 +373,37 @@ String filterHlsAds(
     ...removedCues,
     for (final segment in removed) ...[segment.durationLine, segment.uriLine],
   };
+  // Per-segment timing metadata must not move onto the next kept segment.
+  var metadataStart = 0;
+  for (final segment in segments) {
+    if (removed.contains(segment)) {
+      for (var i = metadataStart; i < segment.uriLine; i++) {
+        if (lines[i].startsWith('#EXT-X-PROGRAM-DATE-TIME:') ||
+            lines[i].startsWith('#EXT-X-BITRATE:')) {
+          discardedLines.add(i);
+        }
+      }
+    }
+    metadataStart = segment.uriLine + 1;
+  }
+  final keysAt = <int, String>{};
+  if (removed.isNotEmpty) {
+    String? previousKey;
+    for (final (ordinal, segment) in segments.indexed) {
+      if (removed.contains(segment)) continue;
+      var key = segment.key;
+      if (key != null && _implicitAesKey(key)) {
+        final iv = (sequence! + BigInt.from(ordinal))
+            .toRadixString(16)
+            .padLeft(32, '0');
+        key = '$key,IV=0x$iv';
+      }
+      if (key != previousKey) {
+        keysAt[segment.durationLine] = key ?? '#EXT-X-KEY:METHOD=NONE';
+        previousKey = key;
+      }
+    }
+  }
   final timestampJumps = <int>{};
   var keptSegment = false;
   var skippedSegment = false;
@@ -280,6 +421,7 @@ String filterHlsAds(
   var hasSegment = false;
   for (final (index, line) in lines.indexed) {
     if (line.isEmpty || discardedLines.contains(index)) continue;
+    if (removed.isNotEmpty && line.startsWith('#EXT-X-KEY:')) continue;
     if (timestampJumps.contains(index) && !afterBreak) {
       result.add(_discontinuity);
       afterBreak = true;
@@ -291,15 +433,20 @@ String filterHlsAds(
       hasSegment = true;
       afterBreak = false;
     }
-    result.add(line.startsWith('#')
-        ? rewriteHlsUris(line, baseUri)
-        : resolveHlsUrl(baseUri, line));
+    if (keysAt[index] case final key?) result.add(rewriteHlsUris(key, baseUri));
+    result.add(
+      line.startsWith('#')
+          ? rewriteHlsUris(line, baseUri)
+          : resolveHlsUrl(baseUri, line),
+    );
   }
   return result.join('\n');
 }
 
-Set<String> _normalizedKeywords(Iterable<String> words) =>
-    words.map((word) => word.trim().toLowerCase()).where((word) => word.isNotEmpty).toSet();
+Set<String> _normalizedKeywords(Iterable<String> words) => words
+    .map((word) => word.trim().toLowerCase())
+    .where((word) => word.isNotEmpty)
+    .toSet();
 
 double _positiveSeconds(String raw) {
   final seconds = double.tryParse(raw);
@@ -314,19 +461,41 @@ String _rootHost(String host) {
   return parts.length > 2 ? parts.sublist(parts.length - 2).join('.') : host;
 }
 
+bool _implicitAesKey(String line) =>
+    RegExp(r'(?:[:,])METHOD=AES-128(?:,|$)').hasMatch(line) &&
+    !RegExp(r'(?:[:,])IV=').hasMatch(line);
+
+bool _unsupportedKey(String line) {
+  final method = RegExp(r'(?:[:,])METHOD=([^,]+)').firstMatch(line)?.group(1);
+  final format = RegExp(
+    r'(?:[:,])KEYFORMAT="([^"]+)"',
+  ).firstMatch(line)?.group(1);
+  return !const {'NONE', 'AES-128'}.contains(method) ||
+      format != null && format != 'identity';
+}
+
 class _Segment {
-  const _Segment(this.durationLine, this.uriLine, this.uri, this.duration, this.precision);
+  const _Segment(
+    this.durationLine,
+    this.uriLine,
+    this.uri,
+    this.duration,
+    this.precision,
+    this.key,
+  );
 
   final int durationLine;
   final int uriLine;
   final Uri? uri;
   final double duration;
   final int precision;
+  final String? key;
 
-  String get url => uri?.toString() ?? '';
-  String get host => uri?.host ?? '';
+  Uri? get detectionUri => uri == null ? null : hlsDetectionUri(uri!);
+  String get url => detectionUri?.toString() ?? '';
+  String get host => detectionUri?.host ?? '';
   String get urlShape {
-    final path = uri?.path ?? '';
+    final path = detectionUri?.path ?? '';
     final slash = path.lastIndexOf('/') + 1;
     final directory = path.substring(0, slash);
     final filename = path.substring(slash).replaceAll(_numberInFilename, '#');

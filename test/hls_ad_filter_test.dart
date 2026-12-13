@@ -207,11 +207,15 @@ item004.ts
     expect(_segments(playlist), contains('part008.ts'));
   });
 
-  test('preserves byte-range and sequence-derived AES-128 playlists', () {
+  test('preserves byte-range playlists and reconstructs sequence-derived AES IVs', () {
     final implicitIv = _feifan.replaceFirst(RegExp(r',IV=0x[0-9a-f]+'), '');
     final byteRange = _feifan.replaceFirst('part001.ts', '#EXT-X-BYTERANGE:188@0\npart001.ts');
 
-    expect(_segments(_filter(implicitIv)), hasLength(12));
+    final encrypted = _filter(implicitIv);
+    expect(_segments(encrypted), ['part001.ts', 'part007.ts', 'part012.ts']);
+    expect(encrypted, contains('IV=0x0000000000000000000000000000002a'));
+    expect(encrypted, contains('IV=0x00000000000000000000000000000030'));
+    expect(encrypted, contains('IV=0x00000000000000000000000000000035'));
     expect(_segments(_filter(byteRange)), hasLength(12));
   });
 

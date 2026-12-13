@@ -9,41 +9,139 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  test('resume reuses a completed VOD playlist and live playlists stay fresh', () async {
-    SharedPreferences.setMockInitialValues({});
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final proxy = container.read(adBlockServiceProvider);
-    await proxy.init();
-    addTearDown(proxy.dispose);
-    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => upstream.close(force: true));
-    final requests = <String, int>{};
-    upstream.listen((request) async {
-      requests.update(request.uri.path, (value) => value + 1, ifAbsent: () => 1);
-      request.response.write('#EXTM3U\n#EXTINF:4,\npart.ts\n'
-          '${request.uri.path == '/vod.m3u8' ? '#EXT-X-ENDLIST' : ''}');
-      await request.response.close();
-    });
-    final client = HttpClient();
-    addTearDown(() => client.close(force: true));
-    Future<String> fetch(String url) async => utf8.decoder.bind(
-        await (await client.getUrl(Uri.parse(url))).close()).join();
-    final origin = 'http://127.0.0.1:${upstream.port}/vod.m3u8';
-    final first = proxy.getProxyUrl(origin, headers: {'Referer': 'https://fixture.test/'});
-    final second = proxy.getProxyUrl(origin, headers: {'referer': 'https://fixture.test/'});
-    expect(second, first);
-    final initial = await fetch(first);
-    expect(await fetch(second), initial);
-    expect(requests['/vod.m3u8'], 1);
-    final authenticated = proxy.getProxyUrl(origin, headers: {'Authorization': 'other-source'});
-    await fetch(authenticated);
-    expect(requests['/vod.m3u8'], 2);
-    final live = proxy.getProxyUrl('http://127.0.0.1:${upstream.port}/live.m3u8');
-    await fetch(live);
-    await fetch(live);
-    expect(requests['/live.m3u8'], 2);
-  });
+  for (final enabled in [true, false]) {
+    test(
+      'CMS master applies OK detection to its child (enabled: $enabled)',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          ConfigService.keyAdBlockEnabled: enabled,
+        });
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final service = container.read(adBlockServiceProvider);
+        await service.init();
+        addTearDown(service.dispose);
+        final source = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => source.close(force: true));
+        source.listen((request) async {
+          expect(
+            request.headers.value('referer'),
+            'https://fixture.test/watch',
+          );
+          if (request.uri.path == '/master.m3u8') {
+            request.response.write(
+              '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvariant.m3u8',
+            );
+          } else {
+            request.response.write(
+              [
+                '#EXTM3U',
+                for (var i = 0; i < 20; i++) ...[
+                  '#EXTINF:6,',
+                  '/movie/seg_${i.toString().padLeft(4, '0')}.ts?auth=keep',
+                ],
+                '#EXT-X-DISCONTINUITY',
+                '#EXTINF:5,',
+                '/insert/clip_0000.ts?auth=keep',
+                '#EXTINF:5,',
+                '/insert/clip_0001.ts?auth=keep',
+                '#EXT-X-ENDLIST',
+              ].join('\n'),
+            );
+          }
+          await request.response.close();
+        });
+        final client = HttpClient();
+        addTearDown(() => client.close(force: true));
+        Future<String> fetch(String url) async => utf8.decoder
+            .bind(await (await client.getUrl(Uri.parse(url))).close())
+            .join();
+        final master = await fetch(
+          service.getProxyUrl(
+            'http://127.0.0.1:${source.port}/master.m3u8',
+            headers: {'referer': 'https://fixture.test/watch'},
+          ),
+        );
+        final media = await fetch(master.split('\n').last);
+        final urls = media
+            .split('\n')
+            .where((line) => line.isNotEmpty && !line.startsWith('#'))
+            .toList();
+        expect(urls, hasLength(enabled ? 20 : 22));
+        final targets = urls
+            .map(
+              (url) => utf8.decode(
+                base64Url.decode(Uri.parse(url).queryParameters['url']!),
+              ),
+            )
+            .toList();
+        expect(
+          targets.every(
+            (url) => Uri.parse(url).queryParameters['auth'] == 'keep',
+          ),
+          isTrue,
+        );
+        expect(targets.any((url) => url.contains('/insert/')), !enabled);
+      },
+    );
+  }
+
+  test(
+    'resume reuses a completed VOD playlist and live playlists stay fresh',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final proxy = container.read(adBlockServiceProvider);
+      await proxy.init();
+      addTearDown(proxy.dispose);
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => upstream.close(force: true));
+      final requests = <String, int>{};
+      upstream.listen((request) async {
+        requests.update(
+          request.uri.path,
+          (value) => value + 1,
+          ifAbsent: () => 1,
+        );
+        request.response.write(
+          '#EXTM3U\n#EXTINF:4,\npart.ts\n'
+          '${request.uri.path == '/vod.m3u8' ? '#EXT-X-ENDLIST' : ''}',
+        );
+        await request.response.close();
+      });
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      Future<String> fetch(String url) async => utf8.decoder
+          .bind(await (await client.getUrl(Uri.parse(url))).close())
+          .join();
+      final origin = 'http://127.0.0.1:${upstream.port}/vod.m3u8';
+      final first = proxy.getProxyUrl(
+        origin,
+        headers: {'Referer': 'https://fixture.test/'},
+      );
+      final second = proxy.getProxyUrl(
+        origin,
+        headers: {'referer': 'https://fixture.test/'},
+      );
+      expect(second, first);
+      final initial = await fetch(first);
+      expect(await fetch(second), initial);
+      expect(requests['/vod.m3u8'], 1);
+      final authenticated = proxy.getProxyUrl(
+        origin,
+        headers: {'Authorization': 'other-source'},
+      );
+      await fetch(authenticated);
+      expect(requests['/vod.m3u8'], 2);
+      final live = proxy.getProxyUrl(
+        'http://127.0.0.1:${upstream.port}/live.m3u8',
+      );
+      await fetch(live);
+      await fetch(live);
+      expect(requests['/live.m3u8'], 2);
+    },
+  );
 
   test(
     'retries a disconnected HLS playlist and transient segment response',

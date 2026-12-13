@@ -1,0 +1,31 @@
+{
+  "checkedOn": "2026-12-13",
+  "fixtures": "synthetic archived regression cases",
+  "comparisons": [
+    {
+      "name": "trailing URL family",
+      "source": "Feifan built-in rules active",
+      "beforeRemoved": 0,
+      "afterRemoved": 2
+    },
+    {
+      "name": "leading URL family",
+      "source": "Feifan built-in rules active",
+      "beforeRemoved": 0,
+      "afterRemoved": 2
+    },
+    {
+      "name": "same directory short group",
+      "source": "Feifan built-in rules active",
+      "beforeRemoved": 0,
+      "afterRemoved": 2
+    },
+    {
+      "name": "same directory length jump",
+      "source": "Feifan built-in rules active",
+      "beforeRemoved": 0,
+      "afterRemoved": 2
+    }
+  ],
+  "liveExternalPlaybackTested": false
+}

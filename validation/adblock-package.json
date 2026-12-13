@@ -1,0 +1,22 @@
+{
+  "base": "DTV-1.1.10-player-full.zip",
+  "testsPassed": 268,
+  "testsSkipped": 7,
+  "analyze": "No issues found",
+  "patchFiles": [
+    "FIX-1.1.10-ADBLOCK.md",
+    "lib/services/ad_block_service.dart",
+    "lib/services/hls_ad_filter.dart",
+    "lib/services/ok_ad_detector.dart",
+    "scripts/capture_ok_ad_reference.cjs",
+    "test/ad_block_proxy_test.dart",
+    "test/fixtures/ok_ad_reference.json",
+    "test/hls_ad_filter_test.dart",
+    "test/ok_ad_detector_test.dart",
+    "validation/adblock-analyze.log",
+    "validation/adblock-before-after.json",
+    "validation/adblock-full-regression.log"
+  ],
+  "preservedEarlierEdits": [],
+  "liveExternalPlaybackTested": false
+}

@@ -502,7 +502,9 @@ class AdBlockService {
               wrap(resolveHlsUrl(baseUri, line)),
       ].join('\n');
     }
-    final playlist = content.contains('#EXTINF') && !keepTimeline
+    final enabled = !keepTimeline &&
+        await _ref.read(configServiceProvider).getAdBlockEnabled();
+    final playlist = content.contains('#EXTINF') && enabled
         ? filterHlsAds(
             content,
             baseUri,
