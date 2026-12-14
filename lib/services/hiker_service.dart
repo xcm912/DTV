@@ -257,6 +257,20 @@ class HikerService {
         .firstMatch(_field(source, 'preRule'))?.group(0));
   }
 
+  static bool _isLegacyMenAddress(HikerSource source, Uri address) {
+    final host = _legacyMenHost(source);
+    return host != null && address.scheme == host.scheme &&
+        address.port == host.port &&
+        RegExp(r'^nanrenbense\d+\.buzz$').hasMatch(address.host);
+  }
+
+  static Uri? _legacyMenPlayPage(HikerSource source, String target) {
+    final address = HikerHttp.url(target);
+    if (address == null || !_isLegacyMenAddress(source, address) ||
+        !address.path.startsWith('/video/info/')) return null;
+    return address.replace(path: address.path.replaceFirst('/video/info/', '/video/play/'));
+  }
+
   Future<HikerPageData?> _legacyMenCatalog(HikerSource source, Uri address) async {
     final content = await _read(address, headers: const {
       'user-agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36',
@@ -305,7 +319,7 @@ class HikerService {
     final menHost = _legacyMenHost(source);
     if (menHost != null) {
       final address = HikerHttp.url(url) ?? menHost;
-      if (address.origin == menHost.origin) {
+      if (_isLegacyMenAddress(source, address)) {
         final modern = await _legacyMenCatalog(source, address);
         if (modern != null) return modern;
       }
@@ -553,6 +567,7 @@ class HikerService {
 
   Future<HikerDetail> detail(HikerSource source, VideoDetail item) async {
     final address = _split(item.id, _rule);
+    final menPlayPage = _legacyMenPlayPage(source, address.url);
     final dramaId = Uri.tryParse(address.url)?.queryParameters['id'];
     Map<int, Uri?>? shortDramaEpisodes;
     final episodeHeaders = <String, Map<String, String>>{};
@@ -569,8 +584,11 @@ class HikerService {
     }
     final result = await _evaluate(
       source,
-      address.code ?? _pageCode(source, address.url) ?? _field(source, 'detail_find_rule'),
-      address.url,
+      address.code ?? (menPlayPage == null
+          ? _pageCode(source, address.url) ?? _field(source, 'detail_find_rule')
+          : 'eval(JSON.parse(request("hiker://page/lazy")).rule); '
+              'setResult([{title:"播放",url:MY_URL+lazy,col_type:"text_1"}]);'),
+      menPlayPage?.toString() ?? address.url,
       'detail',
       onRead: (uri, text) {
         shortDramaEpisodes ??= _publicShortDramaEpisodes(uri, text, dramaId);

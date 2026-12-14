@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/movie.dart';
 import '../models/site.dart';
@@ -18,6 +21,31 @@ Future<void> _openHiker(BuildContext context, Widget page) =>
 
 String _message(Object error) =>
     error is FormatException ? error.message : '小程序暂时无法访问，请检查网络或规则地址';
+
+const _webView2DownloadPage = 'https://developer.microsoft.com/microsoft-edge/webview2/';
+
+bool _needsWebView2(String message) =>
+    Platform.isWindows && message.contains('WebView2 Runtime');
+
+Future<void> _openWebView2DownloadPage() async {
+  await launchUrl(
+    Uri.parse(_webView2DownloadPage),
+    mode: LaunchMode.externalApplication,
+  );
+}
+
+Widget _hikerErrorMessage(String message) => Column(
+  mainAxisSize: MainAxisSize.min,
+  children: [
+    Text(message, textAlign: TextAlign.center),
+    if (_needsWebView2(message))
+      TextButton.icon(
+        onPressed: _openWebView2DownloadPage,
+        icon: const Icon(LucideIcons.externalLink),
+        label: const Text('打开微软 WebView2 下载页'),
+      ),
+  ],
+);
 
 class HikerSourcesPage extends ConsumerStatefulWidget {
   const HikerSourcesPage({super.key});
@@ -41,9 +69,17 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
     }
   }
 
-  void _notify(String message) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(message)));
+  void _notify(String message) => ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(message),
+      action: _needsWebView2(message)
+          ? SnackBarAction(
+              label: '安装说明',
+              onPressed: _openWebView2DownloadPage,
+            )
+          : null,
+    ),
+  );
 
   static String _imported(int count) =>
       count == 0 ? '这些小程序已导入' : '已导入 $count 个小程序';
@@ -158,7 +194,9 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
               if (_working) const LinearProgressIndicator(),
               sources.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (error, _) => ListTile(title: Text(_message(error))),
+                error: (error, _) => ListTile(
+                  title: _hikerErrorMessage(_message(error)),
+                ),
                 data: (items) => items.isEmpty
                     ? const ListTile(
                         leading: Icon(LucideIcons.layers),
@@ -430,10 +468,9 @@ class _HikerBrowsePageState extends ConsumerState<HikerBrowsePage> {
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Center(
-                child: Text(
-                  _messageText ??
-                      (_keyword.isEmpty ? '暂无可显示的资源，试试站内搜索' : '未搜到相关资源'),
-                ),
+                child: _messageText == null
+                    ? Text(_keyword.isEmpty ? '暂无可显示的资源，试试站内搜索' : '未搜到相关资源')
+                    : _hikerErrorMessage(_messageText!),
               ),
             ),
           ),
@@ -544,7 +581,9 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(_message(error))));
+        ).showSnackBar(SnackBar(
+          content: _hikerErrorMessage(_message(error)),
+        ));
       }
     } finally {
       if (mounted) setState(() => _opening = false);
@@ -562,7 +601,7 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(_message(snapshot.error!)),
+                _hikerErrorMessage(_message(snapshot.error!)),
                 TextButton(
                   onPressed: () => setState(() {
                     _detail = ref

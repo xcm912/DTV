@@ -280,7 +280,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           return;
         }
       } else if (liveFormat == LiveMediaFormat.unknown && (widget.isCms && isAdBlockEnabled ||
-              !isIOS && widget.probeTvBoxMedia && !isWindows) &&
+              !isIOS && widget.probeTvBoxMedia && (!isWindows || isAdBlockEnabled)) &&
           !RegExp(r'\.(m3u8?|mp4|m4v|mov|mpd|mkv|webm|flv|ts|avi)$', caseSensitive: false).hasMatch(uri.path)) {
         final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
         if (!isCurrent()) return;
@@ -293,25 +293,22 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       final path = uri.path.toLowerCase();
       final isM3u8 = path.endsWith('.m3u8') || liveFormat == LiveMediaFormat.hls;
       final cmsHls = widget.isCms && isM3u8;
-      final requiresCmsProxy = cmsHls && !widget.isLive && isAdBlockEnabled;
-      final requiresHeaders = suppliedHeaders.keys.any(
-        (name) => name != 'referer',
-      );
+      final requiresHlsProxy =
+          !direct && !widget.isLive && isAdBlockEnabled && isM3u8;
       var proxyUri = uri;
-      if (requiresCmsProxy ||
-          (!direct && !widget.isLive && isAdBlockEnabled && isM3u8 &&
-              (!widget.probeTvBoxMedia ||
-                  (suppliedHeaders.isNotEmpty && !requiresHeaders)))) {
+      if (requiresHlsProxy) {
         final proxy = ref.read(adBlockServiceProvider);
         Uri getProxyUri() => Uri.parse(
           proxy.getProxyUrl(uri.toString(), headers: headers),
         );
         proxyUri = getProxyUri();
-        if (requiresCmsProxy && proxyUri == uri) {
+        if (proxyUri == uri) {
           await proxy.init();
           if (!isCurrent()) return;
           proxyUri = getProxyUri();
-          if (proxyUri == uri) throw const FormatException('采集源去广告代理未就绪');
+          if (cmsHls && proxyUri == uri) {
+            throw const FormatException('采集源去广告代理未就绪');
+          }
         }
       }
       final useHlsHint =
@@ -374,7 +371,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           try {
             controller = await _openVideo(
               backendUrl(proxyUri), const {}, useHlsHint, volume, requestedStart, requestId,
-              timeout: Duration(seconds: isIOS || widget.probeTvBoxMedia ? 3 : 5),
+              // The proxy has to fetch and rewrite the upstream playlist first.
+              // The old 3 second probe timeout made Hiker/TVBox HLS fall back
+              // to the original URL before filtering on slower sources.
+              timeout: Duration(seconds: cmsHls ? 20 : 15),
               restoreState: restoreState,
             );
           } catch (_) {
