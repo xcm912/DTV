@@ -16,7 +16,7 @@ function hikerRun(spec) {
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   const MY_URL = spec.url, MY_PAGE = spec.page, MY_RULE = spec.rule;
   const MY_PARAMS = { url: spec.url, keyword: spec.keyword };
-  const HOST = spec.host, KEY = spec.keyword, MY_KEYWORD = KEY, MY_TITLE = MY_RULE.title;
+  const HOST = spec.host, KEY = spec.keyword, KEYWORD = KEY, MY_KEYWORD = KEY, MY_TITLE = MY_RULE.title;
   const input = spec.action === 'search' ? KEY : spec.url;
   const getParam = key => {
     for (const pair of (MY_URL.split('?')[1] || '').split('#')[0].split('&')) {
@@ -27,6 +27,7 @@ function hikerRun(spec) {
     }
     return '';
   };
+  const MY_CLASS_URL = getParam('class') || String(MY_RULE.class_url || '').split('&')[0];
   const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36';
   const PC_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36';
   const state = Object.assign(Object.create(null), spec.state);
@@ -37,6 +38,9 @@ function hikerRun(spec) {
         (own(state, key) || Object.keys(state).length < 160)) state[key] = value;
   };
   const clearMyVar = key => delete state[key];
+  const config = {};
+  const initConfig = value => Object.assign(config, value || {});
+  const confirm = () => null;
   const getVar = getMyVar, clearVar = clearMyVar;
   const putVar = (key, value) => putMyVar(key,
     typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value));
@@ -118,6 +122,20 @@ function hikerRun(spec) {
 
   const pending = [];
   const pause = {};
+  let lastHttpUrl = /^https?:\/\//i.test(MY_URL) ? MY_URL : '';
+  function htmlQuery(mode, source, selector, base) {
+    const args = [mode, String(source || ''), String(selector || ''),
+      String(base || config.host || lastHttpUrl || MY_URL)];
+    const key = JSON.stringify(['dom', ...args]);
+    if (own(spec.responses, key)) return JSON.parse(spec.responses[key]);
+    if (key.length > 1024 * 1024) throw Error('HTML 选择器输入过大');
+    if (!pending.length) pending.push({key, kind:'dom', args});
+    throw pause;
+  }
+  const pdfa = (source, selector) => htmlQuery('array', source, selector);
+  const pdfh = (source, selector) => htmlQuery('value', source, selector);
+  const pd = (source, selector, base) => htmlQuery('url', source, selector, base);
+  const parseDomForArray = pdfa, parseDomForHtml = pdfh, parseDom = pd;
   function codec(operation, bytes, ...options) {
     if (!bytes || bytes.length > 192 * 1024) throw Error('规则数据过大');
     const args = [operation, encodeBytes(bytes), ...options];
@@ -238,6 +256,11 @@ function hikerRun(spec) {
   function fetchOne(address, options, batch) {
     const method = String(options?.method || 'GET').toUpperCase();
     const url = String(address || '');
+    if (url.startsWith('hiker://page/')) {
+      const page = (MY_RULE.pages || []).find(page => page.path === path(url));
+      if (!page) throw Error('规则未附带此子页面');
+      return JSON.stringify(page);
+    }
     let headers = options?.headers;
     const value = options?.body;
     const body = value == null ? null : typeof value === 'string' ? value : JSON.stringify(value);
@@ -247,11 +270,15 @@ function hikerRun(spec) {
     }
     const toHex = options?.toHex === true;
     const withStatus = options?.withStatusCode === true;
-    const key = JSON.stringify([method, url, headers || null, body, toHex, withStatus]);
-    if (own(spec.responses, key)) return spec.responses[key];
+    const onlyHeaders = options?.onlyHeaders === true;
+    const key = JSON.stringify([method, url, headers || null, body, toHex, withStatus, ...(onlyHeaders ? [true] : [])]);
+    if (own(spec.responses, key)) {
+      if (/^https?:\/\//i.test(url)) lastHttpUrl = url;
+      return spec.responses[key];
+    }
     if (key.length <= 32768 && pending.length < 24 && (batch || !pending.length)) {
       if (!pending.some(request => request.key === key)) {
-        pending.push({ key, url, method, headers, body, toHex, withStatus, timeout: Number(options?.timeout) });
+        pending.push({ key, url, method, headers, body, toHex, withStatus, onlyHeaders, timeout: Number(options?.timeout) });
       }
     }
     throw pause;
@@ -302,8 +329,15 @@ function hikerRun(spec) {
     }
   }
   function evaluateModule($, module, code) {
-    const exports = module.exports;
+    var exports = module.exports;
     return eval(js(code));
+  }
+  // Give rule declarations their own function scope. A rule may legitimately
+  // declare `var items`, `state`, `result`, or `error`; these must not collide
+  // with the host bridge's lexical bindings. Direct eval retains API access,
+  // completion values and pre-rule definitions used by the page.
+  function evaluateRule(code, MY_URL) {
+    return eval(code);
   }
   const call = (fn, args) => '(' + String(fn) + ').apply(null,' + JSON.stringify(args) + ')';
   const $ = (url = 'hiker://empty') => ({
@@ -318,9 +352,9 @@ function hikerRun(spec) {
     const code = js(spec.code);
     if (spec.action !== 'lazy' && MY_RULE.preRule) {
       // The page reads definitions from the pre-rule in its own declaration scope.
-      result = eval(js(MY_RULE.preRule) + '\n;(() => eval(' + JSON.stringify(code) + '))();');
+      result = evaluateRule(js(MY_RULE.preRule) + '\n;((MY_URL) => eval(' + JSON.stringify(code) + '))(MY_URL);', MY_URL);
     } else {
-      result = eval(code);
+      result = evaluateRule(code, MY_URL);
     }
   } catch (e) {
     if (e !== pause) error = String(e).slice(0, 500);

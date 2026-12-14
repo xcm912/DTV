@@ -1,0 +1,43 @@
+{
+  "checkedOn": "2026-12-14",
+  "engine": "Chrome disposable worker",
+  "network": "recorded real HTTP responses; worker network APIs disabled",
+  "results": [
+    {
+      "id": "085xwrrlcpagpbwg",
+      "title": "爱优丨腾芒★",
+      "action": "home",
+      "items": 22
+    },
+    {
+      "id": "085xwrrlcpagpbwg",
+      "title": "爱优丨腾芒★",
+      "action": "search",
+      "items": 12
+    },
+    {
+      "id": "trcllauhujwvmlyi",
+      "title": "番茄听书",
+      "action": "home",
+      "items": 28
+    },
+    {
+      "id": "trcllauhujwvmlyi",
+      "title": "番茄听书",
+      "action": "search",
+      "items": 20
+    },
+    {
+      "id": "ze3fpny59058swbv",
+      "title": "听友FM",
+      "action": "home",
+      "items": 38
+    },
+    {
+      "id": "ze3fpny59058swbv",
+      "title": "听友FM",
+      "action": "search",
+      "items": 10
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import 'package:webview_flutter/webview_flutter.dart' as mobile;
 import 'package:webview_windows/webview_windows.dart';
 
 import 'hiker_codec.dart';
+import 'hiker_dom.dart';
 import 'hiker_http.dart';
 
 typedef HikerRead =
@@ -28,13 +29,25 @@ class HikerRuntime {
     Future<String> Function(String)? evaluate,
     Future<String> Function()? loadBootstrap,
     HikerRead read = HikerHttp.read,
+    HikerRead? readHeaders,
   }) : _evaluate = evaluate ?? _evaluateNative,
        _loadBootstrap = loadBootstrap ?? _loadAsset,
-       _read = read;
+       _read = read,
+       _readHeaders = readHeaders ?? _metadata;
 
   final Future<String> Function(String) _evaluate;
   final Future<String> Function() _loadBootstrap;
   final HikerRead _read;
+  final HikerRead _readHeaders;
+  static Future<String> _metadata(Uri uri, {String method = 'GET',
+    Map<String, String> headers = const {}, String? body,
+    Duration timeout = const Duration(seconds: 12), int maxBytes = 2 * 1024 * 1024}) async {
+    final response = await HikerHttp.request(uri, allowUri: (_) => true,
+        method: method, headers: headers, body: body == null ? null : utf8.encode(body),
+        timeout: timeout, maxBytes: maxBytes);
+    return jsonEncode({'url':response['finalUrl'], 'statusCode':response['statusCode'],
+      'headers':response['headers']});
+  }
   Future<String>? _bootstrap;
   static const _maxRequests = 32;
   static const _maxCodecCalls = 96;
@@ -62,6 +75,7 @@ class HikerRuntime {
     var successfulRequests = 0;
     var networkRequests = 0;
     var codecCalls = 0;
+    var domCalls = 0;
     final spec = {
       'code': code,
       'rule': rule,
@@ -102,22 +116,26 @@ class HikerRuntime {
       if (data['pending'] case final List pending) {
         final requests = <String, Map>{};
         for (final request in pending.whereType<Map>().take(24)) {
-          final keyLimit = request['kind'] == 'codec' ? HikerCodec.maxRequestKeyChars : 32768;
+          final keyLimit = request['kind'] == 'dom' ? 1024 * 1024 :
+              request['kind'] == 'codec' ? HikerCodec.maxRequestKeyChars : 32768;
           if (request['key'] case final String key
               when key.length <= keyLimit && !responses.containsKey(key)) {
             requests[key] = request;
           }
         }
         final codecs = requests.values.where((request) => request['kind'] == 'codec').length;
+        final doms = requests.values.where((request) => request['kind'] == 'dom').length;
         codecCalls += codecs;
-        networkRequests += requests.length - codecs;
-        if (requests.isEmpty || networkRequests > _maxRequests || codecCalls > _maxCodecCalls) {
+        domCalls += doms;
+        networkRequests += requests.length - codecs - doms;
+        if (requests.isEmpty || networkRequests > _maxRequests || codecCalls > _maxCodecCalls || domCalls > 512) {
           throw const FormatException('规则请求次数过多');
         }
         final remaining = limit - clock.elapsed;
         if (remaining <= Duration.zero) break;
         final contents = await Future.wait([
           for (final request in requests.values)
+            request['kind'] == 'dom' ? Future.value(HikerDom.run(request)) :
             request['kind'] == 'codec' ? Future.value(HikerCodec.run(request)) : _request(
               request,
               base,
@@ -131,12 +149,22 @@ class HikerRuntime {
         var index = 0;
         for (final entry in requests.entries) {
           final value = contents[index++];
-          if (entry.value['kind'] != 'codec' && value != 'error') successfulRequests++;
+          if (!const {'codec', 'dom'}.contains(entry.value['kind']) && value != 'error') successfulRequests++;
           responseChars += entry.key.length + value.length;
           if (responseChars > _maxResponseChars) {
             throw const FormatException('规则网络响应过大');
           }
           responses[entry.key] = value;
+          if (entry.value['kind'] == 'dom') {
+            for (final cached in HikerDom.prefetch(entry.value, value, rule).entries) {
+              if (responses.containsKey(cached.key)) continue;
+              responseChars += cached.key.length + cached.value.length;
+              if (responseChars > _maxResponseChars) {
+                throw const FormatException('规则网络响应过大');
+              }
+              responses[cached.key] = cached.value;
+            }
+          }
         }
         continue;
       }
@@ -194,6 +222,10 @@ class HikerRuntime {
       final timeout = Duration(
         milliseconds: min(millis, remaining.inMilliseconds),
       );
+      if (request['onlyHeaders'] == true) {
+        return await _readHeaders(uri.removeFragment(), method: method as String,
+          headers: headers, timeout: timeout, maxBytes: 2 * 1024 * 1024);
+      }
       if (request['toHex'] == true) {
         final bytes = await HikerHttp.readBytes(
           uri.removeFragment(),
@@ -370,12 +402,12 @@ class HikerRuntime {
       unawaited(evaluated.future.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
       try {
         await controller.executeScript('''
-          globalThis.dtvEvaluate(${jsonEncode(source)}).then(
+          globalThis.dtvEvaluate(${jsonEncode(source)}, 4000, 3000).then(
             value => chrome.webview.postMessage({value}),
             error => chrome.webview.postMessage({error: String(error).slice(0, 500)})
           );
         ''').timeout(const Duration(seconds: 4));
-        final output = await evaluated.future.timeout(const Duration(seconds: 4));
+        final output = await evaluated.future.timeout(const Duration(seconds: 8));
         _windowsRunners[slot] = controller;
         keep = true;
         return output;
@@ -388,6 +420,10 @@ class HikerRuntime {
       throw const HikerWindowsTransportError('Windows 海阔规则进程异常，请确认 Microsoft Edge WebView2 Runtime 可用');
     } on TimeoutException {
       throw const HikerWindowsTransportError('Windows 海阔备用运行组件响应超时');
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const HikerWindowsTransportError('Windows 海阔备用运行组件初始化失败，请重试或安装 Microsoft Edge WebView2 Runtime');
     } finally {
       if (!keep) {
         _windowsRunners[slot] = null;
@@ -506,7 +542,11 @@ class HikerWindowsEvaluator {
         return await _webView(source);
       } on HikerWindowsTransportError {
         _preferWebView = false;
-        return _worker(source);
+        try {
+          return await _worker(source);
+        } on HikerWindowsTransportError {
+          throw const HikerWindowsTransportError('Windows 小程序运行组件不可用，请安装 Microsoft Edge WebView2 Runtime 后重试');
+        }
       }
     }
     try {

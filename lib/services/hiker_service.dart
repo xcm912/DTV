@@ -214,9 +214,13 @@ class HikerService {
   static bool _isOne(HikerSource source) =>
       _field(source, 'find_rule').contains('require("onev").home()') &&
       _field(source, 'searchFind').contains('require("onev").search()');
-  static String _substitute(String value, int page, String keyword) => value
-      .replaceAll('fypage', '$page')
-      .replaceAll('**', Uri.encodeComponent(keyword));
+  static String _substitute(String value, int page, String keyword) {
+    final firstPage = RegExp(r'\[firstPage=([^\]]+)\]').firstMatch(value);
+    if (firstPage != null) {
+      value = page == 1 ? firstPage.group(1)! : value.replaceRange(firstPage.start, firstPage.end, '');
+    }
+    return value.replaceAll('fypage', '$page').replaceAll('**', Uri.encodeComponent(keyword));
+  }
   static final _rule = RegExp(r'@rule=(?:js:)?');
   static final _lazy = RegExp(r'@lazyRule=(?:\.?js:)?');
   static final _moduleHome = RegExp(
@@ -245,6 +249,41 @@ class HikerService {
     );
   }
 
+  // This saved rule targets a site that replaced its old row-item markup.
+  // Apply the adapter only to the identified legacy rule and its own host.
+  static Uri? _legacyMenHost(HikerSource source) {
+    if (source.name != '男人本色' || !_field(source, 'find_rule').contains('row-item-content')) return null;
+    return HikerHttp.url(RegExp(r'https://nanrenbense\d+\.buzz/')
+        .firstMatch(_field(source, 'preRule'))?.group(0));
+  }
+
+  Future<HikerPageData?> _legacyMenCatalog(HikerSource source, Uri address) async {
+    final content = await _read(address, headers: const {
+      'user-agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36',
+    });
+    final document = html.parse(content);
+    if (document.querySelector('.card-grid, .cat-nav-all') == null) return null;
+    final items = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final link in document.querySelectorAll('.cn-tags a, .cat-group-row a')) {
+      final uri = HikerHttp.url(link.attributes['href'], address);
+      final title = link.text.trim();
+      if (uri == null || uri.origin != address.origin || title.isEmpty || !seen.add(uri.toString())) continue;
+      items.add({'title':title, 'url':uri.toString(), 'col_type':'scroll_button'});
+    }
+    for (final card in document.querySelectorAll('article.card, .card-grid .card')) {
+      final link = card.querySelector('a[href]');
+      final uri = HikerHttp.url(link?.attributes['href'], address);
+      final title = card.querySelector('.card-title')?.text.trim() ?? link?.attributes['title'] ?? '';
+      if (uri == null || uri.origin != address.origin || title.isEmpty || !seen.add(uri.toString())) continue;
+      final image = card.querySelector('img');
+      final poster = HikerHttp.url(image?.attributes['data-original'] ?? image?.attributes['src'], address);
+      items.add({'title':title, 'url':uri.toString(), 'col_type':'movie_3',
+        'pic_url':poster?.toString() ?? '', 'desc':card.querySelector('.card-cat')?.text.trim() ?? ''});
+    }
+    return _list(source, items, address.toString(), null);
+  }
+
   Future<HikerPageData> browse(
     HikerSource source, {
     int page = 1,
@@ -259,7 +298,18 @@ class HikerService {
       page,
       '',
     );
-    final code = link?.code ?? _pageCode(source, url) ?? _field(source, 'find_rule');
+    final legacyPage = target != null && link?.code == null && HikerHttp.url(url) != null &&
+        _field(source, 'detail_find_rule').trim().isNotEmpty;
+    final code = link?.code ?? _pageCode(source, url) ??
+        _field(source, legacyPage ? 'detail_find_rule' : 'find_rule');
+    final menHost = _legacyMenHost(source);
+    if (menHost != null) {
+      final address = HikerHttp.url(url) ?? menHost;
+      if (address.origin == menHost.origin) {
+        final modern = await _legacyMenCatalog(source, address);
+        if (modern != null) return modern;
+      }
+    }
     final tryOneSearch = target == null && _isOne(source);
     HikerPageData? home;
     Object? failure;
@@ -290,6 +340,12 @@ class HikerService {
     int page = 1,
   }) async {
     final url = _substitute(_field(source, 'search_url'), page, keyword);
+    final menHost = _legacyMenHost(source);
+    if (menHost != null) {
+      final address = menHost.resolve('video/search/${Uri.encodeComponent(keyword)}.html');
+      final modern = await _legacyMenCatalog(source, address);
+      if (modern != null) return modern;
+    }
     final pages = source.rule['pages'];
     final searchPath = url.split(RegExp(r'[?#]')).first;
     final bundled = pages is List ? pages.whereType<Map>() : const <Map>[];
@@ -362,9 +418,10 @@ class HikerService {
       final kind = item['col_type'] as String? ?? '';
       final poster = _poster(item, base);
       if (kind == 'scroll_button' || kind == 'flex_button' ||
+          kind.startsWith('icon_') ||
           kind == 'text_center_1' && address.contains(_lazy)) {
         if (address.contains(_lazy) || address.contains(_rule) ||
-            address.startsWith('hiker://page/')) {
+            address.startsWith('hiker://page/') || HikerHttp.url(address) != null) {
           controls.add(HikerLink(title, address));
         }
         continue;

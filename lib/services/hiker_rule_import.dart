@@ -12,7 +12,7 @@ class HikerRuleImport {
     '7': 'note.ms',
     '9': 'txtpbbd.cn',
   };
-  static final _cloud = RegExp(r'(?:云)?(\d+)oooole(/[^\s￥¥<>]+)');
+  static final _cloud = RegExp(r'''(?:云)?(\d+)oooole(/[^\s\\￥¥<>"'，。；）】]+)''');
   static final _link = RegExp(r'https?://[^\s￥¥<>]+', caseSensitive: false);
   static final _export = RegExp(
     r'base64://(?:@[^@\r\n]*@)?([A-Za-z0-9+/_-]+={0,2})',

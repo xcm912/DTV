@@ -37,6 +37,14 @@ void main() {
     );
   });
 
+  test('resolves all four user codes and ignores copied line-end backslashes', () {
+    for (final id in ['085xwrrlcpagpbwg', 'trcllauhujwvmlyi', 'ze3fpny59058swbv']) {
+      expect(HikerRuleImport.address('云6oooole/xxxxxx/$id\\\n小程序：测试'),
+          Uri.parse('https://pasteme.tyrantg.com/api/getContent/$id'));
+    }
+    expect(HikerRuleImport.address('云5oooole/tudd 小程序：男人本色'), Uri.parse('https://cmd.im/tudd'));
+  });
+
   for (final (id, title) in [
     ('hm131px4fkx2xdyd', '七猫短剧'),
     ('wat2hb1ptnljv852', '小小影视'),

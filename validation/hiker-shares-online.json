@@ -1,0 +1,107 @@
+{
+  "checkedOn": "2026-12-14",
+  "platform": "Windows",
+  "networkProbe": "Real upstream HTTP via Node; HikerHttp separately checked",
+  "results": [
+    {
+      "id": "085xwrrlcpagpbwg",
+      "title": "爱优丨腾芒★",
+      "shareStatus": 200,
+      "homeItems": 22,
+      "searchItems": 12,
+      "homeRequests": [
+        {
+          "url": "https://pbaccess.video.qq.com/trpc.universal_backend_service.page_server_rpc.PageServer/GetPageData?video_appid=3000010&vversion_platform=5&vversion_name=8.3.30",
+          "status": 200
+        }
+      ],
+      "searchRequests": [
+        {
+          "url": "https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch?vversion_platform=2",
+          "status": 200
+        },
+        {
+          "url": "https://search.video.iqiyi.com/o?if=html5&key=%E4%B8%89%E4%BD%93&pageNum=1&pos=1&pageSize=10&site=iqiyi",
+          "status": 200
+        },
+        {
+          "url": "https://search.youku.com/api/search?pg=1&keyword=%E4%B8%89%E4%BD%93",
+          "error": "timeout"
+        },
+        {
+          "url": "https://pianku.api.mgtv.com/rider/list/pcweb/v3?support=10000000&channelId=2&pn=1&pc=10&hudong=1&_support=10000000&kind=&sort=c2&edition=a1&area=a1&year=all&chargeInfo=a1&q=%E4%B8%89%E4%BD%93",
+          "status": 200
+        },
+        {
+          "url": "https://pianku.api.mgtv.com/rider/list/pcweb/v3?support=10000000&channelId=1&pn=1&pc=10&hudong=1&_support=10000000&kind=&sort=c2&edition=a1&area=a1&year=all&chargeInfo=a1&q=%E4%B8%89%E4%BD%93",
+          "status": 200
+        },
+        {
+          "url": "https://pianku.api.mgtv.com/rider/list/pcweb/v3?support=10000000&channelId=3&pn=1&pc=10&hudong=1&_support=10000000&kind=&sort=c2&edition=a1&area=a1&year=all&chargeInfo=a1&q=%E4%B8%89%E4%BD%93",
+          "status": 200
+        },
+        {
+          "url": "https://pianku.api.mgtv.com/rider/list/pcweb/v3?support=10000000&channelId=50&pn=1&pc=10&hudong=1&_support=10000000&kind=&sort=c2&edition=a1&area=a1&year=all&chargeInfo=a1&q=%E4%B8%89%E4%BD%93",
+          "status": 200
+        }
+      ],
+      "beforeSearchError": null
+    },
+    {
+      "id": "tudd",
+      "title": "男人本色",
+      "url": "https://cmd.im/tudd",
+      "error": "ECONNRESET/HTTPS handshake terminated",
+      "ruleAvailable": true,
+      "ruleSource": "Existing user-imported DTV rule, read only",
+      "homepageURL": "https://nanrenbense1335674.buzz/",
+      "homepageStatus": 200,
+      "homepageHtmlChars": 166889,
+      "homepageParsedItems": 50,
+      "modernLayoutAdapter": true,
+      "categoryAndSearchProbe": "Some requests timed out",
+      "allPlaybackVerified": false
+    },
+    {
+      "id": "trcllauhujwvmlyi",
+      "title": "番茄听书",
+      "shareStatus": 200,
+      "homeItems": 28,
+      "searchItems": 20,
+      "homeRequests": [
+        {
+          "url": "https://novel.snssdk.com/api/novel/channel/homepage/new_category/book_list/v1/?sdk_type=2&from_scene=201&device_platform=android&os=android&ssmix=a&aid=13&app_name=news_article_lite&version_code=160900&version_name=16.9.0&manifest_version_code=16900&update_version_code=169006&language=zh&os_api=32&os_version=12&ac=wifi&host_abi=arm64-v8a&limit=20&parent_category_tag=novel&offset=0&category_id=1",
+          "status": 200
+        }
+      ],
+      "searchRequests": [
+        {
+          "url": "https://api5-lite-sinfonlinec.novelfm.com/novelfm/bookmall/search/page/v1/?aid=3040&update_version_code=65432&device_platform=android",
+          "status": 200
+        }
+      ],
+      "beforeSearchError": "SyntaxError: Identifier items has already been declared"
+    },
+    {
+      "id": "ze3fpny59058swbv",
+      "title": "听友FM",
+      "shareStatus": 200,
+      "homeItems": 38,
+      "searchItems": 10,
+      "homeRequests": [
+        {
+          "url": "https://tingyoufm.com/listening-api/rank?section=hot&page=1",
+          "status": 200
+        }
+      ],
+      "searchRequests": [
+        {
+          "url": "https://tingyoufm.com/listening-api/search",
+          "status": 200
+        }
+      ],
+      "beforeSearchError": "SyntaxError: Identifier items has already been declared"
+    }
+  ],
+  "windowsAppPlaybackTested": false
+}

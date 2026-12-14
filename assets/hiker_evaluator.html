@@ -4,7 +4,7 @@
       content="default-src 'none'; connect-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; base-uri 'none'; form-action 'none'">
 <script>
   // A rule runs in a disposable worker. HTTP still goes through the Dart bridge.
-  globalThis.dtvEvaluate = (source, startupTimeout = 1500) => new Promise((resolve, reject) => {
+  globalThis.dtvEvaluate = (source, startupTimeout = 1500, executionTimeout = 1500) => new Promise((resolve, reject) => {
     const workerScript = `
       for (const name of ['Worker', 'SharedWorker', 'WebSocket', 'fetch', 'XMLHttpRequest', 'importScripts']) {
         Object.defineProperty(self, name, { value: undefined });
@@ -50,7 +50,7 @@
       if (!started && data?.ready === true) {
         started = true;
         clearTimeout(timer);
-        timer = setTimeout(() => finish(new Error('规则脚本执行超时')), 1500);
+        timer = setTimeout(() => finish(new Error('规则脚本执行超时')), executionTimeout);
         worker.postMessage(source);
         return;
       }

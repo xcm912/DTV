@@ -214,6 +214,28 @@ void main() {
     expect(webViewCalls, 2);
   });
 
+  test('Windows bundled rules use WebView and report both missing engines clearly', () async {
+    var workerCalls = 0;
+    final working = HikerWindowsEvaluator((_) async {
+      workerCalls++;
+      throw const HikerWindowsTransportError('native process crashed');
+    }, (_) async => 'webview-result');
+    expect(await working('bundled rule', preferWebView: true), 'webview-result');
+    expect(workerCalls, 0);
+    final unavailable = HikerWindowsEvaluator((_) async {
+      throw const HikerWindowsTransportError('native process crashed');
+    }, (_) async {
+      throw const HikerWindowsTransportError('webview unavailable');
+    });
+    await expectLater(unavailable('bundled rule', preferWebView: true),
+      throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('WebView2 Runtime'))));
+    var fallbackCalls = 0;
+    final scriptError = HikerWindowsEvaluator((_) async {fallbackCalls++; return 'native';},
+      (_) async => throw const FormatException('invalid rule syntax'));
+    await expectLater(scriptError('bundled rule', preferWebView: true), throwsFormatException);
+    expect(fallbackCalls, 0);
+  });
+
   test('pre-rule declarations coexist with page declarations and state', () async {
     const source = HikerSource('legacy', {
       'title': '分阶段短剧',
