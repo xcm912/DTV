@@ -1,0 +1,328 @@
+00:00 +0: loading D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart
+00:00 +0: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: CMS master applies OK detection to its child (enabled: true)
+00:00 +1: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: CMS master applies OK detection to its child (enabled: false)
+00:00 +2: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: resume reuses a completed VOD playlist and live playlists stay fresh
+00:00 +3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: retries a disconnected HLS playlist and transient segment response
+00:00 +4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: redirected master keeps the right timeline (external audio: false)
+00:00 +5: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: redirected master keeps the right timeline (external audio: true)
+00:00 +6: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_proxy_test.dart: authenticated HLS relays keys, media HEAD and ranges with scoped headers
+00:01 +7: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_settings_test.dart: saves source rules from the ad-block settings page
+00:02 +8: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_settings_test.dart: saves source rules from the ad-block settings page
+00:02 +9: D:/code-ai/EchoTV/DTV-1.1.6-source/test/ad_block_settings_test.dart: saves source rules from the ad-block settings page
+00:02 +10: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:03 +11: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:03 +12: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:03 +13: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:03 +14: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:03 +15: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:03 +16: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_search_test.dart: CatPaw-only frontend search displays ID-only results and opens CatPaw details
+00:04 +17: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:04 +18: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:05 +19: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:05 +20: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:06 +21: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:06 +22: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:06 +23: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:07 +24: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:09 +25: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:12 +26: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:13 +27: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:14 +28: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:15 +29: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:16 +30: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:17 +31: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:17 +32: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:18 +33: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:18 +34: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:19 +35: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:21 +36: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:22 +37: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:22 +38: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:23 +39: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:24 +40: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:24 +41: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:24 +42: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:24 +43: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:24 +44: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:25 +45: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:25 +46: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:25 +47: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:25 +48: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:25 +48 ~1: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:25 +48 ~2: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:25 +48 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +49 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +50 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +51 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +52 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +53 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +54 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +55 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +56 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +57 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +58 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +59 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:28 +60 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:29 +61 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +62 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:30 +63 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:31 +64 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:31 +65 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:31 +66 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +67 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +68 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +69 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +70 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +71 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +72 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +73 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:32 +74 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:33 +75 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:33 +76 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:34 +77 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:34 +78 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:34 +79 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:35 +80 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:35 +81 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:36 +82 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:37 +83 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:37 +84 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:37 +85 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:37 +86 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:37 +87 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:37 +88 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:38 +89 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:39 +90 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:40 +91 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:41 +92 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:42 +93 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:42 +94 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:42 +95 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:42 +96 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:42 +97 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:43 +98 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:44 +99 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:44 +100 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:44 +101 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:44 +102 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:45 +103 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:45 +104 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:45 +105 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:45 +106 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:46 +107 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:47 +108 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:47 +109 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:47 +110 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:47 +111 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +112 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +113 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +114 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +115 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +116 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +117 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +118 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +119 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +120 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +121 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +122 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +123 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +124 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +125 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +126 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +127 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +128 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +129 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +130 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +131 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +132 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +133 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +134 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +135 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +136 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +137 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +138 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +139 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +140 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +141 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +142 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +143 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +144 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +145 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +146 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +147 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +148 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +149 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +150 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +151 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +152 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +153 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +154 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +155 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +156 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +157 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +158 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +159 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +160 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +161 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +162 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +163 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +164 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +165 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +166 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +167 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +168 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +169 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +170 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +171 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +172 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +173 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +174 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +175 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +176 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +177 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +178 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +179 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +180 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +181 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +182 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +183 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +184 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +185 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +186 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:48 +187 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:49 +188 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:49 +189 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:49 +190 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:50 +191 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:50 +192 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:50 +193 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:50 +194 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:52 +194 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/playback_tuning_test.dart: optional mpv settings cannot prevent a supported video from playing
+Playback option framedrop unavailable: Unsupported operation: older libmpv
+00:52 +195 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:52 +196 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:52 +197 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:52 +198 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:52 +199 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:52 +200 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:52 +201 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:52 +202 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:52 +203 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:54 +204 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:54 +205 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:54 +206 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:54 +207 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:54 +208 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:54 +209 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:54 +210 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:54 +211 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:54 +212 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:55 +212 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: a homepage detail can discover an enabled TVBox-only result
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:55 +213 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:55 +214 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:56 +214 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: resource numbers wrap while station names stay on the source tab
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:56 +215 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:56 +216 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:57 +216 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: search opens the selected TVBox source
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:57 +217 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:57 +217 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: search starts the fastest measured source
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:57 +218 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:58 +218 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: CMS with a ready playable URL starts while another measurement is pending
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:58 +219 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:58 +219 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/tvbox_detail_test.dart: manual source selection wins while automatic probes are pending
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+00:58 +220 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+00:59 +221 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:00 +222 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:00 +223 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:00 +224 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:01 +225 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:02 +226 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:02 +227 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:02 +228 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:02 +229 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:02 +230 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +231 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +232 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +233 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +233 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: CMS failure never sends a Liangzi share page to the decoder
+EchoVideoPlayer error: PlatformException(VideoError, HTTP 404, null, null)
+01:03 +234 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +235 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +236 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +237 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +238 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +239 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +240 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:03 +241 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +241 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: intro skip submits one request while a native seek is pending
+🛡️ 已跳过片头: 10s
+01:04 +242 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +243 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +244 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +245 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +246 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +247 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +248 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +249 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +250 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +251 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +252 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +253 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:04 +254 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:05 +255 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:05 +255 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: failed manual engine replacement keeps the original working player
+EchoVideoPlayer error: PlatformException(VideoError, Unsupported codec, null, null)
+01:05 +256 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:05 +257 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:05 +258 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:05 +259 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:05 +259 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart: Windows can play an alternate TVBox URL after the first fails
+EchoVideoPlayer error: PlatformException(VideoError, HTTP 403, null, null)
+01:05 +260 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:05 +261 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +262 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +263 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +264 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +265 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +266 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +267 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +268 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +269 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +270 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +271 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:06 +272 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:07 +273 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:07 +273 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/web_source_test.dart: enabled web sources join homepage discovery and speed tests
+EchoVideoPlayer error: UnimplementedError: init() has not been implemented.
+01:07 +274 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:07 +275 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:07 +276 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:07 +277 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:08 +278 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:08 +279 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:08 +280 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:09 +281 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:09 +282 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:09 +283 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:09 +284 ~3: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:09 +284 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:09 +285 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:10 +286 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:10 +287 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:10 +288 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: packaged Node runtime imports, searches, resolves and removes a source through Dart
+01:11 +289 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: closing CatPaw during first extraction releases its temporary storage
+01:11 +290 ~4: D:/code-ai/EchoTV/DTV-1.1.6-source/test/catpaw_service_test.dart: the six supplied JS sources import and join the frontend search stream
+01:11 +290 ~5: All tests passed!

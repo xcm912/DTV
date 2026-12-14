@@ -1,0 +1,31 @@
+{
+  "base": "DTV-1.1.12-full.zip",
+  "version": "1.1.13+43",
+  "reproducedOriginalFailures": 4,
+  "targetedTestsPassed": 54,
+  "targetedTestsSkipped": 0,
+  "fullTestsPassed": 290,
+  "fullTestsSkipped": 5,
+  "targetedStaticAnalysis": "No issues found",
+  "fullStaticAnalysis": "10 existing warnings/info; no compile errors",
+  "newPlaybackTests": 6,
+  "productionDartChanges": [],
+  "preservedHlsProxyStartupSeconds": 15,
+  "preservedWindowsExtensionlessHlsProbe": true,
+  "catpawNodeRuntimeTestsEnabled": true,
+  "nativeWindowsPythonBridgeTested": false,
+  "nativeIosBuildTested": false,
+  "remoteGithubActionsRun": false,
+  "patchFiles": [
+    "CHANGELOG-1.1.13.md",
+    "FIX-1.1.13-CI.md",
+    "pubspec.yaml",
+    "test/video_playback_test.dart",
+    "validation/ci-playback-after.log",
+    "validation/ci-playback-analyze.log",
+    "validation/ci-playback-before.log",
+    "validation/ci-playback-full.log",
+    "validation/ci-playback-package.json",
+    "validation/ci-playback-targeted-analyze.log"
+  ]
+}

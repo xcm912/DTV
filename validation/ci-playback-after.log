@@ -1,0 +1,60 @@
+00:00 +0: loading D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart
+00:00 +0: iDuanJu pinch switches fit and fullscreen retains one player
+00:01 +1: all picture modes affect inline and fullscreen without reopening or seeking
+00:01 +2: general playback exposes aspect choices and media information in settings
+00:01 +3: portrait video keeps its display ratio (detail page: true)
+00:02 +4: portrait video keeps its display ratio (detail page: false)
+00:02 +5: a stalled Windows HLS proxy uses the filtering budget before falling back
+00:02 +6: slow CMS filtering keeps the filtered route through startup
+00:02 +7: a stalled CMS start tries the same episode on the standby line
+00:03 +8: CMS failure never sends a Liangzi share page to the decoder
+EchoVideoPlayer error: PlatformException(VideoError, HTTP 404, null, null)
+00:03 +9: a decoder warning preserves metadata when native playback advances
+00:03 +10: a stopped decoder shows retry after the recovery window
+00:03 +11: a delayed backward seek recovers from a transient decoder error
+00:03 +12: dragging the progress bar sends one seek on release
+00:03 +13: HLS reopens the filtered stream at the last position after a stall
+00:03 +14: resume seeks after the native player has started
+00:03 +15: slow resume has its own budget after playlist initialization
+00:03 +16: intro skip submits one request while a native seek is pending
+🛡️ 已跳过片头: 10s
+00:04 +17: resume target alone does not recover a stalled decoder
+00:04 +18: failed resume cannot reopen repeatedly from its optimistic position
+00:04 +19: closing an unstarted resume cannot overwrite history with zero
+00:04 +20: silent VOD stalls show retry while a paused player can wait
+00:04 +21: iOS retries the detected redirect after native TVBox startup fails
+00:04 +22: iOS VOD falls back to the compatible backend with the original URL and headers
+00:04 +23: iOS CMS fallback keeps the authenticated HLS route (stalled: false)
+00:04 +24: iOS CMS fallback keeps the authenticated HLS route (stalled: true)
+00:04 +25: iOS switches 4K backend retaining fullscreen, position, speed and playing=true
+00:04 +26: iOS switches 4K backend retaining fullscreen, position, speed and playing=false
+00:05 +27: failed manual engine replacement keeps the original working player
+EchoVideoPlayer error: PlatformException(VideoError, Unsupported codec, null, null)
+00:05 +28: playback settings opens the engine picker and switches a supported video
+00:05 +29: manual iOS backend selection preserves CMS ad filtering and can return to system
+00:05 +30: Windows retries the same extensionless TVBox URL with an HLS hint when filtering is disabled
+00:05 +31: Windows can play an alternate TVBox URL after the first fails
+EchoVideoPlayer error: PlatformException(VideoError, HTTP 403, null, null)
+00:05 +32: iOS VOD starts when the stored resume position cannot be applied
+00:05 +33: iOS opens signed TVBox streams directly with the spider headers
+00:06 +34: extensionless TVBox HLS opens directly with the discovered format when filtering is disabled
+00:06 +35: extensionless TVBox HLS is filtered on TargetPlatform.windows (redirect: false)
+00:06 +36: extensionless TVBox HLS is filtered on TargetPlatform.windows (redirect: true)
+00:06 +37: extensionless TVBox HLS is filtered on TargetPlatform.android (redirect: false)
+00:06 +38: extensionless TVBox HLS is filtered on TargetPlatform.android (redirect: true)
+00:06 +39: slow non-CMS HLS filtering keeps the proxy on TargetPlatform.windows
+00:06 +40: slow non-CMS HLS filtering keeps the proxy on TargetPlatform.iOS
+00:06 +41: Android TV OK opens the inline player fullscreen
+00:06 +42: iOS goes directly to the HLS origin when the proxy fails
+00:06 +43: iOS live fullscreen keeps its controller through rotation
+00:07 +44: rapid iOS fullscreen back presses preserve the playback route
+00:07 +45: iOS detail keeps one player through rotation and returns while native pause is pending
+00:08 +46: iOS back from a directly opened playback page returns home
+00:08 +47: episode picker changes episode inline and retains fullscreen
+00:08 +48: source episodes advance once and respect the switch on TargetPlatform.android
+00:09 +49: source episodes advance once and respect the switch on TargetPlatform.iOS
+00:09 +50: source episodes advance once and respect the switch on TargetPlatform.windows
+00:09 +51: iOS escapes a stalled HLS proxy after the filtering budget without a platform error
+00:09 +52: switching source discards the pending player and buffering can recover
+00:10 +53: Windows caption maximizes independently of video fullscreen
+00:10 +54: All tests passed!

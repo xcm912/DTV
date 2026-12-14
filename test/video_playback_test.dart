@@ -8,6 +8,7 @@ import 'package:echotv/pages/live.dart';
 import 'package:echotv/pages/play.dart';
 import 'package:echotv/pages/video_detail.dart';
 import 'package:echotv/providers/android_tv_provider.dart';
+import 'package:echotv/providers/settings_provider.dart';
 import 'package:echotv/services/ad_block_service.dart';
 import 'package:echotv/services/config_service.dart';
 import 'package:echotv/services/ios_video_backend.dart';
@@ -58,6 +59,7 @@ void main() {
     Future<TvBoxPlayback?> Function(Uri)? playbackFallback,
     double? initialPosition,
     bool cms = false,
+    bool? adBlocking,
     SkipConfig? skipConfig,
     Function(Duration position, Duration duration, {bool isFinal})? onProgress,
     IduanJuVideoSettings? enhanced,
@@ -71,6 +73,8 @@ void main() {
       ProviderScope(
         overrides: [
           adBlockServiceProvider.overrideWith(_TestAdBlockService.new),
+          if (adBlocking != null)
+            adBlockEnabledProvider.overrideWith(() => _TestAdBlockEnabled(adBlocking)),
           androidTvProvider.overrideWith((ref) => androidTv),
           if (extensionlessTvBoxHls)
             livePlaybackServiceProvider.overrideWithValue(mediaProbe ?? _TvBoxHlsProbe()),
@@ -227,17 +231,25 @@ void main() {
     });
   }
 
-  testWidgets('a stalled Windows HLS proxy falls back before the long origin timeout', (tester) async {
+  testWidgets('a stalled Windows HLS proxy uses the filtering budget before falling back', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     const url = 'https://fixture.test/start.m3u8';
     await showPlayer(tester, url);
     expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 14));
+    expect(video.sources, hasLength(1));
+    await tester.pump(const Duration(seconds: 1));
     expect(video.sources.last.uri, url);
+    expect(video.sources, hasLength(2));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(video.disposed, contains(0));
+    expect(video.sources.last.httpHeaders['referer'], 'https://example.test/player');
     video.ready(1);
     await tester.pump();
     expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
+    expect(tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
+        .adBlockingStatus, '已回退到原始线路，广告可能保留');
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });
@@ -715,14 +727,15 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('Windows retries the same extensionless TVBox URL with an HLS hint', (tester) async {
+  testWidgets('Windows retries the same extensionless TVBox URL with an HLS hint when filtering is disabled', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     const address = 'https://fixture.test/watch?token=sample';
     final probe = _TvBoxHlsProbe();
     await showPlayer(tester, address, extensionlessTvBoxHls: true, mediaProbe: probe,
-      sourceHeaders: {'Referer': 'https://fixture.test/entry'});
+      sourceHeaders: {'Referer': 'https://fixture.test/entry'}, adBlocking: false);
     expect(video.sources.single.formatHint, isNull);
+    expect(probe.requests, isEmpty);
     video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'Media format unknown'));
     await tester.pump();
     expect(probe.requests.single.toString(), address);
@@ -790,9 +803,11 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('extensionless TVBox HLS uses the discovered format and source headers', (tester) async {
+  testWidgets('extensionless TVBox HLS opens directly with the discovered format when filtering is disabled', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     const url = 'http://127.0.0.1:7000/proxy/token?type=m3u8';
-    await showPlayer(tester, url, extensionlessTvBoxHls: true);
+    await showPlayer(tester, url, extensionlessTvBoxHls: true, adBlocking: false);
     final source = video.sources.single;
     expect(source.uri, url);
     expect(source.formatHint, VideoFormat.hls);
@@ -800,7 +815,64 @@ void main() {
     video.ready(0);
     await tester.pump();
     await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
   });
+
+  for (final platform in [TargetPlatform.windows, TargetPlatform.android]) {
+    for (final redirect in [false, true]) {
+      testWidgets('extensionless TVBox HLS is filtered on $platform (redirect: $redirect)', (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        const url = 'https://fixture.test/watch?token=sample';
+        final target = Uri.parse(redirect ? 'https://cdn.test/stream' : url);
+        final probe = _TvBoxHlsProbe(target);
+        await showPlayer(tester, url, extensionlessTvBoxHls: true,
+          mediaProbe: probe, adBlocking: true, sourceHeaders: const {
+            'Referer': 'https://fixture.test/entry',
+            'User-Agent': 'TVBox fixture',
+            'Cookie': 'session=fixture',
+            'Authorization': 'Bearer fixture',
+          });
+        expect(probe.requests.single.toString(), url);
+        expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+        expect(video.sources.single.formatHint, VideoFormat.hls);
+        expect(video.sources.single.httpHeaders, isEmpty);
+        final service = ProviderScope.containerOf(tester.element(find.byType(EchoVideoPlayer)))
+            .read(adBlockServiceProvider) as _TestAdBlockService;
+        expect(service.requests.single.url, target.toString());
+        expect(service.requests.single.headers, {
+          'referer': 'https://fixture.test/entry',
+          'user-agent': 'TVBox fixture',
+          if (!redirect) 'cookie': 'session=fixture',
+          if (!redirect) 'authorization': 'Bearer fixture',
+        });
+        video.ready(0);
+        await tester.pump();
+        expect(video.played, {0});
+        expect(tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
+            .adBlockingStatus, '正在使用 HLS 播放代理');
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+  }
+
+  for (final platform in [TargetPlatform.windows, TargetPlatform.iOS]) {
+    testWidgets('slow non-CMS HLS filtering keeps the proxy on $platform', (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await showPlayer(tester, 'https://fixture.test/slow.m3u8', adBlocking: true);
+      await tester.pump(const Duration(seconds: 10));
+      expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+      video.ready(0);
+      await tester.pump();
+      expect(video.played, {0});
+      expect(tester.widget<ZenVideoControls>(find.byType(ZenVideoControls))
+          .adBlockingStatus, '正在使用 HLS 播放代理');
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 
   testWidgets('Android TV OK opens the inline player fullscreen', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -1153,18 +1225,23 @@ void main() {
   }
 
   testWidgets(
-    'iOS escapes a stalled HLS proxy without waiting for a platform error',
+    'iOS escapes a stalled HLS proxy after the filtering budget without a platform error',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       const origin = 'https://example.test/master.m3u8';
       await showPlayer(tester, origin);
       expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
-      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 14));
+      expect(video.sources, hasLength(1));
+      await tester.pump(const Duration(seconds: 1));
       expect(video.sources.map((item) => item.uri), [
         'http://127.0.0.1:1234/proxy/index.m3u8',
         origin,
       ]);
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      expect(video.disposed, contains(0));
+      expect(video.sources.last.httpHeaders['referer'], 'https://example.test/player');
       video.ready(1);
       await tester.pump();
       expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
@@ -1325,6 +1402,14 @@ class _TestAdBlockService extends AdBlockService {
     requests.add((url: originalUrl, headers: headers));
     return 'http://127.0.0.1:1234/proxy/index.m3u8';
   }
+}
+
+class _TestAdBlockEnabled extends AdBlockEnabledModel {
+  _TestAdBlockEnabled(this.enabled);
+  final bool enabled;
+
+  @override
+  bool build() => enabled;
 }
 
 class _TvBoxHlsProbe extends LivePlaybackService {

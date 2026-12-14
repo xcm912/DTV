@@ -1,0 +1,166 @@
+Downloading Gradle Wrapper...                                      499ms
+00:00 +0: loading D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart
+00:00 +0: iDuanJu pinch switches fit and fullscreen retains one player
+00:01 +1: all picture modes affect inline and fullscreen without reopening or seeking
+00:01 +2: general playback exposes aspect choices and media information in settings
+00:02 +3: portrait video keeps its display ratio (detail page: true)
+00:02 +4: portrait video keeps its display ratio (detail page: false)
+00:02 +5: a stalled Windows HLS proxy falls back before the long origin timeout
+══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞════════════════════════════════════════════════════
+The following TestFailure was thrown running a test:
+Expected: 'https://fixture.test/start.m3u8'
+  Actual: 'http://127.0.0.1:1234/proxy/index.m3u8'
+   Which: is different.
+          Expected: https://fixtur ...
+            Actual: http://127.0.0 ...
+                        ^
+           Differ at offset 4
+
+When the exception was thrown, this was the stack:
+#4      main.<anonymous closure> (file:///D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart:237:5)
+<asynchronous suspension>
+#5      testWidgets.<anonymous closure>.<anonymous closure> (package:flutter_test/src/widget_tester.dart:192:15)
+<asynchronous suspension>
+#6      TestWidgetsFlutterBinding._runTestBody (package:flutter_test/src/binding.dart:1682:5)
+<asynchronous suspension>
+<asynchronous suspension>
+(elided one frame from package:stack_trace)
+
+This was caught by the test expectation on the following line:
+  file:///D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart line 237
+The test description was:
+  a stalled Windows HLS proxy falls back before the long origin timeout
+════════════════════════════════════════════════════════════════════════════════════════════════════
+00:02 +5 -1: a stalled Windows HLS proxy falls back before the long origin timeout [E]
+  Test failed. See exception logs above.
+  The test description was: a stalled Windows HLS proxy falls back before the long origin timeout
+  
+00:02 +5 -1: slow CMS filtering keeps the filtered route through startup
+00:02 +6 -1: a stalled CMS start tries the same episode on the standby line
+00:03 +7 -1: CMS failure never sends a Liangzi share page to the decoder
+EchoVideoPlayer error: PlatformException(VideoError, HTTP 404, null, null)
+00:03 +8 -1: a decoder warning preserves metadata when native playback advances
+00:03 +9 -1: a stopped decoder shows retry after the recovery window
+00:03 +10 -1: a delayed backward seek recovers from a transient decoder error
+00:03 +11 -1: dragging the progress bar sends one seek on release
+00:03 +12 -1: HLS reopens the filtered stream at the last position after a stall
+00:03 +13 -1: resume seeks after the native player has started
+00:03 +14 -1: slow resume has its own budget after playlist initialization
+00:03 +15 -1: intro skip submits one request while a native seek is pending
+🛡️ 已跳过片头: 10s
+00:03 +16 -1: resume target alone does not recover a stalled decoder
+00:03 +17 -1: failed resume cannot reopen repeatedly from its optimistic position
+00:03 +18 -1: closing an unstarted resume cannot overwrite history with zero
+00:04 +19 -1: silent VOD stalls show retry while a paused player can wait
+00:04 +20 -1: iOS retries the detected redirect after native TVBox startup fails
+00:04 +21 -1: iOS VOD falls back to the compatible backend with the original URL and headers
+00:04 +22 -1: iOS CMS fallback keeps the authenticated HLS route (stalled: false)
+00:04 +23 -1: iOS CMS fallback keeps the authenticated HLS route (stalled: true)
+00:04 +24 -1: iOS switches 4K backend retaining fullscreen, position, speed and playing=true
+00:04 +25 -1: iOS switches 4K backend retaining fullscreen, position, speed and playing=false
+00:04 +26 -1: failed manual engine replacement keeps the original working player
+EchoVideoPlayer error: PlatformException(VideoError, Unsupported codec, null, null)
+00:04 +27 -1: playback settings opens the engine picker and switches a supported video
+00:05 +28 -1: manual iOS backend selection preserves CMS ad filtering and can return to system
+00:05 +29 -1: Windows retries the same extensionless TVBox URL with an HLS hint
+══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞════════════════════════════════════════════════════
+The following TestFailure was thrown running a test:
+Expected: null
+  Actual: VideoFormat:<VideoFormat.hls>
+
+When the exception was thrown, this was the stack:
+#4      main.<anonymous closure> (file:///D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart:725:5)
+<asynchronous suspension>
+#5      testWidgets.<anonymous closure>.<anonymous closure> (package:flutter_test/src/widget_tester.dart:192:15)
+<asynchronous suspension>
+#6      TestWidgetsFlutterBinding._runTestBody (package:flutter_test/src/binding.dart:1682:5)
+<asynchronous suspension>
+<asynchronous suspension>
+(elided one frame from package:stack_trace)
+
+This was caught by the test expectation on the following line:
+  file:///D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart line 725
+The test description was:
+  Windows retries the same extensionless TVBox URL with an HLS hint
+════════════════════════════════════════════════════════════════════════════════════════════════════
+00:05 +29 -2: Windows retries the same extensionless TVBox URL with an HLS hint [E]
+  Test failed. See exception logs above.
+  The test description was: Windows retries the same extensionless TVBox URL with an HLS hint
+  
+00:05 +29 -2: Windows can play an alternate TVBox URL after the first fails
+EchoVideoPlayer error: PlatformException(VideoError, HTTP 403, null, null)
+00:05 +30 -2: iOS VOD starts when the stored resume position cannot be applied
+00:05 +31 -2: iOS opens signed TVBox streams directly with the spider headers
+00:05 +32 -2: extensionless TVBox HLS uses the discovered format and source headers
+══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞════════════════════════════════════════════════════
+The following TestFailure was thrown running a test:
+Expected: 'http://127.0.0.1:7000/proxy/token?type=m3u8'
+  Actual: 'http://127.0.0.1:1234/proxy/index.m3u8'
+   Which: is different.
+          Expected: ... 127.0.0.1:7000/proxy ...
+            Actual: ... 127.0.0.1:1234/proxy ...
+                                  ^
+           Differ at offset 17
+
+When the exception was thrown, this was the stack:
+#4      main.<anonymous closure> (file:///D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart:797:5)
+<asynchronous suspension>
+#5      testWidgets.<anonymous closure>.<anonymous closure> (package:flutter_test/src/widget_tester.dart:192:15)
+<asynchronous suspension>
+#6      TestWidgetsFlutterBinding._runTestBody (package:flutter_test/src/binding.dart:1682:5)
+<asynchronous suspension>
+<asynchronous suspension>
+(elided one frame from package:stack_trace)
+
+This was caught by the test expectation on the following line:
+  file:///D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart line 797
+The test description was:
+  extensionless TVBox HLS uses the discovered format and source headers
+════════════════════════════════════════════════════════════════════════════════════════════════════
+00:05 +32 -3: extensionless TVBox HLS uses the discovered format and source headers [E]
+  Test failed. See exception logs above.
+  The test description was: extensionless TVBox HLS uses the discovered format and source headers
+  
+00:05 +32 -3: Android TV OK opens the inline player fullscreen
+00:05 +33 -3: iOS goes directly to the HLS origin when the proxy fails
+00:05 +34 -3: iOS live fullscreen keeps its controller through rotation
+00:05 +35 -3: rapid iOS fullscreen back presses preserve the playback route
+00:06 +36 -3: iOS detail keeps one player through rotation and returns while native pause is pending
+00:06 +37 -3: iOS back from a directly opened playback page returns home
+00:06 +38 -3: episode picker changes episode inline and retains fullscreen
+00:06 +39 -3: source episodes advance once and respect the switch on TargetPlatform.android
+00:07 +40 -3: source episodes advance once and respect the switch on TargetPlatform.iOS
+00:07 +41 -3: source episodes advance once and respect the switch on TargetPlatform.windows
+00:07 +42 -3: iOS escapes a stalled HLS proxy without waiting for a platform error
+══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞════════════════════════════════════════════════════
+The following TestFailure was thrown running a test:
+Expected: ['http://127.0.0.1:1234/proxy/index.m3u8', 'https://example.test/master.m3u8']
+  Actual: MappedListIterable<DataSource, String?>:[
+            'http://127.0.0.1:1234/proxy/index.m3u8'
+          ]
+   Which: at location [1] is MappedListIterable<DataSource, String?>:[
+            'http://127.0.0.1:1234/proxy/index.m3u8'
+          ] which shorter than expected
+
+When the exception was thrown, this was the stack:
+#4      main.<anonymous closure> (file:///D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart:1164:7)
+<asynchronous suspension>
+#5      testWidgets.<anonymous closure>.<anonymous closure> (package:flutter_test/src/widget_tester.dart:192:15)
+<asynchronous suspension>
+#6      TestWidgetsFlutterBinding._runTestBody (package:flutter_test/src/binding.dart:1682:5)
+<asynchronous suspension>
+<asynchronous suspension>
+(elided one frame from package:stack_trace)
+
+This was caught by the test expectation on the following line:
+  file:///D:/code-ai/EchoTV/DTV-1.1.6-source/test/video_playback_test.dart line 1164
+The test description was:
+  iOS escapes a stalled HLS proxy without waiting for a platform error
+════════════════════════════════════════════════════════════════════════════════════════════════════
+00:07 +42 -4: iOS escapes a stalled HLS proxy without waiting for a platform error [E]
+  Test failed. See exception logs above.
+  The test description was: iOS escapes a stalled HLS proxy without waiting for a platform error
+  
+00:07 +42 -4: switching source discards the pending player and buffering can recover
+00:07 +43 -4: Windows caption maximizes independently of video fullscreen
+00:07 +44 -4: Some tests failed.
