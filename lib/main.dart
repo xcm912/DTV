@@ -108,8 +108,9 @@ Future<void> _initializeWindowsAfterFrame(ProviderContainer container) async {
     await windowManager.ensureInitialized();
     final windowOptions = WindowOptions(
       minimumSize: const Size(1000, 700),
-      size: const Size(1280, 720),
-      center: true,
+      // Initial size and centering are done by the native runner after
+      // clamping to the monitor work area. Passing size/center here would
+      // undo that clamp on smaller displays.
       // window_manager maps Colors.transparent to an undocumented Windows
       // transparent-composition mode. That mode can leave a transparent window
       // that still intercepts every mouse click over the desktop.

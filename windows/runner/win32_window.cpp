@@ -150,6 +150,44 @@ bool Win32Window::Create(const std::wstring& title,
   return OnCreate();
 }
 
+bool Win32Window::CreateCentered(const std::wstring& title, const Size& size) {
+  Destroy();
+
+  POINT cursor = {0, 0};
+  ::GetCursorPos(&cursor);
+  HMONITOR monitor = ::MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO monitor_info{};
+  monitor_info.cbSize = sizeof(monitor_info);
+  if (monitor == nullptr || !::GetMonitorInfo(monitor, &monitor_info)) {
+    return Create(title, Point(10, 10), size);
+  }
+
+  const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+  const double scale_factor = dpi / 96.0;
+  const int work_width = monitor_info.rcWork.right - monitor_info.rcWork.left;
+  const int work_height = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+  const int desired_width = Scale(size.width, scale_factor);
+  const int desired_height = Scale(size.height, scale_factor);
+  const int window_width =
+      desired_width < work_width ? desired_width : work_width;
+  const int window_height =
+      desired_height < work_height ? desired_height : work_height;
+  const int x = monitor_info.rcWork.left + (work_width - window_width) / 2;
+  const int y = monitor_info.rcWork.top + (work_height - window_height) / 2;
+
+  const wchar_t* window_class =
+      WindowClassRegistrar::GetInstance()->GetWindowClass();
+  HWND window = CreateWindow(
+      window_class, title.c_str(), WS_OVERLAPPEDWINDOW, x, y, window_width,
+      window_height, nullptr, nullptr, GetModuleHandle(nullptr), this);
+  if (!window) {
+    return false;
+  }
+
+  UpdateTheme(window);
+  return OnCreate();
+}
+
 bool Win32Window::Show() {
   if (window_handle_ == nullptr) {
     return false;
