@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,15 +29,26 @@ import 'widgets/zen_ui.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isIOS) IosVideoBackend.initialize();
+
   if (Platform.isWindows) {
     WindowsVideoBackend.initialize();
-    final executable =
-        Uri.file(Platform.resolvedExecutable, windows: true).pathSegments.last;
-    FlutterSingleInstance.processName =
-        executable.replaceFirst(RegExp(r'\.exe$', caseSensitive: false), '');
+    final container = ProviderContainer();
+    // The native runner shows the Windows window when Flutter produces its
+    // first frame. Keep this path free of awaits so the first frame is the
+    // real, opaque DTV UI instead of an unpainted window over the desktop.
+    runApp(
+      UncontrolledProviderScope(
+        container: container,
+        child: const EchoTVApp(),
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_initializeWindowsAfterFrame(container));
+    });
+    return;
   }
-  
-  if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
+
+  if (Platform.isMacOS || Platform.isLinux) {
     // windowManager.ensureInitialized() MUST be called before isFirstInstance()
     // so that the secondary instance's window is hidden immediately on startup,
     // preventing the ghost transparent window in the top-left corner of macOS.
@@ -68,19 +80,14 @@ void main() async {
       minimumSize: const Size(1000, 700),
       size: const Size(1280, 720),
       center: true,
-      backgroundColor: Platform.isWindows ? null : Colors.transparent,
+      backgroundColor: Colors.transparent,
       skipTaskbar: false,
       titleBarStyle: TitleBarStyle.hidden,
     );
-    if (Platform.isWindows) {
-      // The runner shows the window on the first frame.
-      await windowManager.waitUntilReadyToShow(windowOptions);
-    } else {
-      windowManager.waitUntilReadyToShow(windowOptions, () async {
-        await windowManager.show();
-        await windowManager.focus();
-      });
-    }
+    windowManager.waitUntilReadyToShow(windowOptions, () async {
+      await windowManager.show();
+      await windowManager.focus();
+    });
   }
 
   final container = ProviderContainer();
@@ -93,6 +100,44 @@ void main() async {
       child: const EchoTVApp(),
     ),
   );
+}
+
+Future<void> _initializeWindowsAfterFrame(ProviderContainer container) async {
+  final adBlock = container.read(adBlockServiceProvider).init();
+  try {
+    await windowManager.ensureInitialized();
+    final windowOptions = WindowOptions(
+      minimumSize: const Size(1000, 700),
+      size: const Size(1280, 720),
+      center: true,
+      // window_manager maps Colors.transparent to an undocumented Windows
+      // transparent-composition mode. That mode can leave a transparent window
+      // that still intercepts every mouse click over the desktop.
+      backgroundColor: null,
+      skipTaskbar: false,
+      titleBarStyle: TitleBarStyle.hidden,
+    );
+    // This runs only after the first real Flutter frame. Even if one of the
+    // plugin calls below is slow or fails, no blank input-blocking window is
+    // exposed over the desktop.
+    await windowManager.waitUntilReadyToShow(windowOptions);
+    if (!await windowManager.isVisible()) {
+      await windowManager.show();
+    }
+    await windowManager.focus();
+  } catch (error) {
+    debugPrint('Windows window initialization failed: $error');
+    try {
+      if (!await windowManager.isVisible()) {
+        await windowManager.show();
+      }
+      await windowManager.focus();
+    } catch (_) {}
+  } finally {
+    try {
+      await adBlock;
+    } catch (_) {}
+  }
 }
 
 class EchoTVApp extends ConsumerStatefulWidget {

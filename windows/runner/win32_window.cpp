@@ -3,6 +3,7 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
+#include "dtv_window_messages.h"
 #include "resource.h"
 
 namespace {
@@ -150,12 +151,23 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
-  ShowWindow(window_handle_, SW_SHOWNORMAL);
-  // A launcher can override the first ShowWindow call with SW_HIDE.
-  if (!IsWindowVisible(window_handle_)) {
-    ShowWindow(window_handle_, SW_SHOWNOACTIVATE);
+  if (window_handle_ == nullptr) {
+    return false;
   }
-  return IsWindowVisible(window_handle_) != FALSE;
+  ::ShowWindow(window_handle_, SW_SHOWNORMAL);
+  // A launcher can override the first ShowWindow call with SW_HIDE. Retry
+  // with SW_SHOW so the real app window is shown and activated instead of
+  // remaining an unpainted, unresponsive window over the desktop.
+  if (!::IsWindowVisible(window_handle_)) {
+    ::ShowWindow(window_handle_, SW_SHOW);
+  }
+  if (!::IsWindowVisible(window_handle_)) {
+    return false;
+  }
+  ::SetWindowPos(window_handle_, HWND_TOP, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+  ::SetForegroundWindow(window_handle_);
+  return true;
 }
 
 // static
@@ -192,6 +204,21 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       return 0;
 
+    case kDtvActivateInstanceMessage: {
+      // A second launch asks this process to restore and focus its window.
+      // Do not expose the window before Flutter rendered its first frame.
+      if (::GetPropW(hwnd, L"DTV_FIRST_FRAME") != nullptr) {
+        if (::IsIconic(hwnd)) {
+          ::ShowWindow(hwnd, SW_RESTORE);
+        } else {
+          ::ShowWindow(hwnd, SW_SHOW);
+        }
+        ::SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        ::SetForegroundWindow(hwnd);
+      }
+      return 0;
+    }
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
       LONG newWidth = newRectSize->right - newRectSize->left;

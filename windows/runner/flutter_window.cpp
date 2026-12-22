@@ -28,7 +28,11 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
+  flutter_controller_->engine()->SetNextFrameCallback([this]() {
+    HWND handle = this->GetHandle();
+    if (handle != nullptr) {
+      ::SetPropW(handle, L"DTV_FIRST_FRAME", reinterpret_cast<HANDLE>(this));
+    }
     this->Show();
   });
 

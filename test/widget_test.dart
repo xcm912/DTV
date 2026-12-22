@@ -84,6 +84,11 @@ void main() {
     expect(focused('首页'), isTrue);
 
     if (Platform.isWindows) {
+      expect(windowCalls, contains('ensureInitialized'));
+      expect(
+        windowCalls.indexOf('isMaximized'),
+        greaterThan(windowCalls.indexOf('ensureInitialized')),
+      );
       await messenger.handlePlatformMessage(
         windowChannel.name,
         const StandardMethodCodec().encodeMethodCall(

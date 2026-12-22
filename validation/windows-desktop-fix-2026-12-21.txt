@@ -1,0 +1,8 @@
+PowerShell verify_windows_minimize.ps1 syntax: PASS
+PowerShell C# Win32 declarations compile: PASS
+Dart analyze (main.dart, windows_fullscreen.dart, widget_test.dart): No issues found!
+Flutter full regression: 290 passed, 5 skipped (validation/windows-desktop-full-regression.log)
+Analyze log: validation/windows-desktop-analyze.log
+
+Native Windows runner build: NOT RUN locally (no MSVC toolchain / DTV.exe)
+Windows executable desktop grid hit-test: runs in the Windows build workflow via scripts/verify_windows_minimize.ps1

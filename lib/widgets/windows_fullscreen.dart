@@ -53,7 +53,9 @@ class _WindowsFullscreenFrameState extends State<WindowsFullscreenFrame>
   void initState() {
     super.initState();
     windowManager.addListener(this);
-    unawaited(_refreshMaximized());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refreshMaximized());
+    });
   }
 
   @override
@@ -64,6 +66,7 @@ class _WindowsFullscreenFrameState extends State<WindowsFullscreenFrame>
 
   Future<void> _refreshMaximized() async {
     try {
+      await windowManager.ensureInitialized();
       final maximized = await windowManager.isMaximized();
       if (mounted) _setMaximized(maximized);
     } on PlatformException catch (error) {
@@ -89,6 +92,7 @@ class _WindowsFullscreenFrameState extends State<WindowsFullscreenFrame>
 
   Future<void> _toggleMaximized() async {
     try {
+      await windowManager.ensureInitialized();
       if (await windowManager.isMaximized()) {
         await windowManager.unmaximize();
       } else {
