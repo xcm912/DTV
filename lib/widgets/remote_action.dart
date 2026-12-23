@@ -1,6 +1,83 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+/// Directional focus policy for TV: the target is the visually nearest
+/// operable element in that direction, scored by distance along the
+/// direction plus a weighted perpendicular offset. Flutter's default
+/// band algorithm prefers anything in the same horizontal/vertical band
+/// no matter how far away (e.g. pressing right from the sidebar landed
+/// on the far-right "清空" header button instead of the first history
+/// card below it). Small controls nested inside the focused card (its
+/// delete button) are penalised so horizontal movement reaches the next
+/// card, while they stay reachable with up/down.
+class GeometricDirectionalTraversalPolicy extends ReadingOrderTraversalPolicy {
+  GeometricDirectionalTraversalPolicy({super.requestFocusCallback});
+
+  static FocusNode? geometricTarget(
+    Iterable<FocusNode> candidates,
+    Rect from,
+    TraversalDirection direction, {
+    double topBias = 0,
+  }) {
+    FocusNode? best;
+    var bestScore = double.infinity;
+    for (final node in candidates) {
+      if (node is FocusScopeNode ||
+          !node.canRequestFocus ||
+          node.skipTraversal ||
+          node.context?.findRenderObject()?.attached != true) {
+        continue;
+      }
+      final rect = node.rect;
+      if (rect.isEmpty || !rect.center.isFinite) continue;
+      final dx = rect.center.dx - from.center.dx;
+      final dy = rect.center.dy - from.center.dy;
+      final (primary, perpendicular) = switch (direction) {
+        TraversalDirection.right => (dx, dy.abs()),
+        TraversalDirection.left => (-dx, dy.abs()),
+        TraversalDirection.down => (dy, dx.abs()),
+        TraversalDirection.up => (-dy, dx.abs()),
+      };
+      if (primary <= 1) continue;
+      var score = primary + perpendicular * 2.5 + rect.top * topBias;
+      // A control nested inside (or containing) the focused element is
+      // not the "next" element in a direction unless nothing else is.
+      if (from.contains(rect.center) || rect.contains(from.center)) {
+        score += 1000;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = node;
+      }
+    }
+    return best;
+  }
+
+  @override
+  bool inDirection(FocusNode currentNode, TraversalDirection direction) {
+    final scope = currentNode.nearestScope;
+    final focused = scope?.focusedChild;
+    if (scope == null || focused == null || focused is FocusScopeNode) {
+      return super.inDirection(currentNode, direction);
+    }
+    final target = geometricTarget(
+      scope.traversalDescendants.where((node) => node != focused),
+      focused.rect,
+      direction,
+    );
+    if (target == null) return false;
+    requestFocusCallback(
+      target,
+      alignmentPolicy:
+          direction == TraversalDirection.up ||
+              direction == TraversalDirection.left
+          ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+          : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+    );
+    return true;
+  }
+}
+
 class RemoteAction extends StatefulWidget {
   /// Focus ring color. The theme primary is black/white monochrome, so a
   /// primary/onSurface ring disappears on selected sidebar items, primary
@@ -44,8 +121,10 @@ class _RemoteActionState extends State<RemoteAction> {
         });
       },
       shortcuts: const {
-        SingleActivator(LogicalKeyboardKey.select, includeRepeats: false): ActivateIntent(),
-        SingleActivator(LogicalKeyboardKey.enter, includeRepeats: false): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.select, includeRepeats: false):
+            ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.enter, includeRepeats: false):
+            ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
       },
       actions: {
