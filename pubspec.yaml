@@ -2,7 +2,7 @@ name: echotv
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.1.15+45
+version: 1.1.16+46
 
 environment:
   sdk: ^3.8.1
@@ -52,6 +52,7 @@ dependencies:
   html: ^0.15.6
   ffi: ^2.1.5
   archive: 4.0.7
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:
