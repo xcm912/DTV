@@ -15,6 +15,8 @@ import '../services/web_source_service.dart';
 import '../models/site.dart';
 import '../models/movie.dart';
 import '../widgets/zen_ui.dart';
+import '../widgets/remote_action.dart';
+import '../providers/android_tv_provider.dart';
 import '../widgets/hiker_cover.dart';
 import '../providers/settings_provider.dart';
 import 'video_detail.dart';
@@ -30,6 +32,8 @@ class SearchPage extends ConsumerStatefulWidget {
 class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode();
+  final FocusNode _firstResultFocus = FocusNode(debugLabel: 'first search result');
+  bool _pendingFirstResultFocus = false;
   
   List<VideoDetail> _results = [];
   Map<String, List<VideoDetail>> _aggregatedResults = {};
@@ -70,6 +74,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     unawaited(_searchSubscription?.cancel());
     _controller.dispose();
     _focusNode.dispose();
+    _firstResultFocus.dispose();
     super.dispose();
   }
 
@@ -114,6 +119,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     unawaited(_searchSubscription?.cancel());
     _searchSubscription = null;
     _focusNode.unfocus();
+    // On TV, submitting search should land the remote on the first
+    // result, not bounce focus back to the sidebar.
+    _pendingFirstResultFocus =
+        isTvMode(context, ref.read(androidTvProvider).value ?? false);
     
     setState(() {
       _isLoading = true;
@@ -180,10 +189,23 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         _aggregatedResults = aggregated;
         _isLoading = false;
       });
+      if (_pendingFirstResultFocus && filteredResults.isNotEmpty) {
+        _pendingFirstResultFocus = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+            _firstResultFocus.requestFocus();
+          }
+        });
+      }
     }, onDone: () {
       if (!mounted || request != _searchRequest) return;
       _searchSubscription = null;
       if (_isLoading) setState(() => _isLoading = false);
+      if (_pendingFirstResultFocus) {
+        // No results: put focus back in the search field.
+        _pendingFirstResultFocus = false;
+        _focusNode.requestFocus();
+      }
     });
   }
 
@@ -225,7 +247,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     ref.listen(webSourcesProvider, refresh<WebSource>);
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
-    final isPC = screenWidth > 800;
+    final isPC = screenWidth > 800 ||
+        isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     final horizontalPadding = isPC ? 48.0 : 24.0;
     
     // 监听设置状态
@@ -327,7 +350,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           (context, index) {
             final group = entries[index];
             final representative = group.first;
-            return _buildMovieCard(representative, badge: '${VideoResultGrouping.bySource(group).length} 源', group: group);
+            return _buildMovieCard(representative, badge: '${VideoResultGrouping.bySource(group).length} 源', group: group,
+                focusNode: index == 0 ? _firstResultFocus : null);
           },
           childCount: entries.length,
         ),
@@ -341,6 +365,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final sources = VideoResultGrouping.bySource(results).values.toList()
       ..sort((a, b) => a.first.sourceName.compareTo(b.first.sourceName));
 
+    var isFirstGroup = true;
     for (final videos in sources) {
       final source = videos.first.sourceName;
       final items = VideoResultGrouping.byTitle(videos).values.toList();
@@ -393,12 +418,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
             delegate: SliverChildBuilderDelegate(
               (context, index) => _buildMovieCard(items[index].first, group: items[index],
-                  badge: items[index].length > 1 ? '${items[index].length} 个版本' : null),
+                  badge: items[index].length > 1 ? '${items[index].length} 个版本' : null,
+                  focusNode: isFirstGroup && index == 0 ? _firstResultFocus : null),
               childCount: items.length,
             ),
           ),
         ),
       );
+      isFirstGroup = false;
     }
     return widgets;
   }
@@ -424,6 +451,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             child: TextField(
               controller: _controller,
               focusNode: _focusNode,
+              textInputAction: TextInputAction.search,
               onSubmitted: (val) => _handleSearch(),
               style: const TextStyle(fontSize: 15, decoration: TextDecoration.none),
               decoration: InputDecoration(
@@ -436,16 +464,23 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           ),
           if (_controller.text.isNotEmpty)
-            MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                onTap: () {
-                  _controller.clear();
-                  setState(() => _isSearching = false);
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Icon(LucideIcons.xCircle, size: 16, color: theme.colorScheme.secondary.withValues(alpha: 0.6)),
+            RemoteAction(
+              onActivate: () {
+                _controller.clear();
+                setState(() => _isSearching = false);
+                _focusNode.requestFocus();
+              },
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () {
+                    _controller.clear();
+                    setState(() => _isSearching = false);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Icon(LucideIcons.xCircle, size: 16, color: theme.colorScheme.secondary.withValues(alpha: 0.6)),
+                  ),
                 ),
               ),
             )
@@ -493,19 +528,31 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: () => _handleSearch(text),
-              child: Text(text, style: const TextStyle(fontSize: 13)),
+          RemoteAction(
+            onActivate: () => _handleSearch(text),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: () => _handleSearch(text),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Text(text, style: const TextStyle(fontSize: 13)),
+                ),
+              ),
             ),
           ),
-          const SizedBox(width: 8),
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: () => _deleteHistory(text),
-              child: Icon(LucideIcons.x, size: 12, color: theme.colorScheme.secondary.withValues(alpha: 0.5)),
+          const SizedBox(width: 4),
+          RemoteAction(
+            onActivate: () => _deleteHistory(text),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: () => _deleteHistory(text),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(LucideIcons.x, size: 12, color: theme.colorScheme.secondary.withValues(alpha: 0.5)),
+                ),
+              ),
             ),
           ),
         ],
@@ -555,11 +602,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
   }
 
-  Widget _buildMovieCard(VideoDetail item, {String? badge, List<VideoDetail>? group}) {
+  Widget _buildMovieCard(VideoDetail item, {String? badge, List<VideoDetail>? group, FocusNode? focusNode}) {
     final subject = DoubanSubject(id: '', title: item.title, rate: '0.0', cover: item.poster, year: item.year);
     return MovieCard(
-      movie: subject, 
+      movie: subject,
       badge: badge,
+      focusNode: focusNode,
       cover: item.isHiker ? HikerCover(address: item.poster) : null,
       onTap: () => _openResult(item, group),
     );
