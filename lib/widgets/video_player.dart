@@ -806,8 +806,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       context: host,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (context) => FocusTraversalGroup(
-        policy: GeometricDirectionalTraversalPolicy(),
+      builder: (context) => TvFocusTraversalGroup(
         child: FractionallySizedBox(
         heightFactor: .72,
         child: Column(
