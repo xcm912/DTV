@@ -24,6 +24,9 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
   bool _sidebarFocusInitialized = false;
   DateTime? _lastBackAtHome;
 
+  bool get _isTv =>
+      isTvMode(context, ref.read(androidTvProvider).value ?? false);
+
   FocusNode _navItem(String path) => _navItems.putIfAbsent(
     path,
     () => FocusNode(debugLabel: 'TV navigation $path'),
@@ -131,8 +134,11 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     // reading order starts with the far-right header action, while the
     // first history card is what sits next to the sidebar.
     final focused = FocusManager.instance.primaryFocus;
+    // Geometric landing is TV-only; other platforms enter at the first
+    // focusable in reading order, as before.
     final target =
-        (focused != null &&
+        (_isTv &&
+                focused != null &&
                 focused.context?.findRenderObject()?.attached == true
             ? GeometricDirectionalTraversalPolicy.geometricTarget(
                 scope.traversalDescendants,
@@ -258,12 +264,13 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           _navItem('/settings');
         }
 
-        return FocusTraversalGroup(
-          policy: GeometricDirectionalTraversalPolicy(),
+        return TvFocusTraversalGroup(
           child: PopScope(
-          canPop: false,
+          // Layered back (tab -> home -> double-press exit) is TV remote
+          // behaviour. Windows/iOS/phone keep the platform default pop.
+          canPop: !isTv,
           onPopInvokedWithResult: (didPop, result) {
-            if (!didPop) _handleShellBack();
+            if (!didPop && isTv) _handleShellBack();
           },
           child: Scaffold(
           backgroundColor: theme.scaffoldBackgroundColor,

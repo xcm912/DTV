@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,7 @@ import 'pages/play.dart';
 import 'pages/settings.dart';
 import 'pages/search.dart';
 import 'providers/settings_provider.dart';
+import 'providers/android_tv_provider.dart';
 import 'services/ad_block_service.dart';
 import 'services/config_service.dart';
 import 'services/ios_video_backend.dart';
@@ -230,14 +232,21 @@ class _EchoTVAppState extends ConsumerState<EchoTVApp> with WindowListener, Tray
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModelProvider);
-    
+    // Blue focus/hover theme colors are TV-only (see ZenTheme).
+    final view = View.of(context);
+    final isTv = resolveTvMode(
+      nativeDetected: ref.watch(androidTvProvider).value ?? false,
+      platform: defaultTargetPlatform,
+      viewport: view.physicalSize / view.devicePixelRatio,
+    );
+
     
     return MaterialApp.router(
       title: 'DTV',
       debugShowCheckedModeBanner: false,
       locale: const Locale('zh', 'CN'),
-      theme: ZenTheme.lightTheme(),
-      darkTheme: ZenTheme.darkTheme(),
+      theme: ZenTheme.lightTheme(tvFocus: isTv),
+      darkTheme: ZenTheme.darkTheme(tvFocus: isTv),
       themeMode: themeMode,
       routerConfig: _router,
       builder: (context, child) {

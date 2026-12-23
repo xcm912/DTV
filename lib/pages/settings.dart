@@ -295,16 +295,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Widget _buildSwitchItem({required IconData icon, required String title, required bool value, required Function(bool) onChanged, bool showDivider = true}) {
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     return _buildBaseItem(
       icon: icon,
       title: title,
       showDivider: showDivider,
-      // Whole row is the single focus/tap target; the switch is
-      // display-only so remote traversal doesn't stop on a tiny thumb
-      // and a tap can't toggle twice.
-      onTap: () => onChanged(!value),
+      // TV only: whole row is the single focus/tap target and the
+      // switch is display-only so remote traversal doesn't stop on a
+      // tiny thumb. Windows/iOS/phone keep the original switch-only
+      // tap/focus target.
+      onTap: isTv ? () => onChanged(!value) : null,
       trailing: IgnorePointer(
+        ignoring: isTv,
         child: ExcludeFocus(
+          excluding: isTv,
           child: ZenSwitch(
             value: value,
             onChanged: onChanged,
@@ -977,11 +981,18 @@ class TeenageModeSettingsPage extends ConsumerWidget {
     required Function(bool) onChanged,
     bool showDivider = true,
   }) {
-    return Material(
+    return Consumer(
+      builder: (context, ref, _) {
+        final isTv = isTvMode(
+          context,
+          ref.watch(androidTvProvider).value ?? false,
+        );
+        return Material(
       color: Colors.transparent,
       child: InkWell(
-        // Whole row is the single focus/tap target (see main settings).
-        onTap: () => onChanged(!value),
+        // TV only: whole row is the single focus/tap target (see main
+        // settings). Other platforms keep the switch-only target.
+        onTap: isTv ? () => onChanged(!value) : null,
         splashColor: Colors.transparent,
         child: Column(
         children: [
@@ -998,7 +1009,9 @@ class TeenageModeSettingsPage extends ConsumerWidget {
                   ),
                 ),
                 IgnorePointer(
+                  ignoring: isTv,
                   child: ExcludeFocus(
+                    excluding: isTv,
                     child: ZenSwitch(
                       value: value,
                       onChanged: onChanged,
@@ -1018,6 +1031,8 @@ class TeenageModeSettingsPage extends ConsumerWidget {
         ],
         ),
       ),
+        );
+      },
     );
   }
 

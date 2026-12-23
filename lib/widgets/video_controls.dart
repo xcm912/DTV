@@ -681,8 +681,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       );
     }
 
-    return FocusTraversalGroup(
-      policy: GeometricDirectionalTraversalPolicy(),
+    return TvFocusTraversalGroup(
       child: Shortcuts(
         shortcuts: const {
           SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
@@ -855,7 +854,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                   child: Row(
                     children: [
                       InkWell(
-                        autofocus: true,
+                        autofocus: _isTv,
                         onTap: _closeSettingsLayer,
                         child: const Padding(
                           padding: EdgeInsets.all(4),
@@ -1314,7 +1313,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           : null,
       trailing: trailing == null
           ? null
-          : ExcludeFocus(excluding: onTap != null, child: trailing),
+          : ExcludeFocus(excluding: onTap != null && _isTv, child: trailing),
       onTap: onTap,
       dense: true,
       visualDensity: VisualDensity.compact,

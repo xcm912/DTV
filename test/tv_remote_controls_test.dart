@@ -65,8 +65,11 @@ void main() {
       () => FocusManager.instance.highlightStrategy = previousStrategy,
     );
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ZenTheme.darkTheme(),
+      ProviderScope(
+        overrides: [androidTvProvider.overrideWith((ref) => true)],
+        child: MaterialApp(
+        theme: ZenTheme.darkTheme(tvFocus: true)
+            .copyWith(platform: TargetPlatform.android),
         home: Scaffold(
           body: RemoteAction(
             focusNode: node,
@@ -78,6 +81,7 @@ void main() {
               child: const Text('首页'),
             ),
           ),
+        ),
         ),
       ),
     );
@@ -337,7 +341,10 @@ void main() {
     final fieldFocus = FocusNode();
     addTearDown(fieldFocus.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      ProviderScope(
+        overrides: [androidTvProvider.overrideWith((ref) => true)],
+        child: MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.android),
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -354,6 +361,7 @@ void main() {
               child: const Text('open'),
             ),
           ),
+        ),
         ),
       ),
     );

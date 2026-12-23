@@ -865,8 +865,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         ? (viewport.shortestSide < 600 ? 16.0 : 24.0)
         : (viewport.width > 960 ? 48.0 : 24.0);
 
-    return FocusTraversalGroup(
-      policy: GeometricDirectionalTraversalPolicy(),
+    return TvFocusTraversalGroup(
       child: ZenScaffold(
       body: Stack(
         children: [
@@ -1192,6 +1191,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   /// button below the panel; up from the top row of the content
   /// returns to the tab. Everything else uses geometric traversal.
   KeyEventResult _handlePanelKey(FocusNode node, KeyEvent event) {
+    // D-pad panel navigation is TV-only. Windows/iOS/phone keep the
+    // original behaviour: tap/swipe to switch tabs (TabBarView), and
+    // keyboard arrows use default focus traversal.
+    if (!isTvMode(context, ref.read(androidTvProvider).value ?? false)) {
+      return KeyEventResult.ignored;
+    }
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
