@@ -35,6 +35,14 @@ class HlsAdRules {
         _hlsDurationPattern(['6.033333', '3.333333', '5.766667', '2.233333']),
       ],
     ),
+    // ikun collection: inserted ads live under an ad path token on
+    // ikun CDN hosts (host fragment match covers its rotating domains).
+    HlsAdRule._(
+      'ikun资源',
+      const ['ikun'],
+      const [],
+      const [r'/(?:ads?|advert\w*|guanggao|ggad|adserver)/'],
+    ),
     HlsAdRule._(
       '鲨鱼资源',
       const ['v2024.sysybf.com'],
@@ -46,7 +54,8 @@ class HlsAdRules {
   static String _hlsDurationPattern(List<String> durations) {
     final segments = durations.map((duration) {
       final seconds = RegExp.escape(duration);
-      return '#EXTINF:$seconds,' r'[^\n]*\n[^#\n][^\n]*\n';
+      return '#EXTINF:$seconds,'
+          r'[^\n]*\n[^#\n][^\n]*\n';
     }).join();
     return r'#EXT-X-DISCONTINUITY\n'
         '$segments'
@@ -142,7 +151,11 @@ final _literalHost = RegExp(r'^[a-zA-Z0-9.-]+$');
 final _javaRegexFlags = RegExp(r'^\(\?([ims]+)\)');
 final _javaRegexLiteral = RegExp(r'\\Q([\s\S]*?)\\E');
 
-bool matchesSourceHost(String host, String pattern, {bool allowFragment = false}) {
+bool matchesSourceHost(
+  String host,
+  String pattern, {
+  bool allowFragment = false,
+}) {
   if (host.isEmpty) return false;
   if (_literalHost.hasMatch(pattern)) {
     final domain = pattern.toLowerCase();
@@ -166,7 +179,10 @@ RegExp? tryAdRegExp(
   final options = flags?.group(1) ?? '';
   final expression = pattern
       .substring(flags?.end ?? 0)
-      .replaceAllMapped(_javaRegexLiteral, (match) => RegExp.escape(match.group(1)!));
+      .replaceAllMapped(
+        _javaRegexLiteral,
+        (match) => RegExp.escape(match.group(1)!),
+      );
   try {
     return RegExp(
       wholeString ? '^(?:$expression)\$' : expression,
