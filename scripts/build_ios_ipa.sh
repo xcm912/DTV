@@ -8,13 +8,35 @@ fi
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+# Verification mode: "full" runs flutter test, the simulator smoke test and
+# XCTest before building the IPA; "fast" skips them and only builds the
+# release IPA (with artifact validation below). Release packaging defaults
+# to fast so it is not gated on simulator verification; the standalone
+# "Build DTV iOS IPA" workflow defaults to full. Override with
+# DTV_IOS_VERIFY=fast|full.
+verify="${DTV_IOS_VERIFY:-}"
+if [[ -z "$verify" ]]; then
+  if [[ "${GITHUB_WORKFLOW:-}" == 'Build DTV iOS IPA' ]]; then
+    verify=full
+  else
+    verify=fast
+  fi
+fi
+if [[ "$verify" != fast && "$verify" != full ]]; then
+  echo "DTV_IOS_VERIFY must be fast or full, got: $verify" >&2
+  exit 1
+fi
+echo "iOS build verification mode: $verify"
+
 xcodebuild -version
 flutter --version
 flutter pub get --enforce-lockfile
 python3 scripts/prepare_catpaw.py --ios
-DTV_CATPAW_TEST_RUNTIME="$PWD/ios/RunnerTests/CatPawRuntime" \
-  node --jitless --no-node-snapshot --no-experimental-fetch --test test/catpaw_runtime_test.cjs
-flutter test --no-pub
+if [[ "$verify" == full ]]; then
+  DTV_CATPAW_TEST_RUNTIME="$PWD/ios/RunnerTests/CatPawRuntime" \
+    node --jitless --no-node-snapshot --no-experimental-fetch --test test/catpaw_runtime_test.cjs
+  flutter test --no-pub
+fi
 
 # Keep the staging paths available to CocoaPods and to both Xcode builds.
 export SERIOUS_PYTHON_VERSION=3.13
@@ -54,6 +76,7 @@ if replacement not in script:
 PY
 
 bundle_id=com.hoowhoami.echotv
+if [[ "$verify" == full ]]; then
 simulator_config=$(xcrun simctl list devices available -j | python3 -c '
 import json
 import sys
@@ -132,6 +155,7 @@ fi
 xcrun simctl shutdown "$simulator_id"
 xcrun simctl delete "$simulator_id"
 trap - EXIT
+fi
 
 flutter build ios --release --no-codesign --no-pub
 
