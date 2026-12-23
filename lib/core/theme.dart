@@ -121,16 +121,17 @@ class ZenTheme {
     }
   }
 
-  static ThemeData lightTheme() {
+  static ThemeData lightTheme({bool tvFocus = false}) {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
       scaffoldBackgroundColor: lightBackground,
       primaryColor: lightAccent,
-      // Remote/keyboard focus must be visible from across the room; the
-      // monochrome primary would vanish on selected (black/white) items.
-      focusColor: accentBlue.withValues(alpha: 0.25),
-      hoverColor: accentBlue.withValues(alpha: 0.08),
+      // TV only: remote focus must be visible from across the room; the
+      // monochrome primary would vanish on selected (black/white)
+      // items. Windows/iOS/phone keep the default focus/hover colors.
+      focusColor: tvFocus ? accentBlue.withValues(alpha: 0.25) : null,
+      hoverColor: tvFocus ? accentBlue.withValues(alpha: 0.08) : null,
       cardColor: lightSurface,
       dividerColor: lightTextTertiary.withValues(alpha: 0.1),
       colorScheme: const ColorScheme.light(
@@ -175,14 +176,14 @@ class ZenTheme {
     );
   }
 
-  static ThemeData darkTheme() {
+  static ThemeData darkTheme({bool tvFocus = false}) {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       scaffoldBackgroundColor: darkBackground,
       primaryColor: darkAccent,
-      focusColor: accentBlue.withValues(alpha: 0.35),
-      hoverColor: accentBlue.withValues(alpha: 0.12),
+      focusColor: tvFocus ? accentBlue.withValues(alpha: 0.35) : null,
+      hoverColor: tvFocus ? accentBlue.withValues(alpha: 0.12) : null,
       cardColor: darkSurface,
       dividerColor: darkTextTertiary.withValues(alpha: 0.1),
       colorScheme: const ColorScheme.dark(
