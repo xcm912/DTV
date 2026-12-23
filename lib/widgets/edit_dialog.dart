@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 /// A shared edit dialog component used for both adding and editing items.
-class EditDialog extends StatelessWidget {
+class EditDialog extends StatefulWidget {
   final Widget title;
   final Widget content;
   final List<Widget> actions;
@@ -20,6 +20,37 @@ class EditDialog extends StatelessWidget {
   });
 
   @override
+  State<EditDialog> createState() => _EditDialogState();
+}
+
+class _EditDialogState extends State<EditDialog> {
+  final _scope = FocusScopeNode(debugLabel: 'EditDialog');
+
+  @override
+  void initState() {
+    super.initState();
+    // Remote users need a starting focus inside the dialog. Wait two
+    // frames so an explicit autofocus child (e.g. the terms dialog's
+    // agree button, which is not the first focusable) wins; only when
+    // nothing inside took focus do we focus the first focusable node.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _scope.focusedChild != null) return;
+        final first = _scope.traversalDescendants
+            .where((node) => node is! FocusScopeNode && node.canRequestFocus)
+            .firstOrNull;
+        first?.requestFocus();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _scope.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
@@ -33,9 +64,11 @@ class EditDialog extends StatelessWidget {
       0.0,
       screenWidth - (minHorizontalMargin * 2),
     );
-    final dialogWidth = width ?? math.min(500, maxDialogWidth);
+    final dialogWidth = widget.width ?? math.min(500, maxDialogWidth);
 
-    return Center(
+    return FocusScope(
+      node: _scope,
+      child: Center(
       child: Container(
         width: dialogWidth,
         margin: const EdgeInsets.symmetric(vertical: 24),
@@ -72,25 +105,25 @@ class EditDialog extends StatelessWidget {
                     fontWeight: FontWeight.w900,
                     letterSpacing: -0.5,
                   ),
-                  child: title,
+                  child: widget.title,
                 ),
               ),
               // 内容区
-              if (scrollContent)
+              if (widget.scrollContent)
                 Flexible(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(28),
-                    child: content,
+                    child: widget.content,
                   ),
                 )
               else
-                Padding(padding: const EdgeInsets.all(28), child: content),
+                Padding(padding: const EdgeInsets.all(28), child: widget.content),
               // 操作按钮区
               Container(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
-                  children: actions.map((action) {
+                  children: widget.actions.map((action) {
                     return Padding(
                       padding: const EdgeInsets.only(left: 8),
                       child: action,
@@ -101,6 +134,7 @@ class EditDialog extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

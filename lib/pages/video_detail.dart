@@ -24,6 +24,8 @@ import '../widgets/cover_image.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/video_player.dart';
 import '../widgets/playback_line_picker.dart';
+import '../widgets/remote_action.dart';
+import '../providers/android_tv_provider.dart';
 
 class VideoDetailPage extends ConsumerStatefulWidget {
   final DoubanSubject subject;
@@ -876,9 +878,14 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
                   padding: EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 8),
                   child: LayoutBuilder(
                     builder: (context, constraints) {
+                      final isTv = isTvMode(
+                          context, ref.watch(androidTvProvider).value ?? false);
+                      // 960-wide TV viewports sit exactly on the old
+                      // breakpoint; TV gets side-by-side from 800 up.
                       final sideBySide = isIOS
                           ? tabletLandscape && constraints.maxWidth >= 710
-                          : viewport.width > 960;
+                          : viewport.width > 960 ||
+                              (isTv && constraints.maxWidth >= 800);
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -946,7 +953,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerRight,
-          child: GestureDetector(
+          child: RemoteAction(
+            onActivate: () => setState(() => _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed),
+            child: GestureDetector(
             onTap: () => setState(() => _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed),
             child: MouseRegion(
               cursor: SystemMouseCursors.click,
@@ -962,6 +971,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
                   ],
                 ),
               ),
+            ),
             ),
           ),
         ),
@@ -1482,7 +1492,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     otherSources.sort(_compareSpeed);
     return Column(
       children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(statusText, style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6))), GestureDetector(onTap: () => _queueProbes(_availableSources, refresh: true), child: MouseRegion(cursor: SystemMouseCursors.click, child: Row(children: [Icon(LucideIcons.refreshCw, size: 12, color: theme.colorScheme.primary), const SizedBox(width: 4), Text('重新测速', style: TextStyle(fontSize: 11, color: theme.colorScheme.primary, fontWeight: FontWeight.bold))])))])),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(statusText, style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6))), RemoteAction(onActivate: () => _queueProbes(_availableSources, refresh: true), child: GestureDetector(onTap: () => _queueProbes(_availableSources, refresh: true), child: MouseRegion(cursor: SystemMouseCursors.click, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(LucideIcons.refreshCw, size: 12, color: theme.colorScheme.primary), const SizedBox(width: 4), Text('重新测速', style: TextStyle(fontSize: 11, color: theme.colorScheme.primary, fontWeight: FontWeight.bold))])))))])),
         Expanded(child: ListView(padding: const EdgeInsets.all(12), children: [if (currentSource != null) ...[_buildSourceCard(theme, currentSource, isSelected: true), if (otherSources.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8), child: Row(children: [Expanded(child: Divider(color: theme.dividerColor)), const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('优选推荐', style: TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold))), Expanded(child: Divider(color: theme.dividerColor))]))], ...otherSources.map((res) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _buildSourceCard(theme, res, isSelected: false)))]))
       ],
     );

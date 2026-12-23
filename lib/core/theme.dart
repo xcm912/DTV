@@ -127,6 +127,10 @@ class ZenTheme {
       brightness: Brightness.light,
       scaffoldBackgroundColor: lightBackground,
       primaryColor: lightAccent,
+      // Remote/keyboard focus must be visible from across the room; the
+      // monochrome primary would vanish on selected (black/white) items.
+      focusColor: accentBlue.withValues(alpha: 0.25),
+      hoverColor: accentBlue.withValues(alpha: 0.08),
       cardColor: lightSurface,
       dividerColor: lightTextTertiary.withValues(alpha: 0.1),
       colorScheme: const ColorScheme.light(
@@ -177,6 +181,8 @@ class ZenTheme {
       brightness: Brightness.dark,
       scaffoldBackgroundColor: darkBackground,
       primaryColor: darkAccent,
+      focusColor: accentBlue.withValues(alpha: 0.35),
+      hoverColor: accentBlue.withValues(alpha: 0.12),
       cardColor: darkSurface,
       dividerColor: darkTextTertiary.withValues(alpha: 0.1),
       colorScheme: const ColorScheme.dark(

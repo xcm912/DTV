@@ -160,7 +160,9 @@ class _PlayPageState extends ConsumerState<PlayPage> {
     return PopScope(
       canPop: true,
       onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
+        // System/remote back: stop playback promptly instead of
+        // waiting for dispose, same as the on-screen back button.
+        if (didPop) _playerKey.currentState?.pauseForNavigation();
       },
       child: Scaffold(
         backgroundColor: Colors.black,

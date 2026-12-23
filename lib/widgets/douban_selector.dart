@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../providers/android_tv_provider.dart';
 import 'remote_action.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
-class DoubanSelector extends StatefulWidget {
+class DoubanSelector extends ConsumerStatefulWidget {
   final String type;
   final String primarySelection;
   final String secondarySelection;
@@ -21,10 +23,10 @@ class DoubanSelector extends StatefulWidget {
   });
 
   @override
-  State<DoubanSelector> createState() => _DoubanSelectorState();
+  ConsumerState<DoubanSelector> createState() => _DoubanSelectorState();
 }
 
-class _DoubanSelectorState extends State<DoubanSelector> {
+class _DoubanSelectorState extends ConsumerState<DoubanSelector> {
   final Map<String, String> _multiSelections = {
     'type': 'all',
     'region': 'all',
@@ -35,7 +37,8 @@ class _DoubanSelectorState extends State<DoubanSelector> {
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
-    final isPC = screenWidth > 800;
+    final isPC = screenWidth > 800 ||
+        isTvMode(context, ref.watch(androidTvProvider).value ?? false);
 
     return isPC ? _buildPCLayout() : _buildMobileLayout();
   }
@@ -220,7 +223,9 @@ class _DoubanSelectorState extends State<DoubanSelector> {
   }
 
   Widget _buildMobileDrawerButton() {
-    return GestureDetector(
+    return RemoteAction(
+      onActivate: _showMobileFilterDrawer,
+      child: GestureDetector(
       onTap: _showMobileFilterDrawer,
       child: Container(
         height: 36,
@@ -238,6 +243,7 @@ class _DoubanSelectorState extends State<DoubanSelector> {
             Text('筛选', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.primary)),
           ],
         ),
+      ),
       ),
     );
   }

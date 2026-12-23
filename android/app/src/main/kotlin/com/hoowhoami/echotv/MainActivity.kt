@@ -73,8 +73,16 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method == "isTv") {
                     val mode = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
+                    // Cheap boxes often skip uiMode/Leanback but still have
+                    // no touchscreen; phones and tablets always report one,
+                    // so "no touch + a TV-sized screen" is a safe box signal.
+                    val noTouchscreen = !packageManager.hasSystemFeature(
+                        PackageManager.FEATURE_TOUCHSCREEN)
+                    val tvSized = resources.configuration.smallestScreenWidthDp >= 540
                     result.success(mode == Configuration.UI_MODE_TYPE_TELEVISION ||
-                        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK))
+                        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+                        packageManager.hasSystemFeature("android.hardware.type.television") ||
+                        (noTouchscreen && tvSized))
                 } else {
                     result.notImplemented()
                 }

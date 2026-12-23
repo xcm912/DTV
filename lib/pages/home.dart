@@ -9,6 +9,8 @@ import '../models/site.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/dtv_brandmark.dart';
+import '../widgets/remote_action.dart';
+import '../providers/android_tv_provider.dart';
 import 'video_detail.dart';
 import 'package:go_router/go_router.dart';
 
@@ -22,7 +24,9 @@ final hotTvShowsProvider = FutureProvider<List<DoubanSubject>>((ref) async {
   return service.getRexxarList('tv', 'tv', 'tv', count: 24);
 });
 
-final hotVarietyShowsProvider = FutureProvider<List<DoubanSubject>>((ref) async {
+final hotVarietyShowsProvider = FutureProvider<List<DoubanSubject>>((
+  ref,
+) async {
   final service = ref.watch(doubanServiceProvider);
   return service.getRexxarList('tv', 'show', 'show', count: 24);
 });
@@ -67,8 +71,10 @@ class _HomePageState extends ConsumerState<HomePage> {
       controller.addListener(() {
         if (!mounted || !controller.hasClients) return;
         final showLeft = controller.offset > 0;
-        final showRight = controller.offset < controller.position.maxScrollExtent - 10;
-        if (_showLeftArrow[key] == showLeft && _showRightArrow[key] == showRight) {
+        final showRight =
+            controller.offset < controller.position.maxScrollExtent - 10;
+        if (_showLeftArrow[key] == showLeft &&
+            _showRightArrow[key] == showRight) {
           return;
         }
         setState(() {
@@ -84,12 +90,18 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 
   void _handleMovieTap(BuildContext context, DoubanSubject movie) {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (context) => VideoDetailPage(subject: movie),
-    ));
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (context) => VideoDetailPage(subject: movie)),
+    );
   }
 
-  Widget _buildSection(BuildContext context, String title, String route, String key, AsyncValue<List<DoubanSubject>> data) {
+  Widget _buildSection(
+    BuildContext context,
+    String title,
+    String route,
+    String key,
+    AsyncValue<List<DoubanSubject>> data,
+  ) {
     final posterWidth = MovieCard.posterWidth(context);
     final scrollController = _getScrollController(key);
     final showLeft = _showLeftArrow[key] ?? false;
@@ -110,8 +122,18 @@ class _HomePageState extends ConsumerState<HomePage> {
                   cursor: SystemMouseCursors.click,
                   child: Row(
                     children: [
-                      Text('查看更多', style: TextStyle(color: Theme.of(context).colorScheme.secondary, fontSize: 12)),
-                      Icon(Icons.chevron_right, size: 16, color: Theme.of(context).colorScheme.secondary),
+                      Text(
+                        '查看更多',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.secondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.secondary,
+                      ),
                     ],
                   ),
                 ),
@@ -120,7 +142,9 @@ class _HomePageState extends ConsumerState<HomePage> {
           ),
         ),
         SizedBox(
-          height: posterWidth / MovieCard.posterAspectRatio + MovieCard.captionHeight,
+          height:
+              posterWidth / MovieCard.posterAspectRatio +
+              MovieCard.captionHeight,
           child: data.maybeWhen(
             skipLoadingOnReload: true,
             skipLoadingOnRefresh: true,
@@ -136,7 +160,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                     return Container(
                       width: posterWidth,
                       margin: EdgeInsets.only(
-                        right: index < movies.length - 1 ? MovieCard.posterSpacing : 0,
+                        right: index < movies.length - 1
+                            ? MovieCard.posterSpacing
+                            : 0,
                       ),
                       child: MovieCard(
                         movie: movies[index],
@@ -253,21 +279,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
   }
 
-  Widget _buildContinueWatching(BuildContext context, List<PlayRecord> history) {
-    if (history.isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('继续观看', style: Theme.of(context).textTheme.titleLarge),
-              GestureDetector(
-                onTap: () {
+  void _confirmClearHistory(BuildContext context) {
                   showDialog(
                     context: context,
                     builder: (context) => AlertDialog(
@@ -281,6 +293,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                         ),
                         ZenButton(
                           backgroundColor: Colors.redAccent,
+            autofocus: true,
                           onPressed: () {
                             ref.read(historyProvider.notifier).clearHistory();
                             Navigator.pop(context);
@@ -290,16 +303,46 @@ class _HomePageState extends ConsumerState<HomePage> {
                       ],
                     ),
                   );
-                },
+  }
+
+  Widget _buildContinueWatching(
+    BuildContext context,
+    List<PlayRecord> history,
+  ) {
+    if (history.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('继续观看', style: Theme.of(context).textTheme.titleLarge),
+              RemoteAction(
+                onActivate: () => _confirmClearHistory(context),
+                child: GestureDetector(
+                  onTap: () => _confirmClearHistory(context),
                 child: MouseRegion(
                   cursor: SystemMouseCursors.click,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
                   child: Text(
                     '清空',
                     style: TextStyle(
-                      color: theme.colorScheme.secondary.withValues(alpha: 0.6),
+                          color: theme.colorScheme.secondary.withValues(
+                            alpha: 0.6,
+                          ),
                       fontSize: 12,
                     ),
                   ),
+                ),
+              ),
                 ),
               ),
             ],
@@ -329,7 +372,9 @@ class _HomePageState extends ConsumerState<HomePage> {
     final playHistory = ref.watch(historyProvider);
 
     final screenWidth = MediaQuery.of(context).size.width;
-    final isPC = screenWidth > 800;
+    final isPC =
+        screenWidth > 800 ||
+        isTvMode(context, ref.watch(androidTvProvider).value ?? false);
 
     return ZenScaffold(
       body: CustomScrollView(
@@ -357,17 +402,27 @@ class _HomePageState extends ConsumerState<HomePage> {
           SliverToBoxAdapter(
             child: Column(
               children: [
-                if (!isPC) const SizedBox(height: 8) else const SizedBox(height: 24),
+                if (!isPC)
+                  const SizedBox(height: 8)
+                else
+                  const SizedBox(height: 24),
                 playHistory.maybeWhen(
                   data: (history) => _buildContinueWatching(context, history),
                   orElse: () => const SizedBox.shrink(),
                 ),
-                if (playHistory.value?.isNotEmpty ?? false) const SizedBox(height: 24),
+                if (playHistory.value?.isNotEmpty ?? false)
+                  const SizedBox(height: 24),
                 _buildSection(context, '热门电影', '/movies', 'movies', hotMovies),
                 const SizedBox(height: 24),
                 _buildSection(context, '热门剧集', '/series', 'series', hotTvShows),
                 const SizedBox(height: 24),
-                _buildSection(context, '热门综艺', '/variety', 'variety', hotVarietyShows),
+                _buildSection(
+                  context,
+                  '热门综艺',
+                  '/variety',
+                  'variety',
+                  hotVarietyShows,
+                ),
                 const SizedBox(height: 32), // 底部留白大幅减少
               ],
             ),
@@ -383,18 +438,23 @@ class _ContinueWatchingCard extends ConsumerStatefulWidget {
   const _ContinueWatchingCard({required this.record});
 
   @override
-  ConsumerState<_ContinueWatchingCard> createState() => _ContinueWatchingCardState();
+  ConsumerState<_ContinueWatchingCard> createState() =>
+      _ContinueWatchingCardState();
 }
 
 class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
   bool _isHovered = false;
+  bool _cardFocused = false;
+  bool _deleteFocused = false;
 
   @override
   Widget build(BuildContext context) {
     final record = widget.record;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final progress = record.totalTime > 0 ? record.playTime / record.totalTime : 0.0;
+    final progress = record.totalTime > 0
+        ? record.playTime / record.totalTime
+        : 0.0;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
@@ -406,6 +466,8 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
         child: Stack(
           children: [
             InkWell(
+              onFocusChange: (focused) =>
+                  setState(() => _cardFocused = focused),
               onTap: () {
                 final subject = DoubanSubject(
                   id: record.doubanId ?? '',
@@ -414,9 +476,11 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                   cover: record.cover,
                   year: record.year,
                 );
-                Navigator.of(context).push(MaterialPageRoute(
+                Navigator.of(context).push(
+                  MaterialPageRoute(
                   builder: (context) => VideoDetailPage(subject: subject),
-                ));
+                  ),
+                );
               },
               child: ZenGlassContainer(
                 borderRadius: 18,
@@ -460,14 +524,18 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                                   record.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
                                   '观看至第 ${record.index + 1} 集',
                                   style: TextStyle(
                                     fontSize: 11,
-                                    color: theme.colorScheme.secondary.withValues(alpha: 0.8),
+                                    color: theme.colorScheme.secondary
+                                        .withValues(alpha: 0.8),
                                     fontWeight: FontWeight.w500,
                                   ),
                                 ),
@@ -477,7 +545,9 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                                   height: 4,
                                   width: double.infinity,
                                   decoration: BoxDecoration(
-                                    color: isDark ? Colors.white.withValues(alpha: 0.1) : Colors.black.withValues(alpha: 0.05),
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.1)
+                                        : Colors.black.withValues(alpha: 0.05),
                                     borderRadius: BorderRadius.circular(2),
                                   ),
                                   child: FractionallySizedBox(
@@ -489,9 +559,10 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                                         borderRadius: BorderRadius.circular(2),
                                         boxShadow: [
                                           BoxShadow(
-                                            color: theme.colorScheme.primary.withValues(alpha: 0.3),
+                                            color: theme.colorScheme.primary
+                                                .withValues(alpha: 0.3),
                                             blurRadius: 4,
-                                          )
+                                          ),
                                         ],
                                       ),
                                     ),
@@ -502,7 +573,9 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                                   '${(progress * 100).toInt()}% 已观看',
                                   style: TextStyle(
                                     fontSize: 9,
-                                    color: theme.colorScheme.primary.withValues(alpha: 0.7),
+                                    color: theme.colorScheme.primary.withValues(
+                                      alpha: 0.7,
+                                    ),
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
@@ -516,21 +589,34 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                 ),
               ),
             ),
-            // 删除按钮
-            if (_isHovered)
+            // 删除按钮：鼠标悬停或遥控焦点在卡片/按钮上时显示，
+            // 始终在焦点树中，遥控可达且聚焦时有高亮边框。
               Positioned(
                 top: 4,
                 right: 4,
+              child: AnimatedOpacity(
+                opacity: (_isHovered || _cardFocused || _deleteFocused)
+                    ? 1.0
+                    : 0.0,
+                duration: const Duration(milliseconds: 150),
+                child: RemoteAction(
+                  onActivate: () => ref
+                      .read(historyProvider.notifier)
+                      .removeRecord(record.searchTitle),
+                  onFocusChange: (focused) =>
+                      setState(() => _deleteFocused = focused),
                 child: GestureDetector(
                   onTap: () {
-                    ref.read(historyProvider.notifier).removeRecord(record.searchTitle);
+                      ref
+                          .read(historyProvider.notifier)
+                          .removeRecord(record.searchTitle);
                   },
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
                     child: Container(
-                      padding: const EdgeInsets.all(4),
+                        padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.2),
+                          color: Colors.black.withValues(alpha: 0.35),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
@@ -542,6 +628,8 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                   ),
                 ),
               ),
+              ),
+            ),
           ],
         ),
       ),

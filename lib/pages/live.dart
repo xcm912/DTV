@@ -8,6 +8,7 @@ import '../services/config_service.dart';
 import '../models/live.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/video_player.dart';
+import '../providers/android_tv_provider.dart';
 
 class LivePage extends ConsumerStatefulWidget {
   const LivePage({super.key});
@@ -28,17 +29,20 @@ class _LivePageState extends ConsumerState<LivePage> {
   bool _loadingGuide = false;
   bool _guideFailed = false;
   Timer? _guideClock;
+  final _currentChannelFocus = FocusNode(debugLabel: 'current live channel');
+  bool _channelFocusClaimed = false;
+
+  @override
+  void dispose() {
+    _currentChannelFocus.dispose();
+    _guideClock?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
     _loadSources();
-  }
-
-  @override
-  void dispose() {
-    _guideClock?.cancel();
-    super.dispose();
   }
 
   void _loadSources() async {
@@ -73,6 +77,18 @@ class _LivePageState extends ConsumerState<LivePage> {
       _isLoading = false;
       _currentChannel = channels.firstOrNull;
     });
+    // On TV, land the remote on the current channel once channels first
+    // load (not on every rebuild/source switch afterwards).
+    if (!_channelFocusClaimed && channels.isNotEmpty) {
+      _channelFocusClaimed = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            isTvMode(context, ref.read(androidTvProvider).value ?? false) &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          _currentChannelFocus.requestFocus();
+        }
+      });
+    }
     if (!_loadingGuide) return;
     try {
       final guide = await service.fetchGuide(source, channels);
@@ -95,18 +111,29 @@ class _LivePageState extends ConsumerState<LivePage> {
     }
   }
 
+  /// Fullscreen-remote channel change: wraps around the channel list
+  /// and returns the new channel name for the on-screen hint. The
+  /// player widget is not keyed by URL, so the fullscreen route and
+  /// remote focus survive the switch.
+  String? _changeChannel(int delta) {
+    if (_channels.isEmpty || _currentChannel == null) return null;
+    final index = _channels.indexOf(_currentChannel!);
+    if (index < 0) return null;
+    final next = _channels[(index + delta) % _channels.length];
+    setState(() => _currentChannel = next);
+    return next.name;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
-    final isPC = screenWidth > 960;
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    // A 960-wide TV viewport is exactly at the old breakpoint; TV gets
+    // the side-by-side layout from 800 logical px up.
+    final isPC = screenWidth > 960 || (isTv && screenWidth >= 800);
 
-    return PopScope(
-      canPop: true,
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
-      },
-      child: ZenScaffold(
+    return ZenScaffold(
         body: CustomScrollView(
           physics: const NeverScrollableScrollPhysics(), // 直播页内部自滚动，防止双滚动条
           slivers: [
@@ -145,7 +172,6 @@ class _LivePageState extends ConsumerState<LivePage> {
             ),
           ],
         ),
-      ),
     );
   }
 
@@ -256,10 +282,10 @@ class _LivePageState extends ConsumerState<LivePage> {
     return KeyedSubtree(
       key: _playerSlot,
       child: EchoVideoPlayer(
-        key: ValueKey(_currentChannel!.url),
         url: _currentChannel!.url,
         title: _currentChannel!.name,
         isLive: true,
+        onChannelChange: _changeChannel,
         httpHeaders: {...?_selectedSource?.requestHeaders, ..._currentChannel!.requestHeaders},
       ),
     );
@@ -282,6 +308,10 @@ class _LivePageState extends ConsumerState<LivePage> {
             ListTile(title: Text(_loadingGuide ? '正在加载节目单…' : _guideFailed ? '节目单加载失败' : '暂无节目')),
           for (final programme in programmes)
             ListTile(
+              // Focusable so the remote can scroll the guide; autofocus
+              // lands on the programme currently on air.
+              autofocus: programme.isOnAir(now),
+              onTap: () {},
               contentPadding: EdgeInsets.zero,
               title: Text(programme.title),
               subtitle: Text(MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(programme.start.toLocal()), alwaysUse24HourFormat: true)),
@@ -313,6 +343,7 @@ class _LivePageState extends ConsumerState<LivePage> {
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: InkWell(
+            focusNode: isSelected ? _currentChannelFocus : null,
             onTap: () => setState(() => _currentChannel = channel),
             borderRadius: BorderRadius.circular(12),
             child: Container(

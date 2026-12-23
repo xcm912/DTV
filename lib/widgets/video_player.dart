@@ -56,6 +56,10 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final VoidCallback? onRetry;
   final ValueChanged<Size>? onVideoSizeChanged;
   final bool Function()? onStartupFailure;
+
+  /// Live only: remote channel change (delta -1/+1), returns the new
+  /// channel name for the hint or null when not applicable.
+  final String? Function(int delta)? onChannelChange;
   final Future<TvBoxPlayback?> Function(Uri)? resolvePlaybackFallback;
 
   const EchoVideoPlayer({
@@ -92,6 +96,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.onRetry,
     this.onVideoSizeChanged,
     this.onStartupFailure,
+    this.onChannelChange,
     this.resolvePlaybackFallback,
   });
 
@@ -505,6 +510,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           onDanmakuLoaded: (comments) => _danmaku.value = comments,
           externalSubtitles: widget.externalSubtitles,
           onPlaybackSpeedChanged: widget.onPlaybackSpeedChanged,
+          isLive: widget.isLive,
+          onChannelChange: widget.onChannelChange,
         ),
         materialProgressColors: ChewieProgressColors(
           playedColor: widget.isLive ? Colors.white : const Color(0xFF0A84FF),

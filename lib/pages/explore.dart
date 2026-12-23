@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../services/douban_service.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/douban_selector.dart';
+import '../providers/android_tv_provider.dart';
 import '../models/movie.dart';
 import 'video_detail.dart';
 
@@ -173,7 +174,8 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
 
   @override
   Widget build(BuildContext context) {
-    final isPC = MediaQuery.sizeOf(context).width > 800;
+    final isPC = MediaQuery.sizeOf(context).width > 800 ||
+        isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     const horizontalPadding = 24.0;
 
     return ZenScaffold(

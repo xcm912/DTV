@@ -321,12 +321,14 @@ class MovieCard extends ConsumerWidget {
   final String? badge;
   final String? subtitle;
   final Widget? cover;
+  final FocusNode? focusNode;
+  final bool autofocus;
 
-  const MovieCard({super.key, required this.movie, required this.onTap, this.badge, this.subtitle, this.cover});
+  const MovieCard({super.key, required this.movie, required this.onTap, this.badge, this.subtitle, this.cover, this.focusNode, this.autofocus = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return RemoteAction(onActivate: onTap, child: MouseRegion(
+    return RemoteAction(onActivate: onTap, focusNode: focusNode, autofocus: autofocus, child: MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: onTap,
