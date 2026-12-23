@@ -108,6 +108,12 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   // elsewhere it expands on hover/focus. Collapsed = ExcludeFocus.
   bool get _showVolumeSlider => _volumeHovered || _volumeFocused || _isTv;
   bool _progressFocused = false;
+
+  /// True while the root player node itself holds primary focus.
+  /// On TV in the detail page this state was invisible (Jason: focus
+  /// on the player looked like nothing), so build draws a strong
+  /// frame + hint around the whole player in that state.
+  bool _rootFocused = false;
   int _seekRepeatCount = 0;
   double _lastVolume = 0.5;
   bool _showHint = false;
@@ -143,6 +149,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     }
     _localSkipConfig = widget.skipConfig;
     _lastVolume = widget.initialVolume;
+    _keyboardFocus.addListener(_onRootFocusChange);
     // No unconditional autofocus: entering a detail/live page must not
     // steal focus from the episode/channel list. But when nothing
     // concrete holds focus (standalone player, or the user just picked
@@ -159,6 +166,17 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
 
   bool get _isTv =>
       isTvMode(context, ref.read(androidTvProvider).value ?? false);
+
+  void _onRootFocusChange() {
+    final focused = _keyboardFocus.hasPrimaryFocus;
+    if (focused == _rootFocused) return;
+    if (mounted) setState(() => _rootFocused = focused);
+    // Landing on the player summons the control bar so the remote
+    // user sees where they are and what OK/arrows will do.
+    if (focused && _isTv && _chewieController?.isFullScreen != true) {
+      _cancelAndRestartTimer();
+    }
+  }
 
   void _onChewieChanged() {
     if (_chewieController?.isFullScreen == true) _claimFullscreenFocus();
@@ -210,6 +228,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     _chewieController?.removeListener(_onChewieChanged);
     _hideTimer?.cancel();
     _hintTimer?.cancel();
+    _keyboardFocus.removeListener(_onRootFocusChange);
     _keyboardFocus.dispose();
     for (final node in _barFocus.values) {
       node.dispose();
@@ -687,117 +706,174 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
         },
         child: PopScope(
-      // Back closes the settings overlay layer first; only then does
-      // it exit fullscreen / leave the page.
-      canPop: !_showSettings,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) _closeSettingsLayer();
-      },
-      child: Focus(
-        focusNode: _keyboardFocus,
-        onKeyEvent: _handleRemoteKey,
-        child: MouseRegion(
-          onHover: (_) => _cancelAndRestartTimer(),
-          child: GestureDetector(
-            onTap: () {
-              if (_isLocked) {
-                _cancelAndRestartTimer();
-                return;
-              }
-              if (_showSettings) {
-                _closeSettingsLayer();
-              } else if (_displayToggles) {
-                _hideControls();
-              } else {
-                _cancelAndRestartTimer();
-              }
-            },
-            child: AbsorbPointer(
-              absorbing:
-                  widget.enhancedSettings == null &&
-                  !_displayToggles &&
-                  !_showSettings,
-              child: Stack(
-                children: [
-                  if (_latestValue == null ||
-                      !_latestValue!.isInitialized ||
-                      _latestValue!.isBuffering)
-                    const Center(
-                      child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 2,
-                      ),
-                    ),
-
-                  _buildHitArea(),
-
-                  // 中央提示
-                  if (_showHint)
-                    Center(
-                      child: AnimatedOpacity(
-                        opacity: _showHint ? 1.0 : 0.0,
-                        duration: const Duration(milliseconds: 200),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 12,
+          // Back closes the settings overlay layer first; only then does
+          // it exit fullscreen / leave the page.
+          canPop: !_showSettings,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop) _closeSettingsLayer();
+          },
+          child: Focus(
+            focusNode: _keyboardFocus,
+            onKeyEvent: _handleRemoteKey,
+            child: MouseRegion(
+              onHover: (_) => _cancelAndRestartTimer(),
+              child: GestureDetector(
+                onTap: () {
+                  if (_isLocked) {
+                    _cancelAndRestartTimer();
+                    return;
+                  }
+                  if (_showSettings) {
+                    _closeSettingsLayer();
+                  } else if (_displayToggles) {
+                    _hideControls();
+                  } else {
+                    _cancelAndRestartTimer();
+                  }
+                },
+                child: AbsorbPointer(
+                  absorbing:
+                      widget.enhancedSettings == null &&
+                      !_displayToggles &&
+                      !_showSettings,
+                  child: Stack(
+                    children: [
+                      if (_latestValue == null ||
+                          !_latestValue!.isInitialized ||
+                          _latestValue!.isBuffering)
+                        const Center(
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
                           ),
-                          decoration: BoxDecoration(
-                            color: Colors.black54,
-                            borderRadius: BorderRadius.circular(12),
+                        ),
+
+                      _buildHitArea(),
+
+                      // 中央提示
+                      if (_showHint)
+                        Center(
+                          child: AnimatedOpacity(
+                            opacity: _showHint ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 200),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black54,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _hintIcon,
+                                    color: Colors.white,
+                                    size: 32,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _hintText,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(_hintIcon, color: Colors.white, size: 32),
-                              const SizedBox(height: 8),
-                              Text(
-                                _hintText,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
+                        ),
+
+                      if (_showSettings && !_isLocked) _buildSettingsOverlay(),
+
+                      if (!_showSettings) ...[
+                        // Hidden bars must not be reachable by the remote:
+                        // ExcludeFocus keeps focus off invisible buttons and
+                        // the progress slider while opacity is 0.
+                        ExcludeFocus(
+                          excluding: !_displayToggles,
+                          child: IgnorePointer(
+                            ignoring: !_displayToggles,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: <Widget>[
+                                _buildTopBar(context),
+                                _buildBottomBar(context),
+                              ],
+                            ),
+                          ),
+                        ),
+                        ExcludeFocus(
+                          excluding: !_displayToggles,
+                          child: IgnorePointer(
+                            ignoring: !_displayToggles,
+                            child: _buildLockButton(),
+                          ),
+                        ),
+                      ],
+
+                      // TV, embedded (not fullscreen): the whole player
+                      // gets a strong frame while it holds remote focus,
+                      // plus a hint of what confirm does. In fullscreen
+                      // the root node is the resting state, so no frame.
+                      if (_isTv &&
+                          _rootFocused &&
+                          _chewieController?.isFullScreen != true)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              key: const ValueKey('tv-player-focus-frame'),
+                              position: DecorationPosition.foreground,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: RemoteAction.focusBorderColor,
+                                  width: 3.5,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: RemoteAction.focusBorderColor
+                                        .withValues(alpha: .45),
+                                    blurRadius: 18,
+                                    spreadRadius: 1,
+                                  ),
+                                ],
+                              ),
+                              child: Align(
+                                alignment: Alignment.topCenter,
+                                child: Container(
+                                  margin: const EdgeInsets.only(top: 12),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: .72),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Text(
+                                    '播放器 · 确认键全屏',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ],
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-
-                  if (_showSettings && !_isLocked) _buildSettingsOverlay(),
-
-                  if (!_showSettings) ...[
-                    // Hidden bars must not be reachable by the remote:
-                    // ExcludeFocus keeps focus off invisible buttons and
-                    // the progress slider while opacity is 0.
-                    ExcludeFocus(
-                      excluding: !_displayToggles,
-                      child: IgnorePointer(
-                        ignoring: !_displayToggles,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: <Widget>[
-                            _buildTopBar(context),
-                            _buildBottomBar(context),
-                          ],
-                        ),
-                      ),
-                    ),
-                    ExcludeFocus(
-                      excluding: !_displayToggles,
-                      child: IgnorePointer(
-                        ignoring: !_displayToggles,
-                        child: _buildLockButton(),
-                      ),
-                    ),
-                  ],
-                ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-        ),
-      ),
         ),
       ),
     );
@@ -853,15 +929,18 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                   ),
                   child: Row(
                     children: [
-                      InkWell(
+                      RemoteAction(
                         autofocus: _isTv,
-                        onTap: _closeSettingsLayer,
-                        child: const Padding(
-                          padding: EdgeInsets.all(4),
-                          child: Icon(
-                            LucideIcons.chevronLeft,
-                            color: Colors.white70,
-                            size: 16,
+                        onActivate: _closeSettingsLayer,
+                        child: GestureDetector(
+                          onTap: _closeSettingsLayer,
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(
+                              LucideIcons.chevronLeft,
+                              color: Colors.white70,
+                              size: 16,
+                            ),
                           ),
                         ),
                       ),
@@ -940,8 +1019,9 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           ),
           item(
             title: '显示信息栏',
-            onTap: () =>
-                setState(() => display.setShowPlaybackInfo(!display.showPlaybackInfo)),
+            onTap: () => setState(
+              () => display.setShowPlaybackInfo(!display.showPlaybackInfo),
+            ),
             trailing: Switch(
               value: display.showPlaybackInfo,
               onChanged: (value) =>
@@ -1840,50 +1920,53 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           child: ExcludeFocus(
             excluding: _isTv,
             child: Focus(
-            canRequestFocus: false,
-            onFocusChange: (focused) =>
-                setState(() => _progressFocused = focused),
-            child: Slider(
-              value:
-                  (_scrubPosition ??
-                          _videoPlayerController!.value.position.inMilliseconds
-                              .toDouble())
-                      .clamp(
-                        0.0,
-                        _videoPlayerController!.value.duration.inMilliseconds
-                            .toDouble(),
-                      ),
-              max: _videoPlayerController!.value.duration.inMilliseconds
-                  .toDouble(),
-              // Remote left/right on the focused slider steps a fixed
-              // ~10s instead of a duration-proportional jump.
-              divisions: _videoPlayerController!.value.duration.inSeconds > 10
-                  ? (_videoPlayerController!.value.duration.inSeconds / 10)
-                        .ceil()
-                  : null,
-              onChanged: _isLocked
-                  ? null
-                  : (value) {
-                      if (_scrubPosition == null) {
-                        _seekTo(Duration(milliseconds: value.toInt()));
-                      } else {
+              canRequestFocus: false,
+              onFocusChange: (focused) =>
+                  setState(() => _progressFocused = focused),
+              child: Slider(
+                value:
+                    (_scrubPosition ??
+                            _videoPlayerController!
+                                .value
+                                .position
+                                .inMilliseconds
+                                .toDouble())
+                        .clamp(
+                          0.0,
+                          _videoPlayerController!.value.duration.inMilliseconds
+                              .toDouble(),
+                        ),
+                max: _videoPlayerController!.value.duration.inMilliseconds
+                    .toDouble(),
+                // Remote left/right on the focused slider steps a fixed
+                // ~10s instead of a duration-proportional jump.
+                divisions: _videoPlayerController!.value.duration.inSeconds > 10
+                    ? (_videoPlayerController!.value.duration.inSeconds / 10)
+                          .ceil()
+                    : null,
+                onChanged: _isLocked
+                    ? null
+                    : (value) {
+                        if (_scrubPosition == null) {
+                          _seekTo(Duration(milliseconds: value.toInt()));
+                        } else {
+                          setState(() => _scrubPosition = value);
+                        }
+                      },
+                onChangeStart: _isLocked
+                    ? null
+                    : (value) {
+                        _hideTimer?.cancel();
                         setState(() => _scrubPosition = value);
-                      }
-                    },
-              onChangeStart: _isLocked
-                  ? null
-                  : (value) {
-                      _hideTimer?.cancel();
-                      setState(() => _scrubPosition = value);
-                    },
-              onChangeEnd: _isLocked
-                  ? null
-                  : (value) {
-                      setState(() => _scrubPosition = null);
-                      _seekTo(Duration(milliseconds: value.toInt()));
-                      _cancelAndRestartTimer();
-                    },
-            ),
+                      },
+                onChangeEnd: _isLocked
+                    ? null
+                    : (value) {
+                        setState(() => _scrubPosition = null);
+                        _seekTo(Duration(milliseconds: value.toInt()));
+                        _cancelAndRestartTimer();
+                      },
+              ),
             ),
           ),
         ),

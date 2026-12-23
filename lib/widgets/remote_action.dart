@@ -92,10 +92,7 @@ class TvFocusTraversalGroup extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isTv = isTvMode(
-      context,
-      ref.watch(androidTvProvider).value ?? false,
-    );
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     return FocusTraversalGroup(
       policy: isTv
           ? GeometricDirectionalTraversalPolicy()
@@ -138,10 +135,7 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
   Widget build(BuildContext context) {
     // The high-contrast blue ring is a TV-distance affordance. On
     // Windows/iOS/phone keep the original monochrome focus ring.
-    final isTv = isTvMode(
-      context,
-      ref.watch(androidTvProvider).value ?? false,
-    );
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     return FocusableActionDetector(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
@@ -168,22 +162,41 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
           },
         ),
       },
-      child: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: _highlight
-              ? Border.all(
-                  color: isTv
-                      ? RemoteAction.focusBorderColor
-                      : widget.focusNode == null
-                      ? Theme.of(context).colorScheme.primary
-                      : Theme.of(context).colorScheme.onSurface,
-                  width: isTv ? 2.5 : 2,
-                )
-              : null,
+      // TV focus must be unmistakable from across the room: a thick
+      // blue ring, a soft glow and a slight scale-up. Jason reported
+      // losing the focus position in the detail page source list with
+      // the previous thin ring. Non-TV keeps the original ring only.
+      child: AnimatedScale(
+        scale: isTv && _highlight ? 1.04 : 1,
+        duration: const Duration(milliseconds: 120),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: _highlight
+                ? Border.all(
+                    color: isTv
+                        ? RemoteAction.focusBorderColor
+                        : widget.focusNode == null
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurface,
+                    width: isTv ? 3.5 : 2,
+                  )
+                : null,
+            boxShadow: isTv && _highlight
+                ? [
+                    BoxShadow(
+                      color: RemoteAction.focusBorderColor.withValues(
+                        alpha: .55,
+                      ),
+                      blurRadius: 14,
+                      spreadRadius: 1,
+                    ),
+                  ]
+                : null,
+          ),
+          child: widget.child,
         ),
-        child: widget.child,
       ),
     );
   }

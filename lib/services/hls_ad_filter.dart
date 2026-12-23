@@ -36,6 +36,12 @@ String filterHlsAds(
   required Iterable<String> whitelist,
   HlsAdRules sourceRules = const HlsAdRules.empty(),
   Uri? originalUri,
+
+  /// Live (sliding-window) playlist: only explicit ad markers
+  /// (CUE/DATERANGE), source rules and known ad hosts are removed.
+  /// The VOD heuristics (short discontinuity groups, OK detector)
+  /// must not run on a window whose first group is live content.
+  bool live = false,
 }) {
   final lines = content.split('\n').map((line) => line.trim()).toList();
   final segments = <_Segment>[];
@@ -92,7 +98,7 @@ String filterHlsAds(
   // ranges and delta updates still require the original playlist positions.
   final canRemove =
       valid &&
-      lines.contains(_endList) &&
+      (live ? sequenceText.isNotEmpty : lines.contains(_endList)) &&
       sequence != null &&
       sequence >= BigInt.zero &&
       sequence < (BigInt.one << 64) &&
@@ -148,7 +154,7 @@ String filterHlsAds(
           );
     }).toSet();
 
-    if (lines.contains(_endList)) {
+    if (live || lines.contains(_endList)) {
       var cueStart = -1;
       for (final (index, line) in lines.indexed) {
         if (line == _cueOut || line.startsWith('$_cueOut:')) {
@@ -261,7 +267,7 @@ String filterHlsAds(
     }
 
     final activePatterns = activeRules.expand((rule) => rule.patterns).toSet();
-    if (activePatterns.isNotEmpty && lines.contains(_endList)) {
+    if (activePatterns.isNotEmpty && (live || lines.contains(_endList))) {
       final durationPrefixes = <String>{};
       final playlist = lines.join('\n');
       for (final pattern in activePatterns) {
@@ -311,9 +317,63 @@ String filterHlsAds(
       }
     }
 
+    final removedBeforeHeuristics = {...removed};
+
+    // Collection sources (AppleCMS, e.g. ikun) insert ads as short
+    // discontinuity groups whose segment URLs live under an ad path
+    // token or a different directory than the feature. These VOD-only
+    // heuristics complement the rule/OK detectors; a matching source
+    // rule is extra evidence, not a reason to disable them.
+    if (!live && groups.length >= 2) {
+      final mainGroup = groups.reduce(
+        (a, b) => _duration(a) >= _duration(b) ? a : b,
+      );
+      final mainShapes = mainGroup.map((s) => s.urlShape).toSet();
+      final adPath = RegExp(
+        r'/(?:ads?|advert\w*|guanggao|ggad|adserver)/',
+        caseSensitive: false,
+      );
+      bool shortForeignGroup(List<_Segment> group) {
+        final duration = _duration(group);
+        return group.isNotEmpty &&
+            !identical(group, mainGroup) &&
+            duration > 0 &&
+            duration <= 90 &&
+            duration <= _duration(mainGroup) / 3 &&
+            group.every(eligible.contains) &&
+            group.every((s) => !mainShapes.contains(s.urlShape));
+      }
+
+      // Preroll / postroll: first or last group, short and foreign.
+      for (final group in [groups.first, groups.last]) {
+        if (shortForeignGroup(group)) removed.addAll(group);
+      }
+      // Ad-path token anywhere (whole group must match).
+      for (final group in groups) {
+        if (shortForeignGroup(group) &&
+            group.every((s) => adPath.hasMatch(s.url))) {
+          removed.addAll(group);
+        }
+      }
+      // The exact same short group repeated (classic inserted ad
+      // played at several breaks). The OK detector bails out on
+      // duplicate URLs, so handle repeats here.
+      final bySignature = <String, List<List<_Segment>>>{};
+      for (final group in groups) {
+        if (identical(group, mainGroup)) continue;
+        final signature = group.map((s) => s.url).join('\n');
+        bySignature.putIfAbsent(signature, () => []).add(group);
+      }
+      for (final repeats in bySignature.values) {
+        if (repeats.length >= 2 && repeats.every(shortForeignGroup)) {
+          removed.addAll(repeats.expand((group) => group));
+        }
+      }
+    }
+
     // A short run marked by breaks can use a different segment URL shape
     // even when the advertisement and the feature share a CDN.
-    if (groups.length >= 3 && activeRules.isEmpty) {
+    if (!live && groups.length >= 3) {
       for (var index = 1; index < groups.length - 1; index++) {
         final group = groups[index];
         final duration = _duration(group);
@@ -345,13 +405,19 @@ String filterHlsAds(
     final ordinals = {
       for (final (index, segment) in segments.indexed) segment: index,
     };
-    final ok = detectOkHlsAds([
-      for (final group in groups)
-        [
-          for (final segment in group)
-            OkAdSegment(ordinals[segment]!, segment.uri!, segment.duration),
-        ],
-    ]);
+    final ok = live
+        ? const <int>{}
+        : detectOkHlsAds([
+            for (final group in groups)
+              [
+                for (final segment in group)
+                  OkAdSegment(
+                    ordinals[segment]!,
+                    segment.uri!,
+                    segment.duration,
+                  ),
+              ],
+          ]);
     final candidates = {
       for (final group in groups)
         if (group.every(eligible.contains) &&
@@ -362,6 +428,16 @@ String filterHlsAds(
     if (union.length <= segments.length * .5 &&
         union.length < segments.length) {
       removed.addAll(candidates);
+    }
+
+    // Safety bound for the heuristics only: if they would strip more
+    // than half the playlist, that is a misdetection. Explicit
+    // markers and source rules above are not second-guessed.
+    if (removed.length > segments.length / 2 &&
+        removedBeforeHeuristics.length <= segments.length / 2) {
+      removed
+        ..clear()
+        ..addAll(removedBeforeHeuristics);
     }
   }
 
@@ -434,6 +510,16 @@ String filterHlsAds(
       afterBreak = false;
     }
     if (keysAt[index] case final key?) result.add(rewriteHlsUris(key, baseUri));
+    if (removed.isNotEmpty &&
+        line.startsWith('#EXT-X-MEDIA-SEQUENCE:') &&
+        sequence != null) {
+      // The sequence numbers the first kept segment; segments removed
+      // before it (preroll ads, live window) shift it forward.
+      final firstKept = segments.indexWhere((s) => !removed.contains(s));
+      final shifted = sequence + BigInt.from(firstKept < 0 ? 0 : firstKept);
+      result.add('#EXT-X-MEDIA-SEQUENCE:$shifted');
+      continue;
+    }
     result.add(
       line.startsWith('#')
           ? rewriteHlsUris(line, baseUri)

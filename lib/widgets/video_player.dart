@@ -24,6 +24,16 @@ import 'ios_flv_player.dart';
 import 'video_presentation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// One selectable playback source shown at the top of the episode
+/// sheet, so the source can be switched without leaving fullscreen
+/// or the detail page.
+class PlaybackSourceOption {
+  const PlaybackSourceOption({required this.label, this.selected = false});
+
+  final String label;
+  final bool selected;
+}
+
 class EchoVideoPlayer extends ConsumerStatefulWidget {
   final String url;
   final String title;
@@ -47,6 +57,11 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final List<String> episodeTitles;
   final int episodeIndex;
   final ValueChanged<int>? onEpisodeSelected;
+
+  /// Playback sources offered in the episode sheet header. Empty
+  /// hides the source row (single-source playback).
+  final List<PlaybackSourceOption> sourceOptions;
+  final ValueChanged<int>? onSourceSelected;
   final bool startFullscreen;
   final int playbackRevision;
   final bool isResolving;
@@ -88,6 +103,8 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.episodeTitles = const [],
     this.episodeIndex = 0,
     this.onEpisodeSelected,
+    this.sourceOptions = const [],
+    this.onSourceSelected,
     this.startFullscreen = false,
     this.playbackRevision = 0,
     this.isResolving = false,
@@ -141,9 +158,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _resumeAfterBackground = false;
   IosPlaybackEngine _playbackEngine = IosPlaybackEngine.automatic;
   final _displaySettings = PlaybackDisplaySettings();
-  PlaybackDisplaySettings get _display => widget.enhancedSettings ?? _displaySettings;
+  PlaybackDisplaySettings get _display =>
+      widget.enhancedSettings ?? _displaySettings;
 
-  bool get _isSeeking => _videoController is ResilientVideoController &&
+  bool get _isSeeking =>
+      _videoController is ResilientVideoController &&
       (_videoController! as ResilientVideoController).isSeeking;
 
   @override
@@ -156,11 +175,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _playbackEngine = switch (PlayerKernelStore.current) {
       PlayerKernel.system => IosPlaybackEngine.system,
       PlayerKernel.mpv => IosPlaybackEngine.compatibility,
-      PlayerKernel.automatic || PlayerKernel.exoplayer => IosPlaybackEngine.automatic,
+      PlayerKernel.automatic ||
+      PlayerKernel.exoplayer => IosPlaybackEngine.automatic,
     };
-    unawaited(SharedPreferences.getInstance().then((prefs) {
-      if (mounted && !_isDisposed) _displaySettings.restore(prefs);
-    }));
+    unawaited(
+      SharedPreferences.getInstance().then((prefs) {
+        if (mounted && !_isDisposed) _displaySettings.restore(prefs);
+      }),
+    );
     _restoreFullscreen = widget.startFullscreen;
     WidgetsBinding.instance.addObserver(this);
     WakelockPlus.enable();
@@ -174,7 +196,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final requestId = _requestId;
     try {
       final rows = await widget.loadDanmaku?.call();
-      if (mounted && requestId == _requestId && rows != null && _danmaku.value.isEmpty) _danmaku.value = rows;
+      if (mounted &&
+          requestId == _requestId &&
+          rows != null &&
+          _danmaku.value.isEmpty) {
+        _danmaku.value = rows;
+      }
     } catch (error) {
       debugPrint('DTV 弹幕加载失败：$error');
     }
@@ -183,21 +210,27 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   @override
   void didUpdateWidget(EchoVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.isResolving && widget.resolveError == null && (
-        oldWidget.isResolving || oldWidget.resolveError != null ||
-        oldWidget.url != widget.url ||
-        oldWidget.playbackRevision != widget.playbackRevision ||
-        oldWidget.episodeIndex != widget.episodeIndex ||
-        oldWidget.isLive != widget.isLive ||
-        oldWidget.isCms != widget.isCms ||
-        oldWidget.probeTvBoxMedia != widget.probeTvBoxMedia ||
-        oldWidget.referer != widget.referer ||
-        !mapEquals(oldWidget.httpHeaders, widget.httpHeaders))) {
+    if (!widget.isResolving &&
+        widget.resolveError == null &&
+        (oldWidget.isResolving ||
+            oldWidget.resolveError != null ||
+            oldWidget.url != widget.url ||
+            oldWidget.playbackRevision != widget.playbackRevision ||
+            oldWidget.episodeIndex != widget.episodeIndex ||
+            oldWidget.isLive != widget.isLive ||
+            oldWidget.isCms != widget.isCms ||
+            oldWidget.probeTvBoxMedia != widget.probeTvBoxMedia ||
+            oldWidget.referer != widget.referer ||
+            !mapEquals(oldWidget.httpHeaders, widget.httpHeaders))) {
       _fallbackPlayback = null;
       _reopenedAfterError = false;
       final previous = _videoController?.value;
       if (previous?.isInitialized == true && _startupAdvanced && !_isSeeking) {
-        oldWidget.onProgress?.call(previous!.position, previous.duration, isFinal: true);
+        oldWidget.onProgress?.call(
+          previous!.position,
+          previous.duration,
+          isFinal: true,
+        );
       }
       scheduleMicrotask(() {
         if (!mounted || _isDisposed) return;
@@ -235,7 +268,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   }) async {
     if (_isDisposed || _leavingPage) return;
     final requestId = ++_requestId;
-    bool isCurrent() => !_isDisposed && !_leavingPage && requestId == _requestId;
+    bool isCurrent() =>
+        !_isDisposed && !_leavingPage && requestId == _requestId;
 
     _startupWatchdog?.cancel();
     _retryDirectOnError = false;
@@ -274,15 +308,18 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       );
       final referer = suppliedHeaders['referer'] ?? widget.referer;
       var headers = {
-        if (!widget.probeTvBoxMedia) 'user-agent':
-            'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36',
+        if (!widget.probeTvBoxMedia)
+          'user-agent':
+              'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36',
         if (referer?.isNotEmpty == true) 'referer': referer!,
         ...suppliedHeaders,
       };
       var liveFormat = widget.mediaFormat?.call() ?? LiveMediaFormat.unknown;
       if (isIOS && widget.isLive) {
         if (liveFormat == LiveMediaFormat.unknown) {
-          final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
+          final route = await ref
+              .read(livePlaybackServiceProvider)
+              .resolve(uri, headers);
           if (!isCurrent()) return;
           headers = mediaHeadersFor(uri, route.uri, headers);
           uri = route.uri;
@@ -292,10 +329,18 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           setState(() => _iosFlv = (url: uri, headers: headers));
           return;
         }
-      } else if (liveFormat == LiveMediaFormat.unknown && (widget.isCms && isAdBlockEnabled ||
-              !isIOS && widget.probeTvBoxMedia && (!isWindows || isAdBlockEnabled)) &&
-          !RegExp(r'\.(m3u8?|mp4|m4v|mov|mpd|mkv|webm|flv|ts|avi)$', caseSensitive: false).hasMatch(uri.path)) {
-        final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
+      } else if (liveFormat == LiveMediaFormat.unknown &&
+          (widget.isCms && isAdBlockEnabled ||
+              !isIOS &&
+                  widget.probeTvBoxMedia &&
+                  (!isWindows || isAdBlockEnabled)) &&
+          !RegExp(
+            r'\.(m3u8?|mp4|m4v|mov|mpd|mkv|webm|flv|ts|avi)$',
+            caseSensitive: false,
+          ).hasMatch(uri.path)) {
+        final route = await ref
+            .read(livePlaybackServiceProvider)
+            .resolve(uri, headers);
         if (!isCurrent()) return;
         liveFormat = route.format;
         if (liveFormat != LiveMediaFormat.unknown) {
@@ -304,16 +349,18 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }
       }
       final path = uri.path.toLowerCase();
-      final isM3u8 = path.endsWith('.m3u8') || liveFormat == LiveMediaFormat.hls;
+      final isM3u8 =
+          path.endsWith('.m3u8') || liveFormat == LiveMediaFormat.hls;
       final cmsHls = widget.isCms && isM3u8;
-      final requiresHlsProxy =
-          !direct && !widget.isLive && isAdBlockEnabled && isM3u8;
+      // Live HLS goes through the proxy too; the filter restricts
+      // itself to explicit ad markers/rules on sliding windows, and
+      // a proxy failure falls back to the original live URL below.
+      final requiresHlsProxy = !direct && isAdBlockEnabled && isM3u8;
       var proxyUri = uri;
       if (requiresHlsProxy) {
         final proxy = ref.read(adBlockServiceProvider);
-        Uri getProxyUri() => Uri.parse(
-          proxy.getProxyUrl(uri.toString(), headers: headers),
-        );
+        Uri getProxyUri() =>
+            Uri.parse(proxy.getProxyUrl(uri.toString(), headers: headers));
         proxyUri = getProxyUri();
         if (proxyUri == uri) {
           await proxy.init();
@@ -326,20 +373,24 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       }
       final useHlsHint =
           isM3u8 ||
-          widget.isLive && liveFormat != LiveMediaFormat.progressive &&
+          widget.isLive &&
+              liveFormat != LiveMediaFormat.progressive &&
               !['.mp4', '.mov', '.mpd', '.mkv', '.webm'].any(path.endsWith);
-      final double volume = restoreState?.volume ?? ref.read(playerVolumeProvider);
+      final double volume =
+          restoreState?.volume ?? ref.read(playerVolumeProvider);
       final requestedStart = _playbackStart;
       var usingProxy = proxyUri != uri;
       final canUseCompatibility =
           isIOS && !widget.isLive && IosVideoBackend.isInstalled;
-      final allowAutomaticCompatibility = canUseCompatibility &&
-          _playbackEngine == IosPlaybackEngine.automatic;
-      var usingCompatibility = canUseCompatibility &&
+      final allowAutomaticCompatibility =
+          canUseCompatibility && _playbackEngine == IosPlaybackEngine.automatic;
+      var usingCompatibility =
+          canUseCompatibility &&
           (_playbackEngine == IosPlaybackEngine.compatibility ||
               (allowAutomaticCompatibility && compatibility));
       Uri backendUrl(Uri address) => usingCompatibility
-          ? IosVideoBackend.compatibilityUrl(address) : address;
+          ? IosVideoBackend.compatibilityUrl(address)
+          : address;
       Future<VideoPlayerController> openWithFallback(
         Uri address,
         Map<String, String> requestHeaders, {
@@ -349,7 +400,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         if (!usingCompatibility) {
           try {
             return await _openVideo(
-              address, requestHeaders, hlsHint, volume, requestedStart, requestId,
+              address,
+              requestHeaders,
+              hlsHint,
+              volume,
+              requestedStart,
+              requestId,
               timeout: systemTimeout,
               restoreState: restoreState,
             );
@@ -360,16 +416,28 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }
         return _openVideo(
           backendUrl(address),
-          requestHeaders, hlsHint, volume, requestedStart, requestId,
+          requestHeaders,
+          hlsHint,
+          volume,
+          requestedStart,
+          requestId,
           timeout: const Duration(seconds: 15),
           restoreState: restoreState,
         );
       }
 
       Future<VideoPlayerController> openOrigin() => openWithFallback(
-        uri, headers, hlsHint: useHlsHint,
+        uri,
+        headers,
+        hlsHint: useHlsHint,
         systemTimeout: Duration(
-          seconds: cmsHls ? 20 : allowAutomaticCompatibility ? 9 : widget.onStartupFailure != null ? 12 : 20,
+          seconds: cmsHls
+              ? 20
+              : allowAutomaticCompatibility
+              ? 9
+              : widget.onStartupFailure != null
+              ? 12
+              : 20,
         ),
       );
 
@@ -377,13 +445,20 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       try {
         if (usingProxy && cmsHls) {
           controller = await openWithFallback(
-            proxyUri, const {}, hlsHint: true,
+            proxyUri,
+            const {},
+            hlsHint: true,
             systemTimeout: const Duration(seconds: 20),
           );
         } else if (usingProxy) {
           try {
             controller = await _openVideo(
-              backendUrl(proxyUri), const {}, useHlsHint, volume, requestedStart, requestId,
+              backendUrl(proxyUri),
+              const {},
+              useHlsHint,
+              volume,
+              requestedStart,
+              requestId,
               // The proxy has to fetch and rewrite the upstream playlist first.
               // The old 3 second probe timeout made Hiker/TVBox HLS fall back
               // to the original URL before filtering on slower sources.
@@ -401,18 +476,23 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }
       } catch (_) {
         if (!isCurrent()) return;
-        if (!usingProxy && liveFormat == LiveMediaFormat.unknown &&
-            widget.probeTvBoxMedia && (isIOS || isWindows) &&
+        if (!usingProxy &&
+            liveFormat == LiveMediaFormat.unknown &&
+            widget.probeTvBoxMedia &&
+            (isIOS || isWindows) &&
             LivePlaybackService.format(uri) == LiveMediaFormat.unknown) {
           // An endpoint may serve HLS without a filename extension.
-          final route = await ref.read(livePlaybackServiceProvider).resolve(uri, headers);
+          final route = await ref
+              .read(livePlaybackServiceProvider)
+              .resolve(uri, headers);
           if (!isCurrent()) return;
           if (route.format == LiveMediaFormat.unknown ||
               (route.uri == uri && route.format != LiveMediaFormat.hls)) {
             rethrow;
           }
           controller = await openWithFallback(
-            route.uri, mediaHeadersFor(uri, route.uri, headers),
+            route.uri,
+            mediaHeadersFor(uri, route.uri, headers),
             hlsHint: route.format == LiveMediaFormat.hls,
             systemTimeout: const Duration(seconds: 20),
           );
@@ -431,12 +511,15 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _usingCompatibility = usingCompatibility;
       _retryDirectOnError = usingProxy && !sameRoute && !cmsHls;
       _retryIosCompatibilityOnError =
-          allowAutomaticCompatibility && !usingCompatibility && (!usingProxy || cmsHls);
+          allowAutomaticCompatibility &&
+          !usingCompatibility &&
+          (!usingProxy || cmsHls);
       _canSwitchStartupLine = !sameRoute && widget.onStartupFailure != null;
       // A resume command updates value.position optimistically. Require
       // movement past that target before declaring startup successful.
       _playbackStart = controller.value.position;
-      final watchSourceStartup = (widget.probeTvBoxMedia || cmsHls) && !widget.isLive;
+      final watchSourceStartup =
+          (widget.probeTvBoxMedia || cmsHls) && !widget.isLive;
       if (_retryDirectOnError ||
           _retryIosCompatibilityOnError ||
           _canSwitchStartupLine ||
@@ -450,7 +533,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             : _canSwitchStartupLine
             ? 8
             : 20;
-        final startupWait = requestedStart > Duration.zero && wait < 20 ? 20 : wait;
+        final startupWait = requestedStart > Duration.zero && wait < 20
+            ? 20
+            : wait;
         _startupWatchdog = Timer(Duration(seconds: startupWait), () {
           final value = controller.value;
           if (isCurrent() &&
@@ -493,7 +578,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           playbackEngineLabel: _playbackEngine == IosPlaybackEngine.automatic
               ? '自动 · ${usingCompatibility ? '高兼容' : '系统'}'
               : _playbackEngine.label,
-          onPlaybackEngineChanged: canUseCompatibility ? _switchPlaybackEngine : null,
+          onPlaybackEngineChanged: canUseCompatibility
+              ? _switchPlaybackEngine
+              : null,
           onAdBlockingToggle: () {
             final currentEnabled = ref.read(adBlockEnabledProvider);
             ref
@@ -507,9 +594,15 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             ref.read(playerVolumeProvider.notifier).setVolume(vol);
           },
           hasNextEpisode: widget.hasNextEpisode,
-          onNextEpisode: widget.onNextEpisode == null ? null : () => widget.onNextEpisode?.call(),
-          onChooseEpisode: widget.episodeTitles.length > 1 && widget.onEpisodeSelected != null
-              ? () => _chooseEpisode() : null,
+          onNextEpisode: widget.onNextEpisode == null
+              ? null
+              : () => widget.onNextEpisode?.call(),
+          onChooseEpisode:
+              widget.onEpisodeSelected != null &&
+                  (widget.episodeTitles.length > 1 ||
+                      widget.sourceOptions.length > 1)
+              ? () => _chooseEpisode()
+              : null,
           enhancedGestures: widget.enhancedGestures,
           enhancedSettings: widget.enhancedSettings,
           displaySettings: _display,
@@ -540,7 +633,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         final chewie = _chewieController!;
         _restoreFullscreen = false;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (isCurrent() && _chewieController == chewie && ModalRoute.of(context)?.isCurrent == true) {
+          if (isCurrent() &&
+              _chewieController == chewie &&
+              ModalRoute.of(context)?.isCurrent == true) {
             chewie.enterFullScreen();
           }
         });
@@ -549,16 +644,26 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       debugPrint('EchoVideoPlayer error: $e');
       final fallback = widget.resolvePlaybackFallback;
       final failedUrl = sourceUrl ?? Uri.tryParse(widget.url);
-      if (isCurrent() && !sameRoute && source == null && fallback != null && failedUrl != null) {
+      if (isCurrent() &&
+          !sameRoute &&
+          source == null &&
+          fallback != null &&
+          failedUrl != null) {
         TvBoxPlayback? alternate;
         try {
-          alternate = await fallback(failedUrl).timeout(const Duration(seconds: 12));
+          alternate = await fallback(
+            failedUrl,
+          ).timeout(const Duration(seconds: 12));
         } catch (_) {
           // Report the original startup failure if no replacement is available.
         }
         if (isCurrent() && alternate != null && alternate.url != failedUrl) {
           _fallbackPlayback = alternate;
-          await _initializePlayer(direct: true, resumeAt: resumeAt, restoreState: restoreState);
+          await _initializePlayer(
+            direct: true,
+            resumeAt: resumeAt,
+            restoreState: restoreState,
+          );
           return;
         }
       }
@@ -568,7 +673,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           await Future<void>.value();
           if (!isCurrent() || widget.onStartupFailure?.call() == true) return;
         }
-        setState(() => _errorMessage = e is FormatException ? e.message : describePlaybackError(e));
+        setState(
+          () => _errorMessage = e is FormatException
+              ? e.message
+              : describePlaybackError(e),
+        );
       }
     } finally {
       if (isCurrent()) {
@@ -592,8 +701,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       uri,
       httpHeaders: headers,
       formatHint: useHlsHint ? VideoFormat.hls : null,
-      videoPlayerOptions: widget.enhancedSettings == null ? null :
-          VideoPlayerOptions(allowBackgroundPlayback: true),
+      videoPlayerOptions: widget.enhancedSettings == null
+          ? null
+          : VideoPlayerOptions(allowBackgroundPlayback: true),
       watchForStalls: !widget.isLive,
     );
     final cancelled = Completer<void>();
@@ -601,16 +711,28 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     try {
       await Future.any<void>([
         controller.initialize(),
-        cancelled.future.then((_) => throw StateError('Playback request superseded')),
+        cancelled.future.then(
+          (_) => throw StateError('Playback request superseded'),
+        ),
       ]).timeout(timeout);
       _checkOpening(controller, requestId);
       await Future.any<void>([
-        _startVideo(controller, volume, startAt, requestId, restoreState: restoreState),
-        cancelled.future.then((_) => throw StateError('Playback request superseded')),
+        _startVideo(
+          controller,
+          volume,
+          startAt,
+          requestId,
+          restoreState: restoreState,
+        ),
+        cancelled.future.then(
+          (_) => throw StateError('Playback request superseded'),
+        ),
       ]).timeout(const Duration(seconds: 12));
       return controller;
     } catch (_) {
-      if (_openingControllers.remove(controller) != null) unawaited(_releaseVideo(controller));
+      if (_openingControllers.remove(controller) != null) {
+        unawaited(_releaseVideo(controller));
+      }
       rethrow;
     } finally {
       _openingControllers.remove(controller);
@@ -618,7 +740,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   }
 
   void _checkOpening(VideoPlayerController controller, int requestId) {
-    if (_isDisposed || requestId != _requestId || !_openingControllers.containsKey(controller)) {
+    if (_isDisposed ||
+        requestId != _requestId ||
+        !_openingControllers.containsKey(controller)) {
       throw StateError('Playback request superseded');
     }
   }
@@ -634,10 +758,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final id = IduanJuDevice.playerId(controller);
     final mediaPlayer = IduanJuDevice.mediaPlayer(id);
     if (mediaPlayer != null) {
-      await tuneMpvPlayback(mediaPlayer, isLive: widget.isLive)
-          .timeout(const Duration(seconds: 3), onTimeout: () {});
+      await tuneMpvPlayback(
+        mediaPlayer,
+        isLive: widget.isLive,
+      ).timeout(const Duration(seconds: 3), onTimeout: () {});
     } else if (defaultTargetPlatform == TargetPlatform.iOS &&
-        IosVideoBackend.isInstalled && id >= 0 && !widget.isLive) {
+        IosVideoBackend.isInstalled &&
+        id >= 0 &&
+        !widget.isLive) {
       await tuneIosSystemPlayback(id);
     }
     _checkOpening(controller, requestId);
@@ -671,12 +799,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     if (restoreState?.isPlaying == true) {
       await controller.play();
     }
-    if (controller.value.hasError) throw StateError(controller.value.errorDescription!);
+    if (controller.value.hasError) {
+      throw StateError(controller.value.errorDescription!);
+    }
   }
 
   Future<void> _switchPlaybackEngine(IosPlaybackEngine engine) async {
     final controller = _videoController;
-    if (_isDisposed || _isInitializing || controller == null ||
+    if (_isDisposed ||
+        _isInitializing ||
+        controller == null ||
         _playbackEngine == engine) {
       return;
     }
@@ -692,7 +824,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       resumeAt: state.position,
       restoreState: state,
     );
-    if (!_isDisposed && _requestId == requestId && _videoController == null &&
+    if (!_isDisposed &&
+        _requestId == requestId &&
+        _videoController == null &&
         _chewieController?.videoPlayerController == controller) {
       // Keep the still usable decoder until the replacement has opened. A
       // manual choice that cannot play this codec must not strand the user.
@@ -708,8 +842,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }
       }
       if (mounted && _requestId == requestId) {
-        ScaffoldMessenger.maybeOf(_fullScreenRoute?.subtreeContext ?? context)
-            ?.showSnackBar(const SnackBar(content: Text('切换失败，已返回原播放器')));
+        ScaffoldMessenger.maybeOf(
+          _fullScreenRoute?.subtreeContext ?? context,
+        )?.showSnackBar(const SnackBar(content: Text('切换失败，已返回原播放器')));
       }
     }
   }
@@ -737,10 +872,20 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   void _popFullScreen() {
     final route = _fullScreenRoute;
-    if (route == null || !route.isCurrent || route == _closingFullScreenRoute) return;
+    if (route == null || !route.isCurrent || route == _closingFullScreenRoute) {
+      return;
+    }
     _closingFullScreenRoute = route;
     route.navigator?.pop();
   }
+
+  /// Current playback position, for resuming after a source switch
+  /// from the episode sheet.
+  Duration get position =>
+      (_videoController ?? _chewieController?.videoPlayerController)
+          ?.value
+          .position ??
+      Duration.zero;
 
   void pauseForNavigation() {
     if (_leavingPage || _isDisposed) return;
@@ -796,82 +941,224 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       body: Center(child: body),
     );
     return defaultTargetPlatform == TargetPlatform.windows
-        ? WindowsFullscreenVideo(
-            onExit: _popFullScreen,
-            child: player,
-          )
+        ? WindowsFullscreenVideo(onExit: _popFullScreen, child: player)
         : player;
   }
 
   Future<void> _chooseEpisode() async {
-    if (!mounted || widget.episodeTitles.length < 2) return;
+    if (!mounted || widget.episodeTitles.isEmpty) return;
     final player = _videoController;
     final host = _fullScreenRoute?.subtreeContext ?? context;
     final titles = widget.episodeTitles;
     final current = widget.episodeIndex;
-    final selected = await showModalBottomSheet<int>(
+    final sources = widget.sourceOptions;
+    // (episode, source): exactly one is set by the sheet.
+    final selected = await showModalBottomSheet<(int?, int?)>(
       context: host,
       useSafeArea: true,
       isScrollControlled: true,
       builder: (context) => TvFocusTraversalGroup(
         child: FractionallySizedBox(
-        heightFactor: .72,
-        child: Column(
-          children: [
-            const Padding(padding: EdgeInsets.all(16), child: Text('选集')),
-            Expanded(child: GridView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 145, mainAxisExtent: 48,
-                mainAxisSpacing: 8, crossAxisSpacing: 8,
+          heightFactor: .72,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+                child: Text(
+                  '选集',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
               ),
-              itemCount: titles.length,
-              itemBuilder: (context, index) => OutlinedButton(
-                autofocus: index == current,
-                onPressed: () => Navigator.pop(context, index),
-                style: index == current ? OutlinedButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
-                ) : null,
-                child: Text(titles[index].trim().isEmpty ? '第 ${index + 1} 集' : titles[index],
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              if (sources.length > 1 && widget.onSourceSelected != null) ...[
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 8, 16, 6),
+                  child: Text(
+                    '播放源',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                SizedBox(
+                  height: 44,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: sources.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final option = sources[index];
+                      final theme = Theme.of(context);
+                      return RemoteAction(
+                        onActivate: () => Navigator.pop(context, (null, index)),
+                        child: GestureDetector(
+                          onTap: () => Navigator.pop(context, (null, index)),
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: Container(
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              decoration: BoxDecoration(
+                                color: option.selected
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurface.withValues(
+                                        alpha: 0.06,
+                                      ),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (option.selected) ...[
+                                    Icon(
+                                      Icons.check_circle,
+                                      size: 14,
+                                      color: theme.brightness == Brightness.dark
+                                          ? Colors.black
+                                          : Colors.white,
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Text(
+                                    option.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: option.selected
+                                          ? (theme.brightness == Brightness.dark
+                                                ? Colors.black
+                                                : Colors.white)
+                                          : theme.colorScheme.onSurface,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 145,
+                    mainAxisExtent: 48,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                  ),
+                  itemCount: titles.length,
+                  itemBuilder: (context, index) {
+                    final theme = Theme.of(context);
+                    final isCurrent = index == current;
+                    return RemoteAction(
+                      autofocus: isCurrent,
+                      onActivate: () => Navigator.pop(context, (index, null)),
+                      child: GestureDetector(
+                        onTap: () => Navigator.pop(context, (index, null)),
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: Container(
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            decoration: BoxDecoration(
+                              color: isCurrent
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurface.withValues(
+                                      alpha: 0.05,
+                                    ),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              titles[index].trim().isEmpty
+                                  ? '第 ${index + 1} 集'
+                                  : titles[index],
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: isCurrent
+                                    ? (theme.brightness == Brightness.dark
+                                          ? Colors.black
+                                          : Colors.white)
+                                    : theme.colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ),
-            )),
-          ],
-        ),
+            ],
+          ),
         ),
       ),
     );
-    if (mounted && player == _videoController && selected != null && selected != current) {
-      widget.onEpisodeSelected?.call(selected);
+    if (!mounted || player != _videoController || selected == null) return;
+    final (episode, source) = selected;
+    if (source != null) {
+      if (!sources[source].selected) widget.onSourceSelected?.call(source);
+    } else if (episode != null && episode != current) {
+      widget.onEpisodeSelected?.call(episode);
     }
   }
 
   Widget _enhancedBody(ChewieController chewie, {bool fullscreen = false}) {
     final settings = widget.enhancedSettings;
-    return ListenableBuilder(listenable: _display, builder: (context, _) {
-      final controls = chewie.customControls!;
-      return Stack(fit: StackFit.expand, children: [
-        if (settings != null) IduanJuVideoSurface(key: ObjectKey(chewie.videoPlayerController),
-          video: chewie.videoPlayerController, settings: settings,
-          danmaku: _danmaku, nativeCaption: _caption)
-        else ...[
-          VideoAspectSurface(video: chewie.videoPlayerController, mode: _display.aspectMode),
-          IgnorePointer(child: Align(alignment: const Alignment(0, .68),
-            child: ValueListenableBuilder<VideoPlayerValue>(
-              valueListenable: chewie.videoPlayerController,
-              builder: (context, value, _) => ClosedCaption(text: value.caption.text),
-            ),
-          )),
-        ],
-        if (settings?.inPictureInPicture != true)
-          fullscreen ? SafeArea(bottom: false, child: controls) : controls,
-      ]);
-    });
+    return ListenableBuilder(
+      listenable: _display,
+      builder: (context, _) {
+        final controls = chewie.customControls!;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (settings != null)
+              IduanJuVideoSurface(
+                key: ObjectKey(chewie.videoPlayerController),
+                video: chewie.videoPlayerController,
+                settings: settings,
+                danmaku: _danmaku,
+                nativeCaption: _caption,
+              )
+            else ...[
+              VideoAspectSurface(
+                video: chewie.videoPlayerController,
+                mode: _display.aspectMode,
+              ),
+              IgnorePointer(
+                child: Align(
+                  alignment: const Alignment(0, .68),
+                  child: ValueListenableBuilder<VideoPlayerValue>(
+                    valueListenable: chewie.videoPlayerController,
+                    builder: (context, value, _) =>
+                        ClosedCaption(text: value.caption.text),
+                  ),
+                ),
+              ),
+            ],
+            if (settings?.inPictureInPicture != true)
+              fullscreen ? SafeArea(bottom: false, child: controls) : controls,
+          ],
+        );
+      },
+    );
   }
 
   Future<bool> _startPictureInPicture(VideoPlayerController video) async {
     final id = IduanJuDevice.playerId(video);
-    if (_videoController != video || !IduanJuDevice.supportsPip || id < 0) return false;
+    if (_videoController != video || !IduanJuDevice.supportsPip || id < 0) {
+      return false;
+    }
     final settings = widget.enhancedSettings!;
     final size = video.value.size;
     settings.setPictureInPicture(true);
@@ -882,12 +1169,19 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         if (mounted) settings.setPictureInPicture(false);
         return false;
       }
-      if (!await IduanJuDevice.pictureInPicture(id, size.width.round(), size.height.round())) {
+      if (!await IduanJuDevice.pictureInPicture(
+        id,
+        size.width.round(),
+        size.height.round(),
+      )) {
         if (mounted) settings.setPictureInPicture(false);
         return false;
       }
       _pipTimer?.cancel();
-      _pipTimer = Timer(const Duration(milliseconds: 700), _checkPictureInPicture);
+      _pipTimer = Timer(
+        const Duration(milliseconds: 700),
+        _checkPictureInPicture,
+      );
       return true;
     } catch (_) {
       if (mounted) settings.setPictureInPicture(false);
@@ -897,10 +1191,15 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
   Future<void> _checkPictureInPicture() async {
     var active = false;
-    try { active = await IduanJuDevice.inPictureInPicture(); } catch (_) {}
+    try {
+      active = await IduanJuDevice.inPictureInPicture();
+    } catch (_) {}
     if (!mounted) return;
     if (active) {
-      _pipTimer = Timer(const Duration(milliseconds: 700), _checkPictureInPicture);
+      _pipTimer = Timer(
+        const Duration(milliseconds: 700),
+        _checkPictureInPicture,
+      );
     } else {
       widget.enhancedSettings?.setPictureInPicture(false);
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
@@ -909,7 +1208,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
   }
 
-  Future<void> _selectTrack(VideoPlayerController video, String kind, String id) async {
+  Future<void> _selectTrack(
+    VideoPlayerController video,
+    String kind,
+    String id,
+  ) async {
     final playerId = IduanJuDevice.playerId(video);
     await IduanJuDevice.selectTrack(playerId, kind, id);
     if (!mounted || video != _videoController || kind != 'subtitle') return;
@@ -917,11 +1220,17 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _caption.value = '';
     await video.setClosedCaptionFile(null);
     if (id == 'off' || IduanJuDevice.mediaPlayer(playerId) != null) return;
-    _captionTimer = Timer.periodic(const Duration(milliseconds: 240), (_) async {
+    _captionTimer = Timer.periodic(const Duration(milliseconds: 240), (
+      _,
+    ) async {
       if (!mounted || video != _videoController) return;
       try {
         final text = await IduanJuDevice.subtitle(playerId);
-        if (mounted && video == _videoController && video.closedCaptionFile == null) _caption.value = text;
+        if (mounted &&
+            video == _videoController &&
+            video.closedCaptionFile == null) {
+          _caption.value = text;
+        }
       } catch (_) {}
     });
   }
@@ -961,7 +1270,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _reportedVideoSize = size;
     final controller = _videoController;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && identical(controller, _videoController) &&
+      if (mounted &&
+          identical(controller, _videoController) &&
           _reportedVideoSize == size) {
         widget.onVideoSizeChanged?.call(size);
       }
@@ -975,10 +1285,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       return;
     }
     _reopenedAfterError = false;
-    unawaited(_initializePlayer(
-      resumeAt: _videoController?.value.position ?? _playbackStart,
-      direct: _playingOrigin,
-    ));
+    unawaited(
+      _initializePlayer(
+        resumeAt: _videoController?.value.position ?? _playbackStart,
+        direct: _playingOrigin,
+      ),
+    );
   }
 
   void _videoListener() {
@@ -988,7 +1300,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _reportVideoSize(value.size);
 
     final seeking = _isSeeking;
-    if (!value.hasError && !value.isBuffering && !seeking &&
+    if (!value.hasError &&
+        !value.isBuffering &&
+        !seeking &&
         value.position > _playbackStart + const Duration(milliseconds: 250)) {
       _startupAdvanced = true;
       _retryDirectOnError = false;
@@ -998,18 +1312,23 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
     if (value.hasError) {
       if (_retryStartup()) return;
-      if (!widget.isLive && _startupAdvanced && !_reopenedAfterError &&
-          value.position > Duration.zero && value.position < value.duration) {
+      if (!widget.isLive &&
+          _startupAdvanced &&
+          !_reopenedAfterError &&
+          value.position > Duration.zero &&
+          value.position < value.duration) {
         _reopenedAfterError = true;
         final request = _requestId;
         scheduleMicrotask(() {
           if (!_isDisposed && _requestId == request) {
-            unawaited(_initializePlayer(
-              resumeAt: value.position,
-              direct: _playingOrigin,
-              compatibility: _usingCompatibility,
-              sameRoute: true,
-            ));
+            unawaited(
+              _initializePlayer(
+                resumeAt: value.position,
+                direct: _playingOrigin,
+                compatibility: _usingCompatibility,
+                sameRoute: true,
+              ),
+            );
           }
         });
       }
@@ -1018,7 +1337,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     // 进度回调
     // 进度回调 (每秒最多回调一次，且在播放时回调)
-    if (widget.onProgress != null && value.isPlaying && !seeking && _startupAdvanced) {
+    if (widget.onProgress != null &&
+        value.isPlaying &&
+        !seeking &&
+        _startupAdvanced) {
       final currentPos = value.position;
       if (_lastProgressSaveTime == null ||
           (currentPos.inSeconds != _lastProgressSaveTime!.inSeconds)) {
@@ -1035,12 +1357,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       final duration = value.duration.inSeconds;
 
       // 跳过片头
-      if (!_introSkipped && !seeking && widget.skipConfig!.introTime > 0 &&
+      if (!_introSkipped &&
+          !seeking &&
+          widget.skipConfig!.introTime > 0 &&
           position < widget.skipConfig!.introTime) {
         _introSkipped = true;
-        unawaited(_videoController!.seekTo(
-          Duration(seconds: widget.skipConfig!.introTime),
-        ).catchError((Object _) {}));
+        unawaited(
+          _videoController!
+              .seekTo(Duration(seconds: widget.skipConfig!.introTime))
+              .catchError((Object _) {}),
+        );
         debugPrint('🛡️ 已跳过片头: ${widget.skipConfig!.introTime}s');
       }
 
@@ -1059,7 +1385,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     // 结束回调
     if (value.isCompleted ||
-        value.duration > Duration.zero && value.position >= value.duration && !value.isPlaying) {
+        value.duration > Duration.zero &&
+            value.position >= value.duration &&
+            !value.isPlaying) {
       _notifyEnded();
     }
   }
@@ -1150,13 +1478,17 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
 
     final placeholder = _playbackPlaceholder();
     final chewie = _chewieController;
-    final host = chewie == null ? null
+    final host = chewie == null
+        ? null
         : _IduanJuChewie(controller: chewie, child: _enhancedBody(chewie));
     if (host == null) return placeholder ?? const SizedBox.shrink();
-    return Stack(fit: StackFit.expand, children: [
-      Offstage(offstage: placeholder != null, child: host),
-      if (placeholder != null) placeholder,
-    ]);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(offstage: placeholder != null, child: host),
+        if (placeholder != null) placeholder,
+      ],
+    );
   }
 
   Widget? _playbackPlaceholder() {
@@ -1189,9 +1521,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         url: stream.url,
         headers: stream.headers,
         refreshUrl: () async {
-          final route = await ref.read(livePlaybackServiceProvider).resolve(
-            Uri.parse(widget.url), stream.headers, refresh: true,
-          );
+          final route = await ref
+              .read(livePlaybackServiceProvider)
+              .resolve(Uri.parse(widget.url), stream.headers, refresh: true);
           return route.uri;
         },
       );

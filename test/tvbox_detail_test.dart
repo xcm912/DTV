@@ -103,8 +103,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(last);
     await tester.pumpAndSettle();
-    final chip = find.ancestor(of: last, matching: find.byType(ChoiceChip));
-    expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
+    // Version picker is a RemoteAction chip now (TV focus ring);
+    // selected state is the primary-coloured background.
+    final chip = find.ancestor(of: last, matching: find.byType(Container)).first;
+    final decoration = tester.widget<Container>(chip).decoration as BoxDecoration;
+    expect(decoration.color, Theme.of(tester.element(last)).colorScheme.primary);
   });
 
   testWidgets('an enabled station joins the current search without reopening it', (tester) async {
