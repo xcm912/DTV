@@ -113,7 +113,7 @@ class _FixtureCatalog extends DoubanService {
 
   @override
   Future<DoubanCatalogPage> getRexxarPage(
-    String kind, String category, String type, {int pageStart = 0, int count = 24}
+    String kind, String category, String type, {int pageStart = 0, int count = 30}
   ) async => (items: _page(pageStart), nextStart: null);
 
   @override
