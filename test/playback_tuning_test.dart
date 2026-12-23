@@ -10,7 +10,7 @@ void main() {
     await applyMpvPlaybackProperties((name, value) async {
       applied.add(name);
       if (name == 'framedrop') throw UnsupportedError('older libmpv');
-    }, isLive: false);
+    }, isLive: false, platform: MpvPlatform.windows);
     expect(applied, contains('demuxer-readahead-secs'));
     expect(applied.last, 'demuxer-readahead-secs');
   });
@@ -29,19 +29,38 @@ void main() {
   test('UHD buffer is bounded and high-fps desktop tuning leaves mobile and live alone', () {
     final uhd = mpvPlaybackProperties(isLive: false, desktop: true,
       width: 3840, height: 2160, fps: 59.94);
-    expect(uhd['demuxer-max-bytes'], '${256 * 1024 * 1024}');
+    expect(uhd['demuxer-max-bytes'], '${512 * 1024 * 1024}');
     expect(uhd['interpolation'], 'no');
     expect(uhd, isNot(contains('hwdec'))); // VideoController owns fallback.
     final movie = mpvPlaybackProperties(isLive: false, desktop: true,
       width: 3840, height: 2160, fps: 24);
-    expect(movie, isNot(contains('scale')));
-    for (final p in [
-      mpvPlaybackProperties(isLive: true, desktop: true, width: 3840, fps: 60),
-      mpvPlaybackProperties(isLive: false, width: 3840, fps: 60),
-      mpvPlaybackProperties(isLive: false, desktop: true, width: 1920, height: 1080, fps: 60),
-    ]) {
-      expect(p, isNot(contains('scale')));
-    }
+    expect(movie['scale'], 'spline36'); // quality scaler below 50fps
+    // The bilinear light mode is only for non-live desktop UHD >= 50fps.
+    expect(mpvPlaybackProperties(isLive: true, desktop: true, width: 3840, fps: 60)['scale'],
+        'spline36');
+    expect(mpvPlaybackProperties(isLive: false, desktop: true, width: 1920, height: 1080, fps: 60)['scale'],
+        'spline36');
+    expect(uhd['scale'], 'bilinear');
+  });
+
+  test('windows and ios tuning carries mpv quality options, other platforms gated', () async {
+    final win = mpvPlaybackProperties(isLive: false, platform: MpvPlatform.windows);
+    expect(win['scale'], 'spline36');
+    expect(win['hr-seek'], 'yes');
+    expect(win['demuxer-max-bytes'], '${256 * 1024 * 1024}');
+    expect(win['slang'], contains('zh'));
+    expect(win, isNot(contains('vo')));
+    expect(win, isNot(contains('hwdec')));
+    final ios = mpvPlaybackProperties(isLive: false, platform: MpvPlatform.ios);
+    expect(ios['scale'], 'bilinear');
+    expect(ios['demuxer-max-bytes'], '${128 * 1024 * 1024}');
+    final live = mpvPlaybackProperties(isLive: true, platform: MpvPlatform.windows);
+    expect(live, isNot(contains('cache-pause')));
+
+    var calls = 0;
+    await applyMpvPlaybackProperties((_, __) async => calls++,
+        isLive: false, platform: MpvPlatform.other);
+    expect(calls, 0);
   });
 
   test('native buffering targets the selected controller and tolerates missing platform support', () async {
