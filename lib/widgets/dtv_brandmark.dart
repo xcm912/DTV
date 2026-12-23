@@ -43,26 +43,24 @@ class DtvBrandmark extends StatelessWidget {
             ),
           ),
           SizedBox(width: height * .3),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: 'D',
-                  style: TextStyle(
-                    color: dark ? Colors.white : const Color(0xFF14213D),
-                  ),
-                ),
-                const TextSpan(
-                  text: 'TV',
-                  style: TextStyle(color: Color(0xFFF59E0B)),
-                ),
-              ],
-            ),
-            style: TextStyle(
-              fontSize: height * .74,
-              fontWeight: FontWeight.w800,
-              letterSpacing: height * .04,
-              height: 1,
+          // Wordmark option A (Jason approved): navy -> amber gradient,
+          // echoing the icon's navy triangle on amber. Dark theme starts
+          // from a lighter blue so the D stays readable.
+          ShaderMask(
+            shaderCallback: (bounds) => LinearGradient(
+              colors: dark
+                  ? const [Color(0xFF7FB2F0), Color(0xFFF59E0B)]
+                  : const [Color(0xFF14285A), Color(0xFFF59E0B)],
+            ).createShader(bounds),
+            child: Text(
+              'DTV',
+              style: TextStyle(
+                fontSize: height * .74,
+                fontWeight: FontWeight.w800,
+                letterSpacing: height * .04,
+                height: 1,
+                color: Colors.white,
+              ),
             ),
           ),
         ],
