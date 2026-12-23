@@ -22,6 +22,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
   final _content = FocusScopeNode(debugLabel: 'TV content');
   final _navItems = <String, FocusNode>{};
   bool _sidebarFocusInitialized = false;
+  DateTime? _lastBackAtHome;
 
   FocusNode _navItem(String path) => _navItems.putIfAbsent(
     path,
@@ -153,10 +154,41 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     });
   }
 
+  /// Layered back behavior for the shell: from any tab other than home,
+  /// back returns home (and lands focus on the sidebar home item); on
+  /// home, back needs a second press within 2s to exit, so a stray
+  /// remote press never drops the user out of the app. Pushed routes
+  /// above the shell pop normally before this is consulted.
+  void _handleShellBack() {
+    if (widget.currentPath != '/') {
+      _lastBackAtHome = null;
+      context.go('/');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _enterSidebar();
+      });
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackAtHome != null &&
+        now.difference(_lastBackAtHome!) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackAtHome = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('再按一次返回退出 DTV'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isTv = ref.watch(androidTvProvider).value ?? false;
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     final currentPath = widget.currentPath;
     final viewport = MediaQuery.sizeOf(context);
     final tabletLandscape =
@@ -213,7 +245,12 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           _navItem('/settings');
         }
 
-        return Scaffold(
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop) _handleShellBack();
+          },
+          child: Scaffold(
           backgroundColor: theme.scaffoldBackgroundColor,
           body: Row(
             children: [
@@ -381,6 +418,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                     ),
                   ),
                 ),
+          ),
         );
       },
     );
