@@ -8,6 +8,8 @@ import '../models/site.dart';
 import '../models/movie.dart';
 import '../services/tvbox_service.dart';
 import '../services/catpaw_service.dart';
+import '../services/qr_input_service.dart';
+import '../widgets/qr_input_panel.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/enhanced_source_ui.dart';
@@ -27,44 +29,72 @@ class EnhancedSourcesPage extends StatelessWidget {
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        const SourceIntro(title: '更多内容，一个入口',
+        const SourceIntro(
+          title: '更多内容，一个入口',
           description: '连接你喜欢的站点和小程序，在首页一起搜索、发现和播放。',
-          icon: LucideIcons.sparkles, palette: SourcePalette.overview),
-        Card(child: ListTile(
-          leading: const SourceIcon(icon: LucideIcons.fileCode, palette: SourcePalette.tvBox),
-          title: const Text('TVBox 站源'),
-          subtitle: const Text('导入 Python 站源，扩展影视资源'),
-          trailing: const Icon(LucideIcons.chevronRight),
-          onTap: () => _open(context, const TvBoxSourcesPage()),
-        )),
-        Card(child: ListTile(
-          leading: const SourceIcon(icon: LucideIcons.layers, palette: SourcePalette.hiker),
-          title: const Text('海阔小程序'),
-          subtitle: const Text('影视、短剧与电台，随时探索'),
-          trailing: const Icon(LucideIcons.chevronRight),
-          onTap: () => _open(context, const HikerSourcesPage()),
-        )),
-        Card(child: ListTile(
-          leading: const SourceIcon(icon: LucideIcons.fileCode, palette: SourcePalette.tvBox),
-          title: const Text('猫爪js源'),
-          subtitle: const Text('导入 JS 影视源，搜索、分类与播放'),
-          trailing: const Icon(LucideIcons.chevronRight),
-          onTap: () => _open(context, const CatPawSourcesPage()),
-        )),
-        Card(child: ListTile(
-          leading: const SourceIcon(icon: LucideIcons.package, palette: SourcePalette.iduanju),
-          title: const Text('iDuanJu 源'),
-          subtitle: const Text('安装插件、订阅目录与阅读'),
-          trailing: const Icon(LucideIcons.chevronRight),
-          onTap: () => _open(context, const IduanJuSourcesPage()),
-        )),
-        Card(child: ListTile(
-          leading: const SourceIcon(icon: LucideIcons.globe, palette: SourcePalette.web),
-          title: const Text('网页源'),
-          subtitle: const Text('收藏常用网站，连接音乐和视频'),
-          trailing: const Icon(LucideIcons.chevronRight),
-          onTap: () => _open(context, const WebSourcesPage()),
-        )),
+          icon: LucideIcons.sparkles,
+          palette: SourcePalette.overview,
+        ),
+        Card(
+          child: ListTile(
+            leading: const SourceIcon(
+              icon: LucideIcons.fileCode,
+              palette: SourcePalette.tvBox,
+            ),
+            title: const Text('TVBox 站源'),
+            subtitle: const Text('导入 Python 站源，扩展影视资源'),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => _open(context, const TvBoxSourcesPage()),
+          ),
+        ),
+        Card(
+          child: ListTile(
+            leading: const SourceIcon(
+              icon: LucideIcons.layers,
+              palette: SourcePalette.hiker,
+            ),
+            title: const Text('海阔小程序'),
+            subtitle: const Text('影视、短剧与电台，随时探索'),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => _open(context, const HikerSourcesPage()),
+          ),
+        ),
+        Card(
+          child: ListTile(
+            leading: const SourceIcon(
+              icon: LucideIcons.fileCode,
+              palette: SourcePalette.tvBox,
+            ),
+            title: const Text('猫爪js源'),
+            subtitle: const Text('导入 JS 影视源，搜索、分类与播放'),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => _open(context, const CatPawSourcesPage()),
+          ),
+        ),
+        Card(
+          child: ListTile(
+            leading: const SourceIcon(
+              icon: LucideIcons.package,
+              palette: SourcePalette.iduanju,
+            ),
+            title: const Text('iDuanJu 源'),
+            subtitle: const Text('安装插件、订阅目录与阅读'),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => _open(context, const IduanJuSourcesPage()),
+          ),
+        ),
+        Card(
+          child: ListTile(
+            leading: const SourceIcon(
+              icon: LucideIcons.globe,
+              palette: SourcePalette.web,
+            ),
+            title: const Text('网页源'),
+            subtitle: const Text('收藏常用网站，连接音乐和视频'),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => _open(context, const WebSourcesPage()),
+          ),
+        ),
       ],
     ),
   );
@@ -125,6 +155,153 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
           .add(file.name, await file.readAsBytes());
     }
   });
+
+  void _addOnline() {
+    final nameController = TextEditingController();
+    final urlController = TextEditingController();
+    String? error;
+    var saving = false;
+
+    Future<String?> submit(String name, String url) async {
+      try {
+        await ref
+            .read(tvBoxServiceProvider)
+            .addOnline(url, name: name.isEmpty ? null : name);
+        return null;
+      } catch (failure) {
+        return _message(failure);
+      }
+    }
+
+    showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('在线添加站源'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: urlController,
+                  decoration: InputDecoration(
+                    labelText: 'py 在线源链接',
+                    hintText: 'https://…/source.py',
+                    errorText: error,
+                  ),
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(labelText: '名称（可选）'),
+                  maxLength: 80,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '只导入你信任的源：在线 py 文件会在本机运行。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    QrInputPanel(
+                      title: '在线添加站源',
+                      fields: const [
+                        QrFormField(
+                          key: 'url',
+                          label: 'py 在线源链接',
+                          hint: 'https://…/source.py',
+                          required: true,
+                        ),
+                        QrFormField(
+                          key: 'name',
+                          label: '名称（可选）',
+                          maxLength: 80,
+                        ),
+                      ],
+                      onSubmit: (values) async {
+                        final failure = await submit(
+                          values['name'] ?? '',
+                          values['url'] ?? '',
+                        );
+                        if (failure == null && mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            const SnackBar(
+                              content: Text('已通过手机扫码添加在线站源'),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                          Future<void>.delayed(
+                            const Duration(milliseconds: 400),
+                            () {
+                              if (context.mounted) Navigator.pop(context);
+                            },
+                          );
+                        }
+                        return failure;
+                      },
+                      onSuccess: () {},
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          '遥控器输入不方便？\n用手机扫左侧二维码，在手机上粘贴在线源链接，点添加后这里会自动下载并导入。',
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.6,
+                            color: Theme.of(context).colorScheme.secondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        saving = true;
+                        error = null;
+                      });
+                      final failure = await submit(
+                        nameController.text.trim(),
+                        urlController.text.trim(),
+                      );
+                      if (!context.mounted) return;
+                      if (failure == null) {
+                        Navigator.pop(context);
+                      } else {
+                        setDialogState(() {
+                          saving = false;
+                          error = failure;
+                        });
+                      }
+                    },
+              child: Text(saving ? '下载中…' : '添加'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _rename(TvBoxSource source) async {
     var name = source.name;
@@ -190,18 +367,29 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          SourceIntro(title: '你的影视站源', icon: LucideIcons.fileCode,
+          SourceIntro(
+            title: '你的影视站源',
+            icon: LucideIcons.fileCode,
             palette: SourcePalette.tvBox,
             count: sources.value?.length,
             enabled: sources.value?.where((s) => s.enabled).length,
             description: TvBoxService.supported
-              ? '已启用的站源会参与首页搜索。导入你信任的 Python 站源，开始探索。'
-              : 'TVBox Python 站源支持 Android、iOS 和 Windows。',
-            actions: [FilledButton.icon(
-              onPressed: _saving || !TvBoxService.supported ? null : _import,
-              icon: const Icon(LucideIcons.plus),
-              label: const Text('导入 .py 文件'),
-            )],
+                ? '已启用的站源会参与首页搜索。导入你信任的 Python 站源，开始探索。'
+                : 'TVBox Python 站源支持 Android、iOS 和 Windows。',
+            actions: [
+              FilledButton.icon(
+                onPressed: _saving || !TvBoxService.supported ? null : _import,
+                icon: const Icon(LucideIcons.plus),
+                label: const Text('导入 .py 文件'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _saving || !TvBoxService.supported
+                    ? null
+                    : _addOnline,
+                icon: const Icon(LucideIcons.link),
+                label: const Text('在线添加'),
+              ),
+            ],
           ),
           if (_saving) const LinearProgressIndicator(),
           if (_error != null)
@@ -216,17 +404,26 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
                 ? [const ListTile(title: Text('还没有 TVBox 站源'))]
                 : [
                     for (final source in items)
-                      Card(child: SourceListTile(
-                        leading: const SourceIcon(icon: LucideIcons.fileCode),
-                        title: Text(source.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(source.filename, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        onTap: _saving || !source.enabled
-                            ? null
-                            : () => _open(
-                                context,
-                                TvBoxBrowsePage(source: source),
-                              ),
-                        actions: [
+                      Card(
+                        child: SourceListTile(
+                          leading: const SourceIcon(icon: LucideIcons.fileCode),
+                          title: Text(
+                            source.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            source.filename,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: _saving || !source.enabled
+                              ? null
+                              : () => _open(
+                                  context,
+                                  TvBoxBrowsePage(source: source),
+                                ),
+                          actions: [
                             OutlinedButton(
                               onPressed: _saving || !source.enabled
                                   ? null
@@ -266,8 +463,9 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
                                 ),
                               ],
                             ),
-                        ],
-                      )),
+                          ],
+                        ),
+                      ),
                   ],
           ),
         ],
@@ -286,7 +484,9 @@ class TvBoxBrowsePage extends ConsumerStatefulWidget {
 }
 
 class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
-  TvBoxService get _service => widget.catPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
+  TvBoxService get _service => widget.catPaw
+      ? ref.read(catPawServiceProvider)
+      : ref.read(tvBoxServiceProvider);
   final _query = TextEditingController();
   final _filters = <String, String>{};
   Map<String, dynamic>? _home;
@@ -336,7 +536,8 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
           Map.of(_filters),
         ]);
       } else {
-        final home = (refreshCatalog ? null : _home) ??
+        final home =
+            (refreshCatalog ? null : _home) ??
             await service.browse(source, 'home', [true]);
         if (!mounted || request != _request) return;
         if (!identical(_home, home)) setState(() => _home = home);
@@ -352,9 +553,7 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
             ? service.videos(source, _home!)
             : items;
         _hasMore =
-            !recommended &&
-            items.isNotEmpty &&
-            (count == null || page < count);
+            !recommended && items.isNotEmpty && (count == null || page < count);
         _loading = false;
       });
     } catch (error) {
@@ -515,7 +714,11 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
                       subtitle: item.year ?? '',
                       onTap: () => _open(
                         context,
-                        TvBoxVideoPage(source: widget.source, video: item, catPaw: widget.catPaw),
+                        TvBoxVideoPage(
+                          source: widget.source,
+                          video: item,
+                          catPaw: widget.catPaw,
+                        ),
                       ),
                     );
                   },
@@ -548,7 +751,12 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
 }
 
 class TvBoxVideoPage extends ConsumerStatefulWidget {
-  const TvBoxVideoPage({super.key, required this.source, required this.video, this.catPaw = false});
+  const TvBoxVideoPage({
+    super.key,
+    required this.source,
+    required this.video,
+    this.catPaw = false,
+  });
   final TvBoxSource source;
   final VideoDetail video;
   final bool catPaw;
@@ -558,7 +766,9 @@ class TvBoxVideoPage extends ConsumerStatefulWidget {
 }
 
 class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
-  TvBoxService get _service => widget.catPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
+  TvBoxService get _service => widget.catPaw
+      ? ref.read(catPawServiceProvider)
+      : ref.read(tvBoxServiceProvider);
   late Future<VideoDetail> _detail;
   int _lineIndex = 0;
   bool _resolving = false;
@@ -592,21 +802,26 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
           initialEpisode: index,
           resolveEpisode: resolve,
           resolveEpisodeFallback: (episode, url) => service.resolveAlternative(
-            widget.source, group.name, group.urls[episode], url,
+            widget.source,
+            group.name,
+            group.urls[episode],
+            url,
           ),
         ),
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(
-          content: Text(_message(error)),
-          action: error is TvBoxWebPlayback ? SnackBarAction(
-            label: '打开播放网页',
-            onPressed: () => openTvBoxPlaybackPage(context, error.url),
-          ) : null,
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_message(error)),
+            action: error is TvBoxWebPlayback
+                ? SnackBarAction(
+                    label: '打开播放网页',
+                    onPressed: () => openTvBoxPlaybackPage(context, error.url),
+                  )
+                : null,
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _resolving = false);
@@ -687,7 +902,9 @@ Future<void> openTvBoxPlaybackPage(BuildContext context, Uri url) async {
     // Some TV devices have no handler for web addresses.
   }
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('设备无法打开播放网页')));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('设备无法打开播放网页')));
   }
 }
 
