@@ -17,8 +17,12 @@ import 'live_playback_service.dart' show mediaHeadersFor;
 final adBlockServiceProvider = Provider((ref) => AdBlockService(ref));
 
 typedef _PlaybackHeaders = ({Uri origin, Map<String, String> headers});
-typedef _CachedPlaylist = ({DateTime expires, Uri uri, List<int> bytes,
-    Map<String, List<String>> headers});
+typedef _CachedPlaylist = ({
+  DateTime expires,
+  Uri uri,
+  List<int> bytes,
+  Map<String, List<String>> headers,
+});
 
 class AdBlockService {
   AdBlockService(this._ref);
@@ -57,6 +61,9 @@ class AdBlockService {
         InternetAddress.loopbackIPv4,
         0,
       );
+      // No idle-connection reaping timer: the proxy lives for the
+      // whole app session and connections are player-owned.
+      server.idleTimeout = null;
       server.listen(
         _handle,
         onError: (Object error) {
@@ -90,7 +97,8 @@ class AdBlockService {
     if (forwarded.isEmpty) return _proxyUrl(originalUrl);
     // Reopening the same source must keep its signed child URLs and cache.
     for (final entry in _sessions.entries.toList()) {
-      if (entry.value.origin == origin && mapEquals(entry.value.headers, forwarded)) {
+      if (entry.value.origin == origin &&
+          mapEquals(entry.value.headers, forwarded)) {
         _sessions.remove(entry.key);
         _sessions[entry.key] = entry.value;
         return _proxyUrl(originalUrl, session: entry.key);
@@ -211,11 +219,16 @@ class AdBlockService {
     }
 
     final token = CancelToken();
-    unawaited(downstream.done.then<void>((_) {
-      if (!token.isCancelled) token.cancel('Player connection closed');
-    }, onError: (Object _, StackTrace _) {
-      if (!token.isCancelled) token.cancel('Player connection closed');
-    }));
+    unawaited(
+      downstream.done.then<void>(
+        (_) {
+          if (!token.isCancelled) token.cancel('Player connection closed');
+        },
+        onError: (Object _, StackTrace _) {
+          if (!token.isCancelled) token.cancel('Player connection closed');
+        },
+      ),
+    );
     final deadline = media
         ? null
         : Timer(const Duration(seconds: 18), token.cancel);
@@ -341,12 +354,15 @@ class AdBlockService {
       if (cached.expires.isAfter(DateTime.now())) {
         _playlists.remove(cacheKey);
         _playlists[cacheKey!] = cached;
-        return (Response<ResponseBody>(
-          requestOptions: RequestOptions(path: cached.uri.toString()),
-          statusCode: HttpStatus.ok,
-          headers: Headers.fromMap(cached.headers),
-          data: ResponseBody.fromBytes(cached.bytes, HttpStatus.ok),
-        ), cached.bytes);
+        return (
+          Response<ResponseBody>(
+            requestOptions: RequestOptions(path: cached.uri.toString()),
+            statusCode: HttpStatus.ok,
+            headers: Headers.fromMap(cached.headers),
+            data: ResponseBody.fromBytes(cached.bytes, HttpStatus.ok),
+          ),
+          cached.bytes,
+        );
       }
       _playlists.remove(cacheKey);
       _playlistBytes -= cached.bytes.length;
@@ -380,12 +396,19 @@ class AdBlockService {
             final previous = _playlists.remove(cacheKey);
             if (previous != null) _playlistBytes -= previous.bytes.length;
             while (_playlists.isNotEmpty &&
-                (_playlists.length >= 32 || _playlistBytes + data.length > 8 * 1024 * 1024)) {
-              _playlistBytes -= _playlists.remove(_playlists.keys.first)!.bytes.length;
+                (_playlists.length >= 32 ||
+                    _playlistBytes + data.length > 8 * 1024 * 1024)) {
+              _playlistBytes -= _playlists
+                  .remove(_playlists.keys.first)!
+                  .bytes
+                  .length;
             }
-            _playlists[cacheKey] = (expires: DateTime.now().add(const Duration(minutes: 2)),
-                uri: response.requestOptions.uri, bytes: data,
-                headers: response.headers.map);
+            _playlists[cacheKey] = (
+              expires: DateTime.now().add(const Duration(minutes: 2)),
+              uri: response.requestOptions.uri,
+              bytes: data,
+              headers: response.headers.map,
+            );
             _playlistBytes += data.length;
           }
         }
@@ -502,13 +525,20 @@ class AdBlockService {
               wrap(resolveHlsUrl(baseUri, line)),
       ].join('\n');
     }
-    final enabled = !keepTimeline &&
+    final enabled =
+        !keepTimeline &&
         await _ref.read(configServiceProvider).getAdBlockEnabled();
+    // No ENDLIST and no VOD playlist type: sliding-window live.
+    // filterHlsAds restricts itself to explicit markers/rules there.
+    final live =
+        !content.split('\n').any((line) => line.trim() == '#EXT-X-ENDLIST') &&
+        !content.contains('#EXT-X-PLAYLIST-TYPE:VOD');
     final playlist = content.contains('#EXTINF') && enabled
         ? filterHlsAds(
             content,
             baseUri,
             originalUri: originalUri,
+            live: live,
             adKeywords: _ref.read(adBlockKeywordsProvider),
             whitelist: _ref.read(adBlockWhitelistProvider),
             sourceRules: await _ref.read(hlsAdRulesProvider.future),
