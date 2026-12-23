@@ -44,14 +44,15 @@ class VideoDetailPage extends ConsumerStatefulWidget {
   ConsumerState<VideoDetailPage> createState() => _VideoDetailPageState();
 }
 
-class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsBindingObserver, TickerProviderStateMixin {
+class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   late TabController _tabController;
   late HistoryNotifier _historyNotifier;
-  
+
   DoubanSubject? _fullSubject;
   bool _isDetailLoading = true;
   String _doubanId = '';
-  
+
   // 核心数据
   final List<VideoDetail> _availableSources = [];
   final Map<String, TvBoxSource> _tvBoxSources = {};
@@ -87,15 +88,17 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   final _scoreMap = <VideoDetail, double>{};
   final _qualityInfoMap = <VideoDetail, VideoQualityInfo>{};
-  final _samples = <VideoDetail, ({int line, int episode, TvBoxPlayback playback})>{};
+  final _samples =
+      <VideoDetail, ({int line, int episode, TvBoxPlayback playback})>{};
   final _autoAttempted = <VideoDetail>{};
   final _probeQueue = <VideoDetail>[];
   final _probes = <VideoDetail>{};
   final _probeTokens = <VideoDetail, CancelToken>{};
   bool _manualProbing = false;
   final _tvBoxDetails = <VideoDetail, Future<VideoDetail>>{};
-  
-  final GlobalKey<EchoVideoPlayerState> _playerKey = GlobalKey<EchoVideoPlayerState>();
+
+  final GlobalKey<EchoVideoPlayerState> _playerKey =
+      GlobalKey<EchoVideoPlayerState>();
 
   // Remote focus for the episode/source panel: explicit nodes so D-pad
   // down from a tab lands in that tab's content (previously traversal
@@ -132,20 +135,21 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     // 1. 尝试从历史记录中恢复状态
     final history = ref.read(historyProvider).value ?? [];
     final record = history.firstWhere(
-      (r) => r.searchTitle == widget.subject.title &&
+      (r) =>
+          r.searchTitle == widget.subject.title &&
           (widget.preferredSource == null ||
               r.sourceName == widget.preferredSource!.sourceName),
       orElse: () => PlayRecord(
-        title: '', 
-        sourceName: '', 
-        cover: '', 
-        year: '', 
-        index: 0, 
-        totalEpisodes: 0, 
-        playTime: 0, 
-        totalTime: 0, 
-        saveTime: 0, 
-        searchTitle: ''
+        title: '',
+        sourceName: '',
+        cover: '',
+        year: '',
+        index: 0,
+        totalEpisodes: 0,
+        playTime: 0,
+        totalTime: 0,
+        saveTime: 0,
+        searchTitle: '',
       ),
     );
 
@@ -154,7 +158,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       setState(() {
         _currentEpisodeIndex = record.index;
         _initialResumePosition = record.playTime.toDouble();
-        if (_doubanId.isEmpty && record.doubanId != null && record.doubanId!.isNotEmpty) {
+        if (_doubanId.isEmpty &&
+            record.doubanId != null &&
+            record.doubanId!.isNotEmpty) {
           _doubanId = record.doubanId!;
         }
       });
@@ -177,7 +183,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final catPaw = ref.read(catPawServiceProvider);
     unawaited(_loadMetadata());
 
-    final cmsSites = configService.getSites().catchError((Object _) => <SiteConfig>[]);
+    final cmsSites = configService.getSites().catchError(
+      (Object _) => <SiteConfig>[],
+    );
     final stations = tvBox.sources().catchError((Object _) => <TvBoxSource>[]);
     final websites = web.sources().catchError((Object _) => <WebSource>[]);
     final programs = hiker.sources().catchError((Object _) => <HikerSource>[]);
@@ -188,10 +196,18 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final hikerSources = (await programs).where((source) => source.enabled);
     final catSources = (await cats).where((source) => source.enabled);
     if (!mounted) return;
-    _tvBoxSources.addEntries(tvBoxSources.map((source) => MapEntry(source.id, source)));
-    _webSources.addEntries(webSources.map((source) => MapEntry(source.id, source)));
-    _hikerSources.addEntries(hikerSources.map((source) => MapEntry(source.id, source)));
-    _catPawSources.addEntries(catSources.map((source) => MapEntry(source.id, source)));
+    _tvBoxSources.addEntries(
+      tvBoxSources.map((source) => MapEntry(source.id, source)),
+    );
+    _webSources.addEntries(
+      webSources.map((source) => MapEntry(source.id, source)),
+    );
+    _hikerSources.addEntries(
+      hikerSources.map((source) => MapEntry(source.id, source)),
+    );
+    _catPawSources.addEntries(
+      catSources.map((source) => MapEntry(source.id, source)),
+    );
 
     final title = _normalizeTitle(widget.subject.title);
     await for (final results in cmsService.searchAllStream(
@@ -215,19 +231,29 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       ],
     )) {
       if (!mounted) return;
-      _addSources(results.where((video) {
-        final candidate = _normalizeTitle(video.title);
-        final year = widget.subject.year;
-        return candidate.isNotEmpty &&
-            (candidate.contains(title) || title.contains(candidate)) &&
-            (year == null || year.isEmpty || video.year == null ||
-              video.year!.isEmpty || video.year == year);
-      }));
+      _addSources(
+        results.where((video) {
+          final candidate = _normalizeTitle(video.title);
+          final year = widget.subject.year;
+          return candidate.isNotEmpty &&
+              (candidate.contains(title) || title.contains(candidate)) &&
+              (year == null ||
+                  year.isEmpty ||
+                  video.year == null ||
+                  video.year!.isEmpty ||
+                  video.year == year);
+        }),
+      );
     }
     if (!mounted) return;
     setState(() {
       _isSearching = false;
-      _noSitesConfigured = sites.isEmpty && _tvBoxSources.isEmpty && _webSources.isEmpty && _hikerSources.isEmpty && _catPawSources.isEmpty;
+      _noSitesConfigured =
+          sites.isEmpty &&
+          _tvBoxSources.isEmpty &&
+          _webSources.isEmpty &&
+          _hikerSources.isEmpty &&
+          _catPawSources.isEmpty;
       if (_availableSources.isEmpty) {
         _loadingMessage = _noSitesConfigured ? '未配置有效视频源' : '未搜到可用资源';
       }
@@ -237,37 +263,67 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   Future<void> _loadSelectedResults() async {
     final preferred = widget.preferredSource;
-    final candidates = {...widget.searchResults, if (preferred != null) preferred};
+    final candidates = {
+      ...widget.searchResults,
+      if (preferred != null) preferred,
+    };
     final (stations, websites, programs, cats) = await (
       candidates.any((video) => video.isTvBox)
-          ? ref.read(tvBoxServiceProvider).sources().catchError((Object _) => <TvBoxSource>[])
+          ? ref
+                .read(tvBoxServiceProvider)
+                .sources()
+                .catchError((Object _) => <TvBoxSource>[])
           : Future.value(<TvBoxSource>[]),
       candidates.any((video) => video.isWebSource)
-          ? ref.read(webSourceServiceProvider).sources().catchError((Object _) => <WebSource>[])
+          ? ref
+                .read(webSourceServiceProvider)
+                .sources()
+                .catchError((Object _) => <WebSource>[])
           : Future.value(<WebSource>[]),
       candidates.any((video) => video.isHiker)
-          ? ref.read(hikerServiceProvider).sources().catchError((Object _) => <HikerSource>[])
+          ? ref
+                .read(hikerServiceProvider)
+                .sources()
+                .catchError((Object _) => <HikerSource>[])
           : Future.value(<HikerSource>[]),
       candidates.any((video) => video.isCatPaw)
-          ? ref.read(catPawServiceProvider).sources().catchError((Object _) => <CatPawSource>[])
+          ? ref
+                .read(catPawServiceProvider)
+                .sources()
+                .catchError((Object _) => <CatPawSource>[])
           : Future.value(<CatPawSource>[]),
     ).wait;
     if (!mounted) return;
-    _tvBoxSources.addEntries(stations.where((source) => source.enabled)
-        .map((source) => MapEntry(source.id, source)));
-    _webSources.addEntries(websites.where((source) => source.enabled)
-        .map((source) => MapEntry(source.id, source)));
-    _hikerSources.addEntries(programs.where((source) => source.enabled)
-        .map((source) => MapEntry(source.id, source)));
-    _catPawSources.addEntries(cats.where((source) => source.enabled)
-        .map((source) => MapEntry(source.id, source)));
+    _tvBoxSources.addEntries(
+      stations
+          .where((source) => source.enabled)
+          .map((source) => MapEntry(source.id, source)),
+    );
+    _webSources.addEntries(
+      websites
+          .where((source) => source.enabled)
+          .map((source) => MapEntry(source.id, source)),
+    );
+    _hikerSources.addEntries(
+      programs
+          .where((source) => source.enabled)
+          .map((source) => MapEntry(source.id, source)),
+    );
+    _catPawSources.addEntries(
+      cats
+          .where((source) => source.enabled)
+          .map((source) => MapEntry(source.id, source)),
+    );
 
-    final available = candidates.where(
-      (video) => (!video.isTvBox || _tvBoxSources.containsKey(video.source)) &&
-          (!video.isCatPaw || _catPawSources.containsKey(video.source)) &&
-          (!video.isWebSource || _webSources.containsKey(video.source)) &&
-          (!video.isHiker || _hikerSources.containsKey(video.source)),
-    ).toList();
+    final available = candidates
+        .where(
+          (video) =>
+              (!video.isTvBox || _tvBoxSources.containsKey(video.source)) &&
+              (!video.isCatPaw || _catPawSources.containsKey(video.source)) &&
+              (!video.isWebSource || _webSources.containsKey(video.source)) &&
+              (!video.isHiker || _hikerSources.containsKey(video.source)),
+        )
+        .toList();
     setState(() {
       _isSearching = false;
       _isDetailLoading = false;
@@ -287,33 +343,51 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   static String _normalizeTitle(String title) =>
       title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
 
-  Future<void> _addNewStations(List<TvBoxSource> stations, {bool catPaw = false}) async {
-    final Map<String, TvBoxSource> sourceMap = catPaw ? _catPawSources : _tvBoxSources;
-    final additions = stations.where((station) =>
-        station.enabled && !sourceMap.containsKey(station.id)).toList();
+  Future<void> _addNewStations(
+    List<TvBoxSource> stations, {
+    bool catPaw = false,
+  }) async {
+    final Map<String, TvBoxSource> sourceMap = catPaw
+        ? _catPawSources
+        : _tvBoxSources;
+    final additions = stations
+        .where(
+          (station) => station.enabled && !sourceMap.containsKey(station.id),
+        )
+        .toList();
     if (additions.isEmpty) return;
-    final TvBoxService service = catPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
+    final TvBoxService service = catPaw
+        ? ref.read(catPawServiceProvider)
+        : ref.read(tvBoxServiceProvider);
     final title = _normalizeTitle(widget.subject.title);
     for (final station in additions) {
       sourceMap[station.id] = station;
     }
-    await Future.wait(additions.map((station) async {
-      try {
-        final videos = await service.search(station, widget.subject.title);
-        if (!mounted) return;
-        _addSources(videos.where((video) {
-          final candidate = _normalizeTitle(video.title);
-          final year = widget.subject.year;
-          return candidate.isNotEmpty &&
-              (candidate.contains(title) || title.contains(candidate)) &&
-              (year == null || year.isEmpty || video.year == null || video.year!.isEmpty || video.year == year);
-        }));
-      } catch (_) {
-        if (mounted && identical(sourceMap[station.id], station)) {
-          sourceMap.remove(station.id);
+    await Future.wait(
+      additions.map((station) async {
+        try {
+          final videos = await service.search(station, widget.subject.title);
+          if (!mounted) return;
+          _addSources(
+            videos.where((video) {
+              final candidate = _normalizeTitle(video.title);
+              final year = widget.subject.year;
+              return candidate.isNotEmpty &&
+                  (candidate.contains(title) || title.contains(candidate)) &&
+                  (year == null ||
+                      year.isEmpty ||
+                      video.year == null ||
+                      video.year!.isEmpty ||
+                      video.year == year);
+            }),
+          );
+        } catch (_) {
+          if (mounted && identical(sourceMap[station.id], station)) {
+            sourceMap.remove(station.id);
+          }
         }
-      }
-    }));
+      }),
+    );
   }
 
   Future<void> _loadMetadata() async {
@@ -323,8 +397,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         final results = await service.search(widget.subject.title);
         if (!mounted) return;
         final normalized = _normalizeTitle(widget.subject.title);
-        _doubanId = results.where((item) => _normalizeTitle(item.title) == normalized)
-            .firstOrNull?.id ?? '';
+        _doubanId =
+            results
+                .where((item) => _normalizeTitle(item.title) == normalized)
+                .firstOrNull
+                ?.id ??
+            '';
       }
       if (_doubanId.isNotEmpty) {
         final metadata = await service.getDetail(_doubanId);
@@ -349,13 +427,18 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       mounted && _sourceRequest == 0 && _currentSource == null;
 
   void _maybeStartAutomaticPlayback() {
-    if (!_canAutoSelect || _autoSelecting ||
+    if (!_canAutoSelect ||
+        _autoSelecting ||
         !_availableSources.any((source) => !_autoAttempted.contains(source))) {
       return;
     }
     if (_isSearching || _isOptimizing) {
-      if (_availableSources.any((source) => !_autoAttempted.contains(source) &&
-          !_needsPlaybackResolution(source) && source.playGroups.isNotEmpty)) {
+      if (_availableSources.any(
+        (source) =>
+            !_autoAttempted.contains(source) &&
+            !_needsPlaybackResolution(source) &&
+            source.playGroups.isNotEmpty,
+      )) {
         _readySourceTimer ??= Timer(const Duration(milliseconds: 850), () {
           unawaited(_startAutomaticPlayback());
         });
@@ -385,22 +468,28 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     _autoSelectionTimer = null;
     if (!_canAutoSelect || _autoSelecting) return;
     _autoSelecting = true;
-    final ranked = _availableSources.indexed
-        .where((entry) => !_autoAttempted.contains(entry.$2))
-        .toList()
-      ..sort((a, b) {
-        int readiness(VideoDetail source) {
-          if (_samples.containsKey(source)) return 2;
-          return !_needsPlaybackResolution(source) && source.playGroups.isNotEmpty ? 1 : 0;
-        }
-        final available = readiness(b.$2).compareTo(readiness(a.$2));
-        if (available != 0) return available;
-        final speed = _compareSpeed(a.$2, b.$2);
-        if (speed != 0) return speed;
-        final ready = (b.$2.playGroups.isNotEmpty ? 1 : 0)
-            .compareTo(a.$2.playGroups.isNotEmpty ? 1 : 0);
-        return ready == 0 ? a.$1.compareTo(b.$1) : ready;
-      });
+    final ranked =
+        _availableSources.indexed
+            .where((entry) => !_autoAttempted.contains(entry.$2))
+            .toList()
+          ..sort((a, b) {
+            int readiness(VideoDetail source) {
+              if (_samples.containsKey(source)) return 2;
+              return !_needsPlaybackResolution(source) &&
+                      source.playGroups.isNotEmpty
+                  ? 1
+                  : 0;
+            }
+
+            final available = readiness(b.$2).compareTo(readiness(a.$2));
+            if (available != 0) return available;
+            final speed = _compareSpeed(a.$2, b.$2);
+            if (speed != 0) return speed;
+            final ready = (b.$2.playGroups.isNotEmpty ? 1 : 0).compareTo(
+              a.$2.playGroups.isNotEmpty ? 1 : 0,
+            );
+            return ready == 0 ? a.$1.compareTo(b.$1) : ready;
+          });
     try {
       for (final (_, source) in ranked) {
         if (!_canAutoSelect) return;
@@ -420,7 +509,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (refresh) _manualProbing = true;
     if (_currentSource != null && !_manualProbing) return;
     for (final source in sources) {
-      if (_probes.contains(source) || _probeQueue.contains(source) ||
+      if (_probes.contains(source) ||
+          _probeQueue.contains(source) ||
           !refresh && _qualityInfoMap.containsKey(source)) {
         continue;
       }
@@ -436,8 +526,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       ..._qualityInfoMap.keys.map(VideoResultGrouping.sourceKey),
     };
     while (_probes.length < 6 && _probeQueue.isNotEmpty) {
-      final index = _probeQueue.indexWhere((source) =>
-        !visitedStations.contains(VideoResultGrouping.sourceKey(source)));
+      final index = _probeQueue.indexWhere(
+        (source) =>
+            !visitedStations.contains(VideoResultGrouping.sourceKey(source)),
+      );
       final source = _probeQueue.removeAt(index < 0 ? 0 : index);
       visitedStations.add(VideoResultGrouping.sourceKey(source));
       _probes.add(source);
@@ -454,30 +546,49 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       final detail = await _getSourceDetail(source);
       if (!mounted || token.isCancelled) return;
       final service = ref.read(videoQualityServiceProvider);
-      for (var lineIndex = 0; lineIndex < detail.playGroups.length; lineIndex++) {
+      for (
+        var lineIndex = 0;
+        lineIndex < detail.playGroups.length;
+        lineIndex++
+      ) {
         if (token.isCancelled) return;
         final group = detail.playGroups[lineIndex];
         if (group.urls.isEmpty) continue;
-        final episode = _currentEpisodeIndex >= 0 && _currentEpisodeIndex < group.urls.length
-            ? _currentEpisodeIndex : 0;
+        final episode =
+            _currentEpisodeIndex >= 0 &&
+                _currentEpisodeIndex < group.urls.length
+            ? _currentEpisodeIndex
+            : 0;
         try {
-          final active = source == _currentSource &&
-              lineIndex == _lineIndex && episode == _currentEpisodeIndex;
+          final active =
+              source == _currentSource &&
+              lineIndex == _lineIndex &&
+              episode == _currentEpisodeIndex;
           final playback = _needsPlaybackResolution(source)
               ? await ((active ? _tvBoxPlayback : null) ??
-                  _resolveSource(detail, group, episode))
-              : (url: Uri.parse(group.urls[episode]), headers: const <String, String>{});
+                    _resolveSource(detail, group, episode))
+              : (
+                  url: Uri.parse(group.urls[episode]),
+                  headers: const <String, String>{},
+                );
           if (!mounted || token.isCancelled) return;
           final measured = await service.detectQuality(
-            playback.url.toString(), headers: playback.headers, cancelToken: token,
+            playback.url.toString(),
+            headers: playback.headers,
+            cancelToken: token,
           );
           if (!mounted || token.isCancelled) return;
-          if (!measured.hasError && (quality.hasError ||
-              measured.speedKBps > quality.speedKBps ||
-              measured.speedKBps == quality.speedKBps &&
-                  measured.pingTime < quality.pingTime)) {
+          if (!measured.hasError &&
+              (quality.hasError ||
+                  measured.speedKBps > quality.speedKBps ||
+                  measured.speedKBps == quality.speedKBps &&
+                      measured.pingTime < quality.pingTime)) {
             quality = measured;
-            _samples[source] = (line: lineIndex, episode: episode, playback: playback);
+            _samples[source] = (
+              line: lineIndex,
+              episode: episode,
+              playback: playback,
+            );
             setState(() => _qualityInfoMap[source] = measured);
           }
         } catch (_) {
@@ -490,8 +601,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       if (mounted) {
         _probes.remove(source);
         _probeTokens.remove(source);
-        if (!token.isCancelled || !quality.hasError) _qualityInfoMap[source] = quality;
-        final scores = ref.read(sourceOptimizerServiceProvider).scores(_qualityInfoMap);
+        if (!token.isCancelled || !quality.hasError) {
+          _qualityInfoMap[source] = quality;
+        }
+        final scores = ref
+            .read(sourceOptimizerServiceProvider)
+            .scores(_qualityInfoMap);
         _scoreMap
           ..clear()
           ..addAll(scores);
@@ -522,12 +637,24 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       if (source == null) throw const FormatException('此海阔源已停用或删除');
       return _tvBoxDetails.putIfAbsent(video, () async {
         try {
-          final detail = await ref.read(hikerServiceProvider).detail(source, video);
-          if (detail.lines.isEmpty) throw const FormatException('此小程序没有返回可播放选集');
+          final detail = await ref
+              .read(hikerServiceProvider)
+              .detail(source, video);
+          if (detail.lines.isEmpty) {
+            throw const FormatException('此小程序没有返回可播放选集');
+          }
           _hikerDetails[video] = detail;
-          return VideoDetail(id: video.id, title: video.title, poster: video.poster,
-            source: video.source, sourceName: video.sourceName, year: video.year,
-            desc: detail.description, playGroups: detail.lines, isHiker: true);
+          return VideoDetail(
+            id: video.id,
+            title: video.title,
+            poster: video.poster,
+            source: video.source,
+            sourceName: video.sourceName,
+            year: video.year,
+            desc: detail.description,
+            playGroups: detail.lines,
+            isHiker: true,
+          );
         } catch (_) {
           _tvBoxDetails.remove(video);
           rethrow;
@@ -535,7 +662,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       });
     }
     if (video.isTvBox || video.isCatPaw) return _getTvBoxDetail(video);
-    if (!video.isWebSource || video.playGroups.isNotEmpty) return Future.value(video);
+    if (!video.isWebSource || video.playGroups.isNotEmpty) {
+      return Future.value(video);
+    }
     final source = _webSources[video.source];
     if (source == null) throw const FormatException('此网页源已停用或删除');
     return _tvBoxDetails.putIfAbsent(video, () async {
@@ -550,7 +679,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   Future<VideoDetail> _getCmsDetail(SiteConfig site, VideoDetail video) async {
     final pending = _tvBoxDetails.putIfAbsent(video, () async {
-      final detail = await ref.read(cmsServiceProvider).getDetail(site, video.id);
+      final detail = await ref
+          .read(cmsServiceProvider)
+          .getDetail(site, video.id);
       if (detail == null) {
         throw const FormatException('此站源没有返回可播放的线路');
       }
@@ -565,11 +696,16 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Future<VideoDetail> _getTvBoxDetail(VideoDetail video) async {
-    final station = video.isCatPaw ? _catPawSources[video.source] : _tvBoxSources[video.source];
+    final station = video.isCatPaw
+        ? _catPawSources[video.source]
+        : _tvBoxSources[video.source];
     if (station == null) throw const FormatException('此站源已停用或删除');
-    final TvBoxService service = video.isCatPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
+    final TvBoxService service = video.isCatPaw
+        ? ref.read(catPawServiceProvider)
+        : ref.read(tvBoxServiceProvider);
     final pending = _tvBoxDetails.putIfAbsent(
-      video, () => service.detail(station, video),
+      video,
+      () => service.detail(station, video),
     );
     try {
       final result = await pending;
@@ -577,14 +713,25 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         throw const FormatException('此站源没有可用的播放线路');
       }
       // Some rules return a canonical ID that differs from their search ID.
-      final detail = result == video ? result : VideoDetail(
-        id: video.id, title: result.title, poster: result.poster,
-        playGroups: result.playGroups, source: video.source,
-        sourceName: video.sourceName, year: result.year ?? video.year,
-        desc: result.desc, typeName: result.typeName, isTvBox: video.isTvBox, isCatPaw: video.isCatPaw,
-      );
+      final detail = result == video
+          ? result
+          : VideoDetail(
+              id: video.id,
+              title: result.title,
+              poster: result.poster,
+              playGroups: result.playGroups,
+              source: video.source,
+              sourceName: video.sourceName,
+              year: result.year ?? video.year,
+              desc: result.desc,
+              typeName: result.typeName,
+              isTvBox: video.isTvBox,
+              isCatPaw: video.isCatPaw,
+            );
       final index = _availableSources.indexOf(video);
-      if (mounted && index >= 0 && !identical(_availableSources[index], detail)) {
+      if (mounted &&
+          index >= 0 &&
+          !identical(_availableSources[index], detail)) {
         setState(() => _availableSources[index] = detail);
       }
       return detail;
@@ -595,25 +742,38 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     }
   }
 
-  Future<TvBoxPlayback> _resolveSource(VideoDetail video, PlayGroup group, int episode) async {
+  Future<TvBoxPlayback> _resolveSource(
+    VideoDetail video,
+    PlayGroup group,
+    int episode,
+  ) async {
     if (video.isHiker) {
       final source = _hikerSources[video.source];
       if (source == null) throw const FormatException('此海阔源已停用或删除');
       final target = group.urls[episode];
-      return ref.read(hikerServiceProvider).playback(source, target,
-        headers: _hikerDetails[video]?.headers[target] ?? const {});
+      return ref
+          .read(hikerServiceProvider)
+          .playback(
+            source,
+            target,
+            headers: _hikerDetails[video]?.headers[target] ?? const {},
+          );
     }
     if (video.isWebSource) {
       final source = _webSources[video.source];
       if (source == null) throw const FormatException('此网页源已停用或删除');
-      return ref.read(webSourceServiceProvider).playback(source, group.urls[episode]);
+      return ref
+          .read(webSourceServiceProvider)
+          .playback(source, group.urls[episode]);
     }
-    final station = video.isCatPaw ? _catPawSources[video.source] : _tvBoxSources[video.source];
+    final station = video.isCatPaw
+        ? _catPawSources[video.source]
+        : _tvBoxSources[video.source];
     if (station == null) throw const FormatException('此站源已停用或删除');
-    final TvBoxService service = video.isCatPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
-    return service.resolve(
-      station, group.name, group.urls[episode],
-    );
+    final TvBoxService service = video.isCatPaw
+        ? ref.read(catPawServiceProvider)
+        : ref.read(tvBoxServiceProvider);
+    return service.resolve(station, group.name, group.urls[episode]);
   }
 
   void _handlePlayAction(int index, {double? resumePosition}) {
@@ -621,22 +781,31 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (group == null || group.urls.isEmpty) return;
     setState(() {
       final episode = index >= 0 && index < group.urls.length ? index : 0;
-      if (group.urls[_currentEpisodeIndex] != group.urls[episode]) _videoSize = null;
+      if (group.urls[_currentEpisodeIndex] != group.urls[episode]) {
+        _videoSize = null;
+      }
       _failedPlaybackUrls.clear();
-      if (index != _currentEpisodeIndex || resumePosition != null) _initialResumePosition = resumePosition;
+      if (index != _currentEpisodeIndex || resumePosition != null) {
+        _initialResumePosition = resumePosition;
+      }
       _currentEpisodeIndex = episode;
       _prepareTvBoxPlayback();
     });
   }
 
   void _boundEpisodeIndex(VideoDetail source) {
-    if (_currentEpisodeIndex < 0 || _currentEpisodeIndex >= source.playGroups[_lineIndex].urls.length) {
+    if (_currentEpisodeIndex < 0 ||
+        _currentEpisodeIndex >= source.playGroups[_lineIndex].urls.length) {
       _currentEpisodeIndex = 0;
       _initialResumePosition = null;
     }
   }
 
-  Future<bool> _switchSource(VideoDetail source, {bool automatic = false}) async {
+  Future<bool> _switchSource(
+    VideoDetail source, {
+    bool automatic = false,
+    double? resumePosition,
+  }) async {
     final request = automatic ? _sourceRequest : ++_sourceRequest;
     if (!automatic) {
       _readySourceTimer?.cancel();
@@ -650,25 +819,40 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       final detail = await _getSourceDetail(source);
       if (!mounted || request != _sourceRequest) return false;
       final sample = _samples[source];
-      final line = sample?.line ?? detail.playGroups.indexWhere((group) => group.urls.isNotEmpty);
-      if (line < 0 || line >= detail.playGroups.length || detail.playGroups[line].urls.isEmpty) {
+      final line =
+          sample?.line ??
+          detail.playGroups.indexWhere((group) => group.urls.isNotEmpty);
+      if (line < 0 ||
+          line >= detail.playGroups.length ||
+          detail.playGroups[line].urls.isEmpty) {
         throw const FormatException('此站源没有可用的播放线路');
       }
       final group = detail.playGroups[line];
-      final episode = _currentEpisodeIndex >= 0 && _currentEpisodeIndex < group.urls.length
-          ? _currentEpisodeIndex : 0;
-      var playback = automatic && sample?.episode == episode ? sample?.playback : null;
+      final episode =
+          _currentEpisodeIndex >= 0 && _currentEpisodeIndex < group.urls.length
+          ? _currentEpisodeIndex
+          : 0;
+      var playback = automatic && sample?.episode == episode
+          ? sample?.playback
+          : null;
       if (automatic && _needsPlaybackResolution(detail) && playback == null) {
         playback = await _resolveSource(detail, group, episode);
         if (!mounted || request != _sourceRequest) return false;
       }
       setState(() {
-        if (_selectedLine?.urls[_currentEpisodeIndex] != group.urls[episode]) _videoSize = null;
+        if (_selectedLine?.urls[_currentEpisodeIndex] != group.urls[episode]) {
+          _videoSize = null;
+        }
         _failedPlaybackUrls.clear();
         _currentSource = detail;
         _stopProbes();
         _lineIndex = line;
         _boundEpisodeIndex(detail);
+        // Source switch from the episode sheet keeps the episode and
+        // resumes at the same position in the new source.
+        if (resumePosition != null && _currentEpisodeIndex == episode) {
+          _initialResumePosition = resumePosition;
+        }
         _prepareTvBoxPlayback(sample: playback);
       });
       if (!_needsPlaybackResolution(detail) && identical(detail, source)) {
@@ -677,7 +861,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       _loadSkipConfig();
       return true;
     } catch (error) {
-      if (mounted && request == _sourceRequest && !automatic) _showSourceError(error);
+      if (mounted && request == _sourceRequest && !automatic) {
+        _showSourceError(error);
+      }
       return false;
     } finally {
       if (mounted && !automatic && request == _sourceRequest) {
@@ -689,18 +875,24 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   void _showSourceError(Object error) {
     final message = error is FormatException ? error.message : '站源加载失败，请重试';
     setState(() => _loadingMessage = message);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _prepareTvBoxPlayback({TvBoxPlayback? sample}) {
     _tvBoxPlayback = null;
     final source = _currentSource;
     final group = _selectedLine;
-    if (source == null || !_needsPlaybackResolution(source) || group == null) return;
+    if (source == null || !_needsPlaybackResolution(source) || group == null) {
+      return;
+    }
     final playback = sample == null
         ? _resolveSource(source, group, _currentEpisodeIndex)
         : Future.value(sample);
-    unawaited(playback.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
+    unawaited(
+      playback.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+    );
     _tvBoxPlayback = playback;
   }
 
@@ -719,19 +911,27 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Future<void> _fetchFullDetail(VideoDetail partial) async {
     try {
       final cmsService = ref.read(cmsServiceProvider);
-      final site = partial.cmsSite ?? (await ref.read(configServiceProvider).getSites())
-          .firstWhere((site) => site.key == partial.source);
-      
+      final site =
+          partial.cmsSite ??
+          (await ref.read(configServiceProvider).getSites()).firstWhere(
+            (site) => site.key == partial.source,
+          );
+
       final fullDetail = await cmsService.getDetail(site, partial.id);
-      if (fullDetail != null && fullDetail.playGroups.isNotEmpty &&
-          fullDetail.playGroups.first.urls.isNotEmpty && mounted &&
+      if (fullDetail != null &&
+          fullDetail.playGroups.isNotEmpty &&
+          fullDetail.playGroups.first.urls.isNotEmpty &&
+          mounted &&
           identical(_currentSource, partial)) {
         final active = _selectedLine!;
         final episode = _currentEpisodeIndex;
         final url = active.urls[episode];
-        final selectedIndex = fullDetail.playGroups.indexWhere((group) =>
-            group.name == active.name && group.urls.length > episode &&
-            group.urls[episode] == url);
+        final selectedIndex = fullDetail.playGroups.indexWhere(
+          (group) =>
+              group.name == active.name &&
+              group.urls.length > episode &&
+              group.urls[episode] == url,
+        );
         if (selectedIndex < 0) return;
         setState(() {
           _lineIndex = selectedIndex;
@@ -754,7 +954,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   bool _tryNextCmsLine(VideoDetail source, PlayGroup failed, int episode) {
-    if (_currentSource != source || _pendingSource != null ||
+    if (_currentSource != source ||
+        _pendingSource != null ||
         _currentEpisodeIndex != episode ||
         _selectedLine?.name != failed.name ||
         _selectedLine?.urls[episode] != failed.urls[episode]) {
@@ -764,7 +965,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (_failedPlaybackUrls.length >= 2) return false;
 
     String label(String value) => _normalizeTitle(value).replaceAllMapped(
-      RegExp(r'\d+'), (match) => int.tryParse(match.group(0)!)?.toString() ?? match.group(0)!,
+      RegExp(r'\d+'),
+      (match) => int.tryParse(match.group(0)!)?.toString() ?? match.group(0)!,
     );
     final title = label(failed.titles[episode]);
     for (final (index, line) in _currentSource!.playGroups.indexed) {
@@ -772,10 +974,18 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       final next = failed.urls.length == 1 && line.urls.length == 1
           ? 0
           : line.titles.indexWhere((value) => label(value) == title);
-      if (next < 0 || next >= line.urls.length || _failedPlaybackUrls.contains(line.urls[next])) continue;
+      if (next < 0 ||
+          next >= line.urls.length ||
+          _failedPlaybackUrls.contains(line.urls[next])) {
+        continue;
+      }
       if (CmsService.isCmsShare(line.name, line.urls[next])) continue;
       final uri = Uri.tryParse(line.urls[next]);
-      if (uri == null || !const {'http', 'https'}.contains(uri.scheme) || uri.host.isEmpty) continue;
+      if (uri == null ||
+          !const {'http', 'https'}.contains(uri.scheme) ||
+          uri.host.isEmpty) {
+        continue;
+      }
       setState(() {
         _videoSize = null;
         _lineIndex = index;
@@ -786,9 +996,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     return false;
   }
 
-  Future<void> _savePlayRecord(Duration position, Duration duration, {bool isFinal = false}) async {
+  Future<void> _savePlayRecord(
+    Duration position,
+    Duration duration, {
+    bool isFinal = false,
+  }) async {
     if (_currentSource == null || !mounted) return;
-    
+
     // 只有在进度有实际变化（大于0）或者为了保存最后进度时才记录
     if (position.inSeconds == 0 && duration.inSeconds == 0) return;
 
@@ -803,7 +1017,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       index: _currentEpisodeIndex,
       totalEpisodes: _selectedLine!.urls.length,
       playTime: position.inSeconds,
-      totalTime: duration.inSeconds > 0 ? duration.inSeconds : (_initialResumePosition?.toInt() ?? 0),
+      totalTime: duration.inSeconds > 0
+          ? duration.inSeconds
+          : (_initialResumePosition?.toInt() ?? 0),
       saveTime: DateTime.now().millisecondsSinceEpoch,
       searchTitle: widget.subject.title,
       doubanId: _doubanId,
@@ -846,12 +1062,14 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   Widget build(BuildContext context) {
     if (!_hasSelectedResults) {
       ref.listen(tvBoxSourcesProvider, (previous, next) {
-        if (previous?.hasValue == true && next is AsyncData<List<TvBoxSource>>) {
+        if (previous?.hasValue == true &&
+            next is AsyncData<List<TvBoxSource>>) {
           unawaited(_addNewStations(next.value));
         }
       });
       ref.listen(catPawSourcesProvider, (previous, next) {
-        if (previous?.hasValue == true && next is AsyncData<List<CatPawSource>>) {
+        if (previous?.hasValue == true &&
+            next is AsyncData<List<CatPawSource>>) {
           unawaited(_addNewStations(next.value, catPaw: true));
         }
       });
@@ -859,79 +1077,89 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final theme = Theme.of(context);
     final viewport = MediaQuery.sizeOf(context);
     final isIOS = theme.platform == TargetPlatform.iOS;
-    final tabletLandscape = viewport.shortestSide >= 600 &&
-        viewport.width > viewport.height;
+    final tabletLandscape =
+        viewport.shortestSide >= 600 && viewport.width > viewport.height;
     final horizontalPadding = isIOS
         ? (viewport.shortestSide < 600 ? 16.0 : 24.0)
         : (viewport.width > 960 ? 48.0 : 24.0);
 
     return TvFocusTraversalGroup(
       child: ZenScaffold(
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Opacity(
-                opacity: 0.1,
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-                  child: CoverImage(imageUrl: widget.subject.cover),
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Opacity(
+                  opacity: 0.1,
+                  child: ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                    child: CoverImage(imageUrl: widget.subject.cover),
+                  ),
                 ),
               ),
             ),
-          ),
-          SafeArea(
-            top: false,
-            bottom: false,
-            child: CustomScrollView(slivers: [
-              SliverAppBar(
-                backgroundColor: Colors.transparent,
-                floating: true,
-                pinned: isIOS,
-                leading: IconButton(
-                  icon: const Icon(LucideIcons.chevronLeft, size: 24),
-                  onPressed: _leaveDetails,
-                ),
-                title: Text(
-                  widget.subject.title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+            SafeArea(
+              top: false,
+              bottom: false,
+              child: CustomScrollView(
+                slivers: [
+                  SliverAppBar(
+                    backgroundColor: Colors.transparent,
+                    floating: true,
+                    pinned: isIOS,
+                    leading: IconButton(
+                      icon: const Icon(LucideIcons.chevronLeft, size: 24),
+                      onPressed: _leaveDetails,
+                    ),
+                    title: Text(
+                      widget.subject.title,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 8),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final isTv = isTvMode(
-                          context, ref.watch(androidTvProvider).value ?? false);
-                      // 960-wide TV viewports sit exactly on the old
-                      // breakpoint; TV gets side-by-side from 800 up.
-                      final sideBySide = isIOS
-                          ? tabletLandscape && constraints.maxWidth >= 710
-                          : viewport.width > 960 ||
-                              (isTv && constraints.maxWidth >= 800);
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildPlayerAndEpisodeSection(
-                            theme, sideBySide, viewport, constraints.maxWidth,
-                          ),
-                          const SizedBox(height: 24),
-                          _buildDetailSection(theme, sideBySide),
-                          const SizedBox(height: 80),
-                        ],
-                      );
-                    },
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: horizontalPadding,
+                        vertical: 8,
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isTv = isTvMode(
+                            context,
+                            ref.watch(androidTvProvider).value ?? false,
+                          );
+                          // 960-wide TV viewports sit exactly on the old
+                          // breakpoint; TV gets side-by-side from 800 up.
+                          final sideBySide = isIOS
+                              ? tabletLandscape && constraints.maxWidth >= 710
+                              : viewport.width > 960 ||
+                                    (isTv && constraints.maxWidth >= 800);
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildPlayerAndEpisodeSection(
+                                theme,
+                                sideBySide,
+                                viewport,
+                                constraints.maxWidth,
+                              ),
+                              const SizedBox(height: 24),
+                              _buildDetailSection(theme, sideBySide),
+                              const SizedBox(height: 80),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ]),
-          ),
-        ],
-      ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -946,23 +1174,39 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Widget _buildPlayerAndEpisodeSection(
-    ThemeData theme, bool isPC, Size viewport, double availableWidth,
+    ThemeData theme,
+    bool isPC,
+    Size viewport,
+    double availableWidth,
   ) {
     final isIOS = theme.platform == TargetPlatform.iOS;
     if (!isPC) {
-      final panelHeight = isIOS ? (viewport.height * .4).clamp(220.0, 340.0) : 360.0;
-      return Column(children: [
-        _buildVideoPlayer(theme),
-        const SizedBox(height: 20),
-        _buildEpisodePanel(theme, panelHeight),
-      ]);
+      final panelHeight = isIOS
+          ? (viewport.height * .4).clamp(220.0, 340.0)
+          : 360.0;
+      return Column(
+        children: [
+          _buildVideoPlayer(theme),
+          const SizedBox(height: 20),
+          _buildEpisodePanel(theme, panelHeight),
+        ],
+      );
     }
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    // TV: narrower episode panel and a true 16:9 player that uses the
+    // screen height, instead of the fixed desktop heights that left
+    // the player small with dead space around it. Win/iOS unchanged.
     final panelWidth = isIOS
         ? (availableWidth * .34).clamp(252.0, 360.0)
+        : isTv
+        ? (availableWidth * .30).clamp(300.0, 340.0)
         : (viewport.width > 1400 ? 400.0 : 360.0);
-    final playerWidth = availableWidth - 24 - (_isEpisodeSelectorCollapsed ? 0 : panelWidth);
+    final playerWidth =
+        availableWidth - 24 - (_isEpisodeSelectorCollapsed ? 0 : panelWidth);
     final playerHeight = isIOS
         ? math.min(playerWidth * 9 / 16, viewport.height * .7)
+        : isTv
+        ? math.min(playerWidth * 9 / 16, viewport.height * .78)
         : _calculatePlayerHeight(viewport.width);
     return Column(
       children: [
@@ -974,7 +1218,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             AnimatedContainer(
               duration: const Duration(milliseconds: 300),
               width: _isEpisodeSelectorCollapsed ? 0 : panelWidth,
-              child: _isEpisodeSelectorCollapsed ? const SizedBox() : _buildEpisodePanel(theme, playerHeight),
+              child: _isEpisodeSelectorCollapsed
+                  ? const SizedBox()
+                  : _buildEpisodePanel(theme, playerHeight),
             ),
           ],
         ),
@@ -982,24 +1228,48 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         Align(
           alignment: Alignment.centerRight,
           child: RemoteAction(
-            onActivate: () => setState(() => _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed),
+            onActivate: () => setState(
+              () => _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed,
+            ),
             child: GestureDetector(
-            onTap: () => setState(() => _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed),
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(color: theme.colorScheme.surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: theme.dividerColor)),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(_isEpisodeSelectorCollapsed ? LucideIcons.maximize2 : LucideIcons.minimize2, size: 14, color: theme.colorScheme.secondary),
-                    const SizedBox(width: 8),
-                    Text(_isEpisodeSelectorCollapsed ? '展开选集' : '收起选集', style: TextStyle(fontSize: 12, color: theme.colorScheme.secondary)),
-                  ],
+              onTap: () => setState(
+                () =>
+                    _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed,
+              ),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: theme.dividerColor),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _isEpisodeSelectorCollapsed
+                            ? LucideIcons.maximize2
+                            : LucideIcons.minimize2,
+                        size: 14,
+                        color: theme.colorScheme.secondary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _isEpisodeSelectorCollapsed ? '展开选集' : '收起选集',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: theme.colorScheme.secondary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
             ),
           ),
         ),
@@ -1015,7 +1285,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
   Widget _buildVideoPlayer(ThemeData theme, {double? wideHeight}) {
     Widget content;
-    
+
     if (_currentSource == null) {
       content = Stack(
         children: [
@@ -1025,14 +1295,23 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (_isSearching || _pendingSource != null || _isOptimizing) ...[
+                if (_isSearching ||
+                    _pendingSource != null ||
+                    _isOptimizing) ...[
                   const CircularProgressIndicator(color: Colors.white),
                   const SizedBox(height: 16),
                 ],
                 Text(
-                  _pendingSource != null || _autoSelecting ? '正在加载资源...' :
-                      _isOptimizing ? '正在并发测速，选择最快播放源...' : _loadingMessage,
-                  style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.bold),
+                  _pendingSource != null || _autoSelecting
+                      ? '正在加载资源...'
+                      : _isOptimizing
+                      ? '正在并发测速，选择最快播放源...'
+                      : _loadingMessage,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ],
             ),
@@ -1046,14 +1325,21 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       final resolution = _tvBoxPlayback;
       final hasNext = episode < group.urls.length - 1;
       void next() {
-        if (_currentSource == source && _selectedLine?.name == group.name &&
-            _currentEpisodeIndex == episode && _tvBoxPlayback == resolution &&
+        if (_currentSource == source &&
+            _selectedLine?.name == group.name &&
+            _currentEpisodeIndex == episode &&
+            _tvBoxPlayback == resolution &&
             _selectedLine?.urls[episode] == group.urls[episode]) {
           _playNextEpisode();
         }
       }
-      Widget player(String url, Map<String, String> headers,
-          {bool resolving = false, String? error}) => EchoVideoPlayer(
+
+      Widget player(
+        String url,
+        Map<String, String> headers, {
+        bool resolving = false,
+        String? error,
+      }) => EchoVideoPlayer(
         key: _playerKey,
         playbackRevision: resolution?.hashCode ?? 0,
         isResolving: resolving,
@@ -1065,71 +1351,138 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         onVideoSizeChanged: (size) {
           if (_videoSize != size) setState(() => _videoSize = size);
         },
-        onStartupFailure: !_needsPlaybackResolution(source) && source.playGroups.length > 1
+        onStartupFailure:
+            !_needsPlaybackResolution(source) && source.playGroups.length > 1
             ? () => _tryNextCmsLine(source, group, episode)
             : null,
-        onRetry: _needsPlaybackResolution(source) ? () => _handlePlayAction(episode) : null,
-        resolvePlaybackFallback: source.isTvBox || source.isCatPaw ? (url) async {
-          final station = source.isCatPaw ? _catPawSources[source.source] : _tvBoxSources[source.source];
-          if (station == null) return null;
-          final TvBoxService service = source.isCatPaw ? ref.read(catPawServiceProvider) : ref.read(tvBoxServiceProvider);
-          return service.resolveAlternative(
-            station, group.name, group.urls[episode], url,
-          );
-        } : source.isHiker ? (url) async {
-          final program = _hikerSources[source.source];
-          if (program == null) return null;
-          final target = group.urls[episode];
-          try {
-            return await ref.read(hikerServiceProvider).playback(program, target,
-              headers: _hikerDetails[source]?.headers[target] ?? const {}, exclude: url);
-          } on FormatException { return null; }
-        } : null,
+        onRetry: _needsPlaybackResolution(source)
+            ? () => _handlePlayAction(episode)
+            : null,
+        resolvePlaybackFallback: source.isTvBox || source.isCatPaw
+            ? (url) async {
+                final station = source.isCatPaw
+                    ? _catPawSources[source.source]
+                    : _tvBoxSources[source.source];
+                if (station == null) return null;
+                final TvBoxService service = source.isCatPaw
+                    ? ref.read(catPawServiceProvider)
+                    : ref.read(tvBoxServiceProvider);
+                return service.resolveAlternative(
+                  station,
+                  group.name,
+                  group.urls[episode],
+                  url,
+                );
+              }
+            : source.isHiker
+            ? (url) async {
+                final program = _hikerSources[source.source];
+                if (program == null) return null;
+                final target = group.urls[episode];
+                try {
+                  return await ref
+                      .read(hikerServiceProvider)
+                      .playback(
+                        program,
+                        target,
+                        headers:
+                            _hikerDetails[source]?.headers[target] ?? const {},
+                        exclude: url,
+                      );
+                } on FormatException {
+                  return null;
+                }
+              }
+            : null,
         title: '${widget.subject.title} - ${group.titles[episode]}',
         initialPosition: _initialResumePosition,
         skipConfig: _skipConfig,
         onSkipConfigChange: (newConfig) async {
-          await ref.read(configServiceProvider).saveSkipConfig('${source.source}-${source.id}', newConfig);
-          if (mounted && _currentSource == source) setState(() => _skipConfig = newConfig);
+          await ref
+              .read(configServiceProvider)
+              .saveSkipConfig('${source.source}-${source.id}', newConfig);
+          if (mounted && _currentSource == source) {
+            setState(() => _skipConfig = newConfig);
+          }
         },
         hasNextEpisode: hasNext,
         onNextEpisode: hasNext ? next : null,
         episodeTitles: group.titles,
         episodeIndex: episode,
+        sourceOptions: [
+          for (final option in _availableSources)
+            PlaybackSourceOption(
+              label: option.sourceName,
+              selected:
+                  option == source ||
+                  (option.sourceName == source.sourceName &&
+                      option.id == source.id),
+            ),
+        ],
+        onSourceSelected: (index) {
+          if (index < 0 || index >= _availableSources.length) return;
+          final target = _availableSources[index];
+          if (target == _currentSource) return;
+          final resume = _playerKey.currentState?.position.inSeconds.toDouble();
+          unawaited(_switchSource(target, resumePosition: resume));
+        },
         onEpisodeSelected: (index) {
-          if (_currentSource == source && _selectedLine?.name == group.name &&
-              _currentEpisodeIndex == episode && _tvBoxPlayback == resolution) {
+          if (_currentSource == source &&
+              _selectedLine?.name == group.name &&
+              _currentEpisodeIndex == episode &&
+              _tvBoxPlayback == resolution) {
             _handlePlayAction(index);
           }
         },
         onProgress: (pos, dur, {isFinal = false}) {
-          if (_currentSource == source && _selectedLine?.name == group.name && _currentEpisodeIndex == episode) {
+          if (_currentSource == source &&
+              _selectedLine?.name == group.name &&
+              _currentEpisodeIndex == episode) {
             _savePlayRecord(pos, dur, isFinal: isFinal);
           }
         },
-        onEnded: _autoPlayNext && hasNext ? () {
-          if (_autoPlayNext) next();
-        } : null,
+        onEnded: _autoPlayNext && hasNext
+            ? () {
+                if (_autoPlayNext) next();
+              }
+            : null,
       );
       content = _needsPlaybackResolution(source)
           ? FutureBuilder<TvBoxPlayback>(
               future: resolution,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
-                  return player(snapshot.data?.url.toString() ?? group.urls[episode],
-                    snapshot.data?.headers ?? const {}, resolving: true);
+                  return player(
+                    snapshot.data?.url.toString() ?? group.urls[episode],
+                    snapshot.data?.headers ?? const {},
+                    resolving: true,
+                  );
                 }
                 if (snapshot.data case final playback?) {
                   return player(playback.url.toString(), playback.headers);
                 }
                 final error = snapshot.error;
-                return Stack(fit: StackFit.expand, children: [
-                  player(group.urls[episode], const {}, error:
-                    error is FormatException ? error.message : '无法解析播放地址'),
-                  if (error is TvBoxWebPlayback)
-                    Align(alignment: Alignment.bottomCenter,
-                      child: TextButton(onPressed: () => openTvBoxPlaybackPage(context, error.url), child: const Text('打开播放网页'))),
-                ]);
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    player(
+                      group.urls[episode],
+                      const {},
+                      error: error is FormatException
+                          ? error.message
+                          : '无法解析播放地址',
+                    ),
+                    if (error is TvBoxWebPlayback)
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: TextButton(
+                          onPressed: () =>
+                              openTvBoxPlaybackPage(context, error.url),
+                          child: const Text('打开播放网页'),
+                        ),
+                      ),
+                  ],
+                );
               },
             )
           : player(group.urls[episode], const {});
@@ -1151,38 +1504,43 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final viewport = MediaQuery.sizeOf(context);
     final size = _videoSize;
     final portraitRatio = size != null && size.height > size.width
-        ? size.width / size.height : null;
-    return LayoutBuilder(builder: (context, constraints) {
-      final width = constraints.maxWidth;
-      final compactHeight = theme.platform == TargetPlatform.iOS
-          ? math.min(width * 9 / 16, viewport.height * .68)
-          : width * 9 / 16;
-      final landscapeHeight = wideHeight ?? compactHeight;
-      final height = portraitRatio == null ? landscapeHeight : math.min(
-        width / portraitRatio,
-        wideHeight ?? math.max(landscapeHeight, viewport.height * .68),
-      );
-      return Align(
-        alignment: Alignment.topCenter,
-        child: Container(
-          width: portraitRatio == null ? width : height * portraitRatio,
-          height: height,
-          decoration: BoxDecoration(
-            color: Colors.black,
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.3),
-                blurRadius: 40,
-                offset: const Offset(0, 20),
-              ),
-            ],
+        ? size.width / size.height
+        : null;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final compactHeight = theme.platform == TargetPlatform.iOS
+            ? math.min(width * 9 / 16, viewport.height * .68)
+            : width * 9 / 16;
+        final landscapeHeight = wideHeight ?? compactHeight;
+        final height = portraitRatio == null
+            ? landscapeHeight
+            : math.min(
+                width / portraitRatio,
+                wideHeight ?? math.max(landscapeHeight, viewport.height * .68),
+              );
+        return Align(
+          alignment: Alignment.topCenter,
+          child: Container(
+            width: portraitRatio == null ? width : height * portraitRatio,
+            height: height,
+            decoration: BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.3),
+                  blurRadius: 40,
+                  offset: const Offset(0, 20),
+                ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: content,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: content,
-        ),
-      );
-    });
+        );
+      },
+    );
   }
 
   /// D-pad handling inside the episode/source panel. Tab left/right
@@ -1206,9 +1564,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (tabIndex >= 0) {
       if (key == LogicalKeyboardKey.arrowLeft ||
           key == LogicalKeyboardKey.arrowRight) {
-        final next = (tabIndex +
-                (key == LogicalKeyboardKey.arrowRight ? 1 : -1))
-            .clamp(0, 1);
+        final next =
+            (tabIndex + (key == LogicalKeyboardKey.arrowRight ? 1 : -1)).clamp(
+              0,
+              1,
+            );
         if (next != tabIndex) {
           _tabController.animateTo(next);
           _panelTabFocus[next].requestFocus();
@@ -1227,10 +1587,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (key == LogicalKeyboardKey.arrowUp && primary != null) {
       // Up from the first source card returns to the tab, skipping the
       // re-probe button that sits above the list.
-      final sourceNodes = _sourceFocus.values
-          .where((n) => n.context != null && n.canRequestFocus)
-          .toList()
-        ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
+      final sourceNodes =
+          _sourceFocus.values
+              .where((n) => n.context != null && n.canRequestFocus)
+              .toList()
+            ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
       if (sourceNodes.isNotEmpty && primary == sourceNodes.first) {
         _panelTabFocus[_tabController.index].requestFocus();
         return KeyEventResult.handled;
@@ -1239,10 +1600,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       // (through the autoplay/sort row when traversal finds it first
       // is fine; only intercept when nothing in the panel is above).
       if (_episodeFocus.values.contains(primary)) {
-        final above = _episodeFocus.values.any((n) =>
-            n != primary &&
-            n.context != null &&
-            n.rect.center.dy < primary.rect.top);
+        final above = _episodeFocus.values.any(
+          (n) =>
+              n != primary &&
+              n.context != null &&
+              n.rect.center.dy < primary.rect.top,
+        );
         if (!above) {
           final target = GeometricDirectionalTraversalPolicy.geometricTarget(
             node.nearestScope?.traversalDescendants ?? const [],
@@ -1263,19 +1626,21 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     if (tabIndex == 0) {
       final current = _episodeFocus[_currentEpisodeIndex];
       if (current != null && current.context != null) return current;
-      final nodes = _episodeFocus.values
-          .where((n) => n.context != null && n.canRequestFocus)
-          .toList()
-        ..sort((a, b) {
-          final byTop = a.rect.top.compareTo(b.rect.top);
-          return byTop != 0 ? byTop : a.rect.left.compareTo(b.rect.left);
-        });
+      final nodes =
+          _episodeFocus.values
+              .where((n) => n.context != null && n.canRequestFocus)
+              .toList()
+            ..sort((a, b) {
+              final byTop = a.rect.top.compareTo(b.rect.top);
+              return byTop != 0 ? byTop : a.rect.left.compareTo(b.rect.left);
+            });
       return nodes.firstOrNull;
     }
-    final nodes = _sourceFocus.values
-        .where((n) => n.context != null && n.canRequestFocus)
-        .toList()
-      ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
+    final nodes =
+        _sourceFocus.values
+            .where((n) => n.context != null && n.canRequestFocus)
+            .toList()
+          ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
     return nodes.firstOrNull;
   }
 
@@ -1323,13 +1688,19 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       onKeyEvent: _handlePanelKey,
       child: Container(
         height: height,
-        decoration: BoxDecoration(color: theme.colorScheme.surface, borderRadius: BorderRadius.circular(20), border: Border.all(color: theme.dividerColor)),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: theme.dividerColor),
+        ),
         child: Column(
           children: [
-            Row(children: [
-              _buildPanelTab(theme, 0, '选集'),
-              _buildPanelTab(theme, 1, '源站'),
-            ]),
+            Row(
+              children: [
+                _buildPanelTab(theme, 0, '选集'),
+                _buildPanelTab(theme, 1, '源站'),
+              ],
+            ),
             Expanded(
               child: TabBarView(
                 controller: _tabController,
@@ -1357,38 +1728,78 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (isPC) ...[
-          SizedBox(width: 200, child: ClipRRect(borderRadius: BorderRadius.circular(16), child: AspectRatio(aspectRatio: 2/3, child: CoverImage(imageUrl: widget.subject.cover)))),
+          SizedBox(
+            width: 200,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: AspectRatio(
+                aspectRatio: 2 / 3,
+                child: CoverImage(imageUrl: widget.subject.cover),
+              ),
+            ),
+          ),
           const SizedBox(width: 48),
         ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(children: [
-                Expanded(child: Text(widget.subject.title, style: theme.textTheme.displayMedium?.copyWith(fontWeight: FontWeight.w900, fontSize: isPC ? 32 : 24))),
-                if ((_fullSubject?.rate ?? widget.subject.rate).isNotEmpty && (_fullSubject?.rate ?? widget.subject.rate) != '0.0') 
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), 
-                    decoration: BoxDecoration(color: Colors.amber.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)), 
-                    child: Text('⭐ ${_fullSubject?.rate ?? widget.subject.rate}', style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 14))
-                  ),
-              ]),
-              const SizedBox(height: 16),
-              Wrap(spacing: 12, runSpacing: 8, children: [
-                if (widget.subject.year != null && widget.subject.year!.isNotEmpty) 
-                  _buildInfoBadge(widget.subject.year!, theme),
-                if (_currentSource != null)
-                  _buildInfoBadge('${_selectedLine!.urls.length} 集', theme)
-                else if (_isSearching)
-                  Container(
-                    width: 60,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.subject.title,
+                      style: theme.textTheme.displayMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        fontSize: isPC ? 32 : 24,
+                      ),
                     ),
                   ),
-              ]),
+                  if ((_fullSubject?.rate ?? widget.subject.rate).isNotEmpty &&
+                      (_fullSubject?.rate ?? widget.subject.rate) != '0.0')
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '⭐ ${_fullSubject?.rate ?? widget.subject.rate}',
+                        style: const TextStyle(
+                          color: Colors.amber,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  if (widget.subject.year != null &&
+                      widget.subject.year!.isNotEmpty)
+                    _buildInfoBadge(widget.subject.year!, theme),
+                  if (_currentSource != null)
+                    _buildInfoBadge('${_selectedLine!.urls.length} 集', theme)
+                  else if (_isSearching)
+                    Container(
+                      width: 60,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.05,
+                        ),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(height: 24),
               _buildDescriptionSection(theme),
             ],
@@ -1399,22 +1810,24 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Widget _buildDescriptionSection(ThemeData theme) {
-    final description = _fullSubject?.description ??
-        _currentSource?.desc ?? widget.subject.description;
-    
+    final description =
+        _fullSubject?.description ??
+        _currentSource?.desc ??
+        widget.subject.description;
+
     if (description != null && description.isNotEmpty) {
       return Text(
-        description, 
+        description,
         style: theme.textTheme.bodyLarge?.copyWith(
-          color: theme.colorScheme.onSurface.withValues(alpha: 0.7), 
-          height: 1.8, 
-          fontSize: 15
-        )
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+          height: 1.8,
+          fontSize: 15,
+        ),
       );
     }
 
     if (!_isDetailLoading) {
-       return Text(
+      return Text(
         '暂无详情介绍',
         style: theme.textTheme.bodyMedium?.copyWith(
           color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -1464,7 +1877,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
 
     // 如果仍在搜索但已经有部分结果，或者搜索已结束但没结果
     if (_currentSource == null) {
-      if (_isSearching || _isOptimizing || _autoSelecting || _pendingSource != null) {
+      if (_isSearching ||
+          _isOptimizing ||
+          _autoSelecting ||
+          _pendingSource != null) {
         return const Center(child: CircularProgressIndicator(strokeWidth: 2));
       }
       return Center(child: Text(_noSitesConfigured ? '未配置有效视频源' : '暂无资源'));
@@ -1497,7 +1913,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
                 final previousUrl = _selectedLine!.urls[_currentEpisodeIndex];
                 _lineIndex = index;
                 _boundEpisodeIndex(source);
-                if (_selectedLine?.urls[_currentEpisodeIndex] != previousUrl) _videoSize = null;
+                if (_selectedLine?.urls[_currentEpisodeIndex] != previousUrl) {
+                  _videoSize = null;
+                }
                 _prepareTvBoxPlayback();
               }),
             ),
@@ -1509,71 +1927,80 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               // 自动播放开关
-              InkWell(
-                onTap: () => setState(() => _autoPlayNext = !_autoPlayNext),
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _autoPlayNext
-                          ? theme.colorScheme.primary.withValues(alpha: 0.1)
-                          : theme.colorScheme.onSurface.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          _autoPlayNext
-                              ? LucideIcons.playCircle
-                              : LucideIcons.stopCircle,
-                          size: 14,
-                          color: _autoPlayNext
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.secondary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '自动连播: ${_autoPlayNext ? "开" : "关"}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
+              RemoteAction(
+                onActivate: () =>
+                    setState(() => _autoPlayNext = !_autoPlayNext),
+                child: GestureDetector(
+                  onTap: () => setState(() => _autoPlayNext = !_autoPlayNext),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _autoPlayNext
+                            ? theme.colorScheme.primary.withValues(alpha: 0.1)
+                            : theme.colorScheme.onSurface.withValues(
+                                alpha: 0.05,
+                              ),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _autoPlayNext
+                                ? LucideIcons.playCircle
+                                : LucideIcons.stopCircle,
+                            size: 14,
                             color: _autoPlayNext
                                 ? theme.colorScheme.primary
                                 : theme.colorScheme.secondary,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 6),
+                          Text(
+                            '自动连播: ${_autoPlayNext ? "开" : "关"}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: _autoPlayNext
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.secondary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
               // 排序切换
-              InkWell(
-                onTap: () => setState(() => _descending = !_descending),
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: Row(
-                    children: [
-                      Icon(
-                        LucideIcons.arrowUpDown,
-                        size: 14,
-                        color: theme.colorScheme.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        _descending ? '倒序' : '正序',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
+              RemoteAction(
+                onActivate: () => setState(() => _descending = !_descending),
+                child: GestureDetector(
+                  onTap: () => setState(() => _descending = !_descending),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: Row(
+                      children: [
+                        Icon(
+                          LucideIcons.arrowUpDown,
+                          size: 14,
                           color: theme.colorScheme.primary,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        Text(
+                          _descending ? '倒序' : '正序',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1591,35 +2018,40 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               final isCurrent = _currentEpisodeIndex == index;
               final title = group.titles[index];
 
-              return InkWell(
+              return RemoteAction(
                 focusNode: _episodeNode(index),
-                onTap: () => _handlePlayAction(index),
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    constraints: const BoxConstraints(minWidth: 60),
-                    decoration: BoxDecoration(
-                      color: isCurrent
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.onSurface.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      title,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
+                onActivate: () => _handlePlayAction(index),
+                child: GestureDetector(
+                  onTap: () => _handlePlayAction(index),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      constraints: const BoxConstraints(minWidth: 60),
+                      decoration: BoxDecoration(
                         color: isCurrent
-                            ? (theme.brightness == Brightness.dark
-                                  ? Colors.black
-                                  : Colors.white)
-                            : theme.colorScheme.onSurface,
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurface.withValues(
+                                alpha: 0.05,
+                              ),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: isCurrent
+                              ? (theme.brightness == Brightness.dark
+                                    ? Colors.black
+                                    : Colors.white)
+                              : theme.colorScheme.onSurface,
+                        ),
                       ),
                     ),
                   ),
@@ -1633,25 +2065,60 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   }
 
   Widget _buildVersionPicker(VideoDetail selected, List<VideoDetail> versions) {
+    final theme = Theme.of(context);
     return Wrap(
       spacing: 8,
       runSpacing: 4,
       children: [
         for (final (index, version) in versions.indexed)
-          ChoiceChip(
-            label: Text('资源 ${index + 1}'),
-            selected: version == selected,
-            onSelected: (choose) {
-              if (choose && version != selected) _switchSource(version);
+          RemoteAction(
+            onActivate: () {
+              if (version != selected) _switchSource(version);
             },
+            child: GestureDetector(
+              onTap: () {
+                if (version != selected) _switchSource(version);
+              },
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: version == selected
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurface.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '资源 ${index + 1}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: version == selected
+                          ? (theme.brightness == Brightness.dark
+                                ? Colors.black
+                                : Colors.white)
+                          : theme.colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
       ],
     );
   }
 
   Widget _buildSourceTab(ThemeData theme) {
-    if (_availableSources.isEmpty && _isSearching) return const Center(child: CircularProgressIndicator());
-    if (_availableSources.isEmpty) return Center(child: Text(_noSitesConfigured ? '未配置有效视频源' : '未搜到资源'));
+    if (_availableSources.isEmpty && _isSearching) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_availableSources.isEmpty) {
+      return Center(child: Text(_noSitesConfigured ? '未配置有效视频源' : '未搜到资源'));
+    }
     String statusText = '资源已就绪，选择即可播放';
     if (_isSearching) {
       statusText = '正在全网搜索源站...';
@@ -1661,44 +2128,246 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final currentSource = _currentSource;
     final sourceGroups = VideoResultGrouping.bySource(_availableSources);
     final otherSources = sourceGroups.values
-        .where((items) => currentSource == null ||
-            VideoResultGrouping.sourceKey(items.first) != VideoResultGrouping.sourceKey(currentSource))
-        .map((items) => items.reduce((a, b) => _compareSpeed(a, b) <= 0 ? a : b))
+        .where(
+          (items) =>
+              currentSource == null ||
+              VideoResultGrouping.sourceKey(items.first) !=
+                  VideoResultGrouping.sourceKey(currentSource),
+        )
+        .map(
+          (items) => items.reduce((a, b) => _compareSpeed(a, b) <= 0 ? a : b),
+        )
         .toList();
     otherSources.sort(_compareSpeed);
     return Column(
       children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(statusText, style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6))), RemoteAction(onActivate: () => _queueProbes(_availableSources, refresh: true), child: GestureDetector(onTap: () => _queueProbes(_availableSources, refresh: true), child: MouseRegion(cursor: SystemMouseCursors.click, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(LucideIcons.refreshCw, size: 12, color: theme.colorScheme.primary), const SizedBox(width: 4), Text('重新测速', style: TextStyle(fontSize: 11, color: theme.colorScheme.primary, fontWeight: FontWeight.bold))])))))])),
-        Expanded(child: ListView(padding: const EdgeInsets.all(12), children: [if (currentSource != null) ...[_buildSourceCard(theme, currentSource, isSelected: true), if (otherSources.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8), child: Row(children: [Expanded(child: Divider(color: theme.dividerColor)), const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('优选推荐', style: TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold))), Expanded(child: Divider(color: theme.dividerColor))]))], ...otherSources.map((res) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _buildSourceCard(theme, res, isSelected: false)))]))
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                statusText,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: theme.colorScheme.secondary.withValues(alpha: 0.6),
+                ),
+              ),
+              RemoteAction(
+                onActivate: () =>
+                    _queueProbes(_availableSources, refresh: true),
+                child: GestureDetector(
+                  onTap: () => _queueProbes(_availableSources, refresh: true),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.refreshCw,
+                            size: 12,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '重新测速',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            cacheExtent: 800,
+            padding: const EdgeInsets.all(12),
+            children: [
+              if (currentSource != null) ...[
+                _buildSourceCard(theme, currentSource, isSelected: true),
+                if (otherSources.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(child: Divider(color: theme.dividerColor)),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Text(
+                            '优选推荐',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: Colors.grey,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Expanded(child: Divider(color: theme.dividerColor)),
+                      ],
+                    ),
+                  ),
+              ],
+              ...otherSources.map(
+                (res) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _buildSourceCard(theme, res, isSelected: false),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
 
-  Widget _buildSourceCard(ThemeData theme, VideoDetail res, {required bool isSelected}) {
+  Widget _buildSourceCard(
+    ThemeData theme,
+    VideoDetail res, {
+    required bool isSelected,
+  }) {
     final quality = _qualityInfoMap[res];
     final score = _scoreMap[res];
     final testing = _probes.contains(res) || _probeQueue.contains(res);
-    return InkWell(
+    return RemoteAction(
       focusNode: _sourceNode(res),
-      onTap: () => _switchSource(res),
-      borderRadius: BorderRadius.circular(12),
-      child: AnimatedContainer(duration: const Duration(milliseconds: 300), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12), decoration: BoxDecoration(color: isSelected ? theme.colorScheme.primary.withValues(alpha: 0.08) : theme.colorScheme.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: isSelected ? theme.colorScheme.primary.withValues(alpha: 0.4) : theme.dividerColor.withValues(alpha: 0.5), width: isSelected ? 1.5 : 1)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(children: [
-              Expanded(child: Row(children: [Flexible(child: Text(res.sourceName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: isSelected ? FontWeight.w900 : FontWeight.bold, fontSize: 14))), if (score != null && score >= 90) ...[const SizedBox(width: 6), Container(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1), decoration: BoxDecoration(color: Colors.orange.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(4)), child: const Text('推荐', style: TextStyle(color: Colors.orange, fontSize: 8, fontWeight: FontWeight.bold)))], if (quality != null && !quality.hasError) ...[const SizedBox(width: 6), _buildQualityBadge(quality.quality)]])),
-              if (isSelected) Icon(LucideIcons.checkCircle2, size: 16, color: theme.colorScheme.primary),
-            ]),
-            const SizedBox(height: 8),
-            Row(children: [
-              Text((VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(res)]?.length ?? 1) > 1 ? '${VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(res)]!.length} 个资源版本' : res.playGroups.isEmpty ? '选择后加载选集' : '${res.playGroups.first.urls.length} 集', style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary.withValues(alpha: 0.6), fontWeight: FontWeight.w500)),
-              const SizedBox(width: 16),
-              if (quality != null && !quality.hasError) ...[_buildStatItem(LucideIcons.gauge, quality.loadSpeed, Colors.green), const SizedBox(width: 16), _buildStatItem(LucideIcons.activity, '${quality.pingTime}ms', Colors.orange)]
-              else _buildStatItem(LucideIcons.gauge, testing ? '测速中' : quality?.hasError == true ? '检测失败' : '待测速', Colors.green),
-            ]),
-          ],
+      onActivate: () => _switchSource(res),
+      child: GestureDetector(
+        onTap: () => _switchSource(res),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 300),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? theme.colorScheme.primary.withValues(alpha: 0.08)
+                : theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isSelected
+                  ? theme.colorScheme.primary.withValues(alpha: 0.4)
+                  : theme.dividerColor.withValues(alpha: 0.5),
+              width: isSelected ? 1.5 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            res.sourceName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: isSelected
+                                  ? FontWeight.w900
+                                  : FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        if (score != null && score >= 90) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.orange.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              '推荐',
+                              style: TextStyle(
+                                color: Colors.orange,
+                                fontSize: 8,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (quality != null && !quality.hasError) ...[
+                          const SizedBox(width: 6),
+                          _buildQualityBadge(quality.quality),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (isSelected)
+                    Icon(
+                      LucideIcons.checkCircle2,
+                      size: 16,
+                      color: theme.colorScheme.primary,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Text(
+                    (VideoResultGrouping.bySource(
+                                  _availableSources,
+                                )[VideoResultGrouping.sourceKey(res)]?.length ??
+                                1) >
+                            1
+                        ? '${VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(res)]!.length} 个资源版本'
+                        : res.playGroups.isEmpty
+                        ? '选择后加载选集'
+                        : '${res.playGroups.first.urls.length} 集',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: theme.colorScheme.secondary.withValues(alpha: 0.6),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  if (quality != null && !quality.hasError) ...[
+                    _buildStatItem(
+                      LucideIcons.gauge,
+                      quality.loadSpeed,
+                      Colors.green,
+                    ),
+                    const SizedBox(width: 16),
+                    _buildStatItem(
+                      LucideIcons.activity,
+                      '${quality.pingTime}ms',
+                      Colors.orange,
+                    ),
+                  ] else
+                    _buildStatItem(
+                      LucideIcons.gauge,
+                      testing
+                          ? '测速中'
+                          : quality?.hasError == true
+                          ? '检测失败'
+                          : '待测速',
+                      Colors.green,
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1708,15 +2377,55 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     Color color = Colors.green;
     if (quality.contains('4K')) color = Colors.purple;
     if (quality.contains('SD')) color = Colors.orange;
-    return Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(4)), child: Text(quality, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold)));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        quality,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
   }
 
   Widget _buildStatItem(IconData icon, String text, Color color) {
     final bool isTesting = text == '测速中';
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Icon(icon, size: 11, color: isTesting ? Colors.grey.withValues(alpha: 0.5) : color.withValues(alpha: 0.8)),
-      const SizedBox(width: 4),
-      isTesting ? SizedBox(width: 30, height: 2, child: LinearProgressIndicator(backgroundColor: Colors.transparent, color: color.withValues(alpha: 0.3))) : Text(text, style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w600, fontFamily: 'monospace')),
-    ]);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          icon,
+          size: 11,
+          color: isTesting
+              ? Colors.grey.withValues(alpha: 0.5)
+              : color.withValues(alpha: 0.8),
+        ),
+        const SizedBox(width: 4),
+        isTesting
+            ? SizedBox(
+                width: 30,
+                height: 2,
+                child: LinearProgressIndicator(
+                  backgroundColor: Colors.transparent,
+                  color: color.withValues(alpha: 0.3),
+                ),
+              )
+            : Text(
+                text,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: 'monospace',
+                ),
+              ),
+      ],
+    );
   }
 }
