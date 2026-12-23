@@ -12,3 +12,6 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# Fixed release keystore (from GitHub Secrets in CI)
+**/*.p12
