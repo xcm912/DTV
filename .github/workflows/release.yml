@@ -93,6 +93,7 @@ jobs:
           SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/tvbox/site-packages
           SERIOUS_PYTHON_ANDROID_EXTRACT_PACKAGES: certifi
         run: dart run serious_python:main package python/tvbox --platform Android -r -r -r python/tvbox/requirements.txt
+      - {name: Restore Android release keystore, env: {DTV_KEYSTORE_BASE64: "${{ secrets.DTV_KEYSTORE_BASE64 }}", DTV_KEYSTORE_PASSWORD: "${{ secrets.DTV_KEYSTORE_PASSWORD }}"}, run: "echo $DTV_KEYSTORE_BASE64 | base64 -d > android/dtv-release.p12 && printf 'storeFile=../dtv-release.p12\nstorePassword=%s\nkeyAlias=dtv\nkeyPassword=%s\n' $DTV_KEYSTORE_PASSWORD $DTV_KEYSTORE_PASSWORD > android/key.properties"}
       - name: Build Android release APK
         shell: bash
         run: |
