@@ -326,6 +326,17 @@ class MovieCard extends ConsumerWidget {
 
   const MovieCard({super.key, required this.movie, required this.onTap, this.badge, this.subtitle, this.cover, this.focusNode, this.autofocus = false});
 
+  /// "2025 · ⭐ 8.4"; falls back to whichever part is known.
+  String get _caption {
+    final year = movie.year?.trim() ?? '';
+    final rate = double.tryParse(movie.rate) ?? 0;
+    final parts = [
+      if (year.isNotEmpty) year,
+      if (rate > 0) '⭐ ${movie.rate}' else if (year.isNotEmpty) '暂无评分',
+    ];
+    return parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return RemoteAction(onActivate: onTap, focusNode: focusNode, autofocus: autofocus, child: MouseRegion(
@@ -370,8 +381,8 @@ class MovieCard extends ConsumerWidget {
               color: Theme.of(context).colorScheme.primary,
             ),
           ),
-          if ((subtitle ?? movie.rate).isNotEmpty) Text(
-            subtitle ?? '⭐ ${movie.rate}',
+          if ((subtitle ?? _caption).isNotEmpty) Text(
+            subtitle ?? _caption,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
