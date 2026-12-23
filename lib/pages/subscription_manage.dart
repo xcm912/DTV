@@ -6,17 +6,21 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../services/config_service.dart';
 import '../services/subscription_service.dart';
 import '../models/subscription.dart';
+import '../services/qr_input_service.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/edit_dialog.dart';
+import '../widgets/qr_input_panel.dart';
 
 class SubscriptionManagePage extends ConsumerStatefulWidget {
   const SubscriptionManagePage({super.key});
 
   @override
-  ConsumerState<SubscriptionManagePage> createState() => _SubscriptionManagePageState();
+  ConsumerState<SubscriptionManagePage> createState() =>
+      _SubscriptionManagePageState();
 }
 
-class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage> {
+class _SubscriptionManagePageState
+    extends ConsumerState<SubscriptionManagePage> {
   List<Subscription> _subscriptions = [];
   int _pendingRefreshes = 0;
 
@@ -38,11 +42,36 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
     String? error;
     var saving = false;
 
+    // Shared by manual entry and phone QR input.
+    Future<Subscription> save(String name, String rawUrl, bool auto) async {
+      final url = SubscriptionService.parseAddress(rawUrl).toString();
+      final newSub = Subscription(
+        id: sub?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
+        name: name.isEmpty ? '新订阅' : name,
+        url: url,
+        autoUpdate: auto,
+        enabled: sub?.enabled ?? true,
+        lastUpdate: sub?.lastUpdate,
+      );
+      await ref.read(subscriptionServiceProvider).saveSubscription(newSub);
+      return newSub;
+    }
+
+    Future<void> finish(Subscription newSub) async {
+      await _load();
+      if (mounted && (sub == null || sub.url != newSub.url)) {
+        _refreshSingle(newSub);
+      }
+    }
+
     showDialog(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => EditDialog(
-          title: Text(sub == null ? '添加订阅' : '编辑订阅', style: const TextStyle(fontWeight: FontWeight.bold)),
+          title: Text(
+            sub == null ? '添加订阅' : '编辑订阅',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -51,8 +80,13 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
                 decoration: InputDecoration(
                   labelText: '名称',
                   filled: true,
-                  fillColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  fillColor: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.05),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
@@ -62,8 +96,13 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
                   labelText: '订阅链接',
                   errorText: error,
                   filled: true,
-                  fillColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  fillColor: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.05),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
@@ -73,6 +112,75 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
                 value: autoUpdate,
                 onChanged: (val) => setDialogState(() => autoUpdate = val),
               ),
+              if (sub == null) ...[
+                const SizedBox(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    QrInputPanel(
+                      title: '添加订阅',
+                      fields: const [
+                        QrFormField(key: 'name', label: '名称', maxLength: 100),
+                        QrFormField(
+                          key: 'url',
+                          label: '订阅链接',
+                          hint: 'https://…',
+                          required: true,
+                        ),
+                        QrFormField(
+                          key: 'autoUpdate',
+                          label: '自动更新',
+                          isSwitch: true,
+                          initialSwitch: true,
+                        ),
+                      ],
+                      onSubmit: (values) async {
+                        try {
+                          final newSub = await save(
+                            values['name'] ?? '',
+                            values['url'] ?? '',
+                            values['autoUpdate'] == 'true',
+                          );
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(
+                                content: Text('已通过手机扫码添加订阅 "${newSub.name}"'),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
+                          // Close after the phone gets its success page.
+                          Future<void>.delayed(
+                            const Duration(milliseconds: 400),
+                            () async {
+                              if (context.mounted) Navigator.pop(context);
+                              await finish(newSub);
+                            },
+                          );
+                          return null;
+                        } catch (failure) {
+                          return _failureMessage(failure);
+                        }
+                      },
+                      onSuccess: () {},
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          '遥控器输入不方便？\n用手机扫左侧二维码，在手机上填写名称和订阅链接，点添加后这里会自动完成。',
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.6,
+                            color: Theme.of(context).colorScheme.secondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
           actions: [
@@ -85,29 +193,18 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
               onPressed: () async {
                 if (saving) return;
                 try {
-                  final url = SubscriptionService.parseAddress(urlController.text).toString();
-                  final service = ref.read(subscriptionServiceProvider);
                   setDialogState(() {
                     saving = true;
                     error = null;
                   });
-                  final newSub = Subscription(
-                    id: sub?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
-                    name: nameController.text.isEmpty ? '新订阅' : nameController.text,
-                    url: url,
-                    autoUpdate: autoUpdate,
-                    enabled: sub?.enabled ?? true,
-                    lastUpdate: sub?.lastUpdate,
+                  final newSub = await save(
+                    nameController.text,
+                    urlController.text,
+                    autoUpdate,
                   );
-                  
-                  await service.saveSubscription(newSub);
                   if (!context.mounted || !mounted) return;
                   Navigator.pop(context);
-                  await _load();
-                  // 如果是新添加或链接变了，尝试刷新一次
-                  if (mounted && (sub == null || sub.url != newSub.url)) {
-                    _refreshSingle(newSub);
-                  }
+                  await finish(newSub);
                 } catch (failure) {
                   if (context.mounted) {
                     setDialogState(() {
@@ -125,7 +222,12 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
     );
   }
 
-  Widget _buildSwitchTile({required String title, required String subtitle, required bool value, required Function(bool) onChanged}) {
+  Widget _buildSwitchTile({
+    required String title,
+    required String subtitle,
+    required bool value,
+    required Function(bool) onChanged,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
@@ -138,8 +240,20 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                Text(subtitle, style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.secondary)),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Theme.of(context).colorScheme.secondary,
+                  ),
+                ),
               ],
             ),
           ),
@@ -157,11 +271,22 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
         await _load();
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('订阅 "${sub.name}" 已刷新'), behavior: SnackBarBehavior.floating));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('订阅 "${sub.name}" 已刷新'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('刷新失败 · ${_failureMessage(e)}'), backgroundColor: Colors.redAccent, behavior: SnackBarBehavior.floating));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('刷新失败 · ${_failureMessage(e)}'),
+            backgroundColor: Colors.redAccent,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _pendingRefreshes--);
@@ -197,7 +322,10 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
     showDialog(
       context: context,
       builder: (context) => EditDialog(
-        title: Text('订阅内容: ${sub.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(
+          '订阅内容: ${sub.name}',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
         width: 600,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -206,7 +334,9 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.05),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
@@ -220,7 +350,10 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
               ),
             ),
             const SizedBox(height: 16),
-            const Text('原始 JSON 数据:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+            const Text(
+              '原始 JSON 数据:',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 8),
             Container(
               height: 300,
@@ -250,7 +383,12 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: jsonString));
               if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('内容已复制到剪贴板'), behavior: SnackBarBehavior.floating));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('内容已复制到剪贴板'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
               }
             },
             child: const Text('复制 JSON'),
@@ -264,8 +402,17 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.secondary)),
-        Text(count.toString(), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            color: Theme.of(context).colorScheme.secondary,
+          ),
+        ),
+        Text(
+          count.toString(),
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        ),
       ],
     );
   }
@@ -286,113 +433,194 @@ class _SubscriptionManagePageState extends ConsumerState<SubscriptionManagePage>
               if (_pendingRefreshes > 0)
                 const Padding(
                   padding: EdgeInsets.only(right: 16),
-                  child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 ),
-              IconButton(onPressed: () => _showSubscriptionDialog(), icon: const Icon(LucideIcons.plusCircle, size: 20)),
+              IconButton(
+                onPressed: () => _showSubscriptionDialog(),
+                icon: const Icon(LucideIcons.plusCircle, size: 20),
+              ),
             ],
           ),
-          
+
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(horizontalPadding, 4, horizontalPadding, 16),
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              4,
+              horizontalPadding,
+              16,
+            ),
             sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final sub = _subscriptions[index];
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: ZenGlassContainer(
-                      borderRadius: 20,
-                      blur: 10,
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                        leading: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: sub.enabled ? theme.colorScheme.primary.withValues(alpha: 0.1) : theme.colorScheme.onSurface.withValues(alpha: 0.05),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(
-                            sub.enabled ? LucideIcons.rss : LucideIcons.rss,
-                            color: sub.enabled ? theme.colorScheme.primary : theme.colorScheme.secondary,
-                            size: 20,
-                          ),
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final sub = _subscriptions[index];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: ZenGlassContainer(
+                    borderRadius: 20,
+                    blur: 10,
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 8,
+                      ),
+                      leading: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: sub.enabled
+                              ? theme.colorScheme.primary.withValues(alpha: 0.1)
+                              : theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.05,
+                                ),
+                          borderRadius: BorderRadius.circular(12),
                         ),
-                        title: Text(sub.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(sub.url, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: theme.colorScheme.secondary)),
-                            const SizedBox(height: 4),
-                            Text(
-                              sub.lastUpdate != null ? '上次更新: ${_formatDate(sub.lastUpdate!)}' : '未更新',
-                              style: TextStyle(fontSize: 10, color: theme.colorScheme.secondary.withValues(alpha: 0.7)),
-                            ),
-                          ],
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ZenSwitch(
-                              value: sub.enabled,
-                              onChanged: (val) async {
-                                await ref.read(subscriptionServiceProvider).setSubscriptionEnabled(sub.id, val);
-                                _load();
-                              },
-                            ),
-                            const SizedBox(width: 4),
-                            IconButton(
-                              icon: const Icon(LucideIcons.refreshCw, size: 18),
-                              onPressed: () => _refreshSingle(sub),
-                            ),
-                            PopupMenuButton(
-                              icon: const Icon(LucideIcons.moreVertical, size: 18),
-                              borderRadius: BorderRadius.circular(16),
-                              itemBuilder: (context) => [
-                                const PopupMenuItem(value: 'view', child: Row(children: [Icon(LucideIcons.eye, size: 16), SizedBox(width: 8), Text('查看内容')])),
-                                const PopupMenuItem(value: 'edit', child: Row(children: [Icon(LucideIcons.edit3, size: 16), SizedBox(width: 8), Text('编辑')])),
-                                const PopupMenuItem(value: 'delete', child: Row(children: [Icon(LucideIcons.trash2, size: 16, color: Colors.redAccent), SizedBox(width: 8), Text('删除', style: TextStyle(color: Colors.redAccent))])),
-                              ],
-                              onSelected: (val) async {
-                                if (val == 'view') {
-                                  _showSubscriptionContent(sub);
-                                } else if (val == 'edit') {
-                                  _showSubscriptionDialog(sub: sub);
-                                } else if (val == 'delete') {
-                                  final confirm = await showDialog<bool>(
-                                    context: context,
-                                    builder: (context) => EditDialog(
-                                      title: const Text('确认删除'),
-                                      content: Text('确定要删除订阅 "${sub.name}" 吗？相关的站点和分类映射也将被移除。'),
-                                      actions: [
-                                        ZenButton(
-                                          isSecondary: true,
-                                          onPressed: () => Navigator.pop(context, false),
-                                          child: const Text('取消'),
-                                        ),
-                                        ZenButton(
-                                          backgroundColor: Colors.redAccent,
-                                          onPressed: () => Navigator.pop(context, true),
-                                          child: const Text('删除'),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                  if (confirm == true && mounted) {
-                                    await ref.read(subscriptionServiceProvider).deleteSubscription(sub.id);
-                                    _load();
-                                  }
-                                }
-                              },
-                            ),
-                          ],
+                        child: Icon(
+                          sub.enabled ? LucideIcons.rss : LucideIcons.rss,
+                          color: sub.enabled
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.secondary,
+                          size: 20,
                         ),
                       ),
+                      title: Text(
+                        sub.name,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            sub.url,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: theme.colorScheme.secondary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            sub.lastUpdate != null
+                                ? '上次更新: ${_formatDate(sub.lastUpdate!)}'
+                                : '未更新',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: theme.colorScheme.secondary.withValues(
+                                alpha: 0.7,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ZenSwitch(
+                            value: sub.enabled,
+                            onChanged: (val) async {
+                              await ref
+                                  .read(subscriptionServiceProvider)
+                                  .setSubscriptionEnabled(sub.id, val);
+                              _load();
+                            },
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            icon: const Icon(LucideIcons.refreshCw, size: 18),
+                            onPressed: () => _refreshSingle(sub),
+                          ),
+                          PopupMenuButton(
+                            icon: const Icon(
+                              LucideIcons.moreVertical,
+                              size: 18,
+                            ),
+                            borderRadius: BorderRadius.circular(16),
+                            itemBuilder: (context) => [
+                              const PopupMenuItem(
+                                value: 'view',
+                                child: Row(
+                                  children: [
+                                    Icon(LucideIcons.eye, size: 16),
+                                    SizedBox(width: 8),
+                                    Text('查看内容'),
+                                  ],
+                                ),
+                              ),
+                              const PopupMenuItem(
+                                value: 'edit',
+                                child: Row(
+                                  children: [
+                                    Icon(LucideIcons.edit3, size: 16),
+                                    SizedBox(width: 8),
+                                    Text('编辑'),
+                                  ],
+                                ),
+                              ),
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      LucideIcons.trash2,
+                                      size: 16,
+                                      color: Colors.redAccent,
+                                    ),
+                                    SizedBox(width: 8),
+                                    Text(
+                                      '删除',
+                                      style: TextStyle(color: Colors.redAccent),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            onSelected: (val) async {
+                              if (val == 'view') {
+                                _showSubscriptionContent(sub);
+                              } else if (val == 'edit') {
+                                _showSubscriptionDialog(sub: sub);
+                              } else if (val == 'delete') {
+                                final confirm = await showDialog<bool>(
+                                  context: context,
+                                  builder: (context) => EditDialog(
+                                    title: const Text('确认删除'),
+                                    content: Text(
+                                      '确定要删除订阅 "${sub.name}" 吗？相关的站点和分类映射也将被移除。',
+                                    ),
+                                    actions: [
+                                      ZenButton(
+                                        isSecondary: true,
+                                        onPressed: () =>
+                                            Navigator.pop(context, false),
+                                        child: const Text('取消'),
+                                      ),
+                                      ZenButton(
+                                        backgroundColor: Colors.redAccent,
+                                        onPressed: () =>
+                                            Navigator.pop(context, true),
+                                        child: const Text('删除'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirm == true && mounted) {
+                                  await ref
+                                      .read(subscriptionServiceProvider)
+                                      .deleteSubscription(sub.id);
+                                  _load();
+                                }
+                              }
+                            },
+                          ),
+                        ],
+                      ),
                     ),
-                  );
-                },
-                childCount: _subscriptions.length,
-              ),
+                  ),
+                );
+              }, childCount: _subscriptions.length),
             ),
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 100)),
