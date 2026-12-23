@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../providers/android_tv_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../services/qr_input_service.dart';
@@ -8,7 +11,7 @@ import '../services/qr_input_service.dart';
 /// Shows a QR code for one-shot phone form input. Starts the LAN server
 /// when mounted and stops it when removed, on success, or after timeout.
 /// Excluded from focus so it never steals the dialog's remote focus.
-class QrInputPanel extends StatefulWidget {
+class QrInputPanel extends ConsumerStatefulWidget {
   const QrInputPanel({
     super.key,
     required this.title,
@@ -25,17 +28,38 @@ class QrInputPanel extends StatefulWidget {
   final double size;
 
   @override
-  State<QrInputPanel> createState() => _QrInputPanelState();
+  ConsumerState<QrInputPanel> createState() => _QrInputPanelState();
 }
 
-class _QrInputPanelState extends State<QrInputPanel> {
+class _QrInputPanelState extends ConsumerState<QrInputPanel> {
   QrInputSession? _session;
   String? _error;
   bool _expired = false;
+  bool _started = false;
+
+  /// QR phone-input only makes sense where typing is painful: Android
+  /// TV (remote) and desktop (Windows/macOS/Linux, scan with phone).
+  /// On iOS/Android phones the user already has a keyboard in hand, so
+  /// the panel (and its LAN server) stays hidden there.
+  bool get _enabled {
+    final platform = Theme.of(context).platform;
+    if (platform == TargetPlatform.windows ||
+        platform == TargetPlatform.macOS ||
+        platform == TargetPlatform.linux) {
+      return true;
+    }
+    return isTvMode(context, ref.read(androidTvProvider).value ?? false);
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStart());
+  }
+
+  void _maybeStart() {
+    if (!mounted || _started || !_enabled) return;
+    _started = true;
     _start();
   }
 
@@ -78,6 +102,11 @@ class _QrInputPanelState extends State<QrInputPanel> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(androidTvProvider);
+    if (!_enabled) return const SizedBox.shrink();
+    if (!_started) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStart());
+    }
     final theme = Theme.of(context);
     final session = _session;
     return ExcludeFocus(
@@ -113,7 +142,7 @@ class _QrInputPanelState extends State<QrInputPanel> {
             width: widget.size + 24,
             child: Text(
               _error ??
-                  (_expired ? '二维码已过期，重新打开此窗口再扫' : '手机扫码输入\n需与电视同一 Wi-Fi'),
+                  (_expired ? '二维码已过期，重新打开此窗口再扫' : '手机扫码输入\n需在同一局域网'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 11,
