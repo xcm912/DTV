@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:dio/dio.dart';
@@ -96,10 +97,26 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
   
   final GlobalKey<EchoVideoPlayerState> _playerKey = GlobalKey<EchoVideoPlayerState>();
 
+  // Remote focus for the episode/source panel: explicit nodes so D-pad
+  // down from a tab lands in that tab's content (previously traversal
+  // jumped to the collapse button below the panel) and up from the top
+  // of the content returns to the tab.
+  final _panelTabFocus = [FocusNode(), FocusNode()];
+  final _episodeFocus = <int, FocusNode>{};
+  final _sourceFocus = <VideoDetail, FocusNode>{};
+
+  FocusNode _episodeNode(int index) =>
+      _episodeFocus.putIfAbsent(index, FocusNode.new);
+  FocusNode _sourceNode(VideoDetail source) =>
+      _sourceFocus.putIfAbsent(source, FocusNode.new);
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (mounted) setState(() {});
+    });
     WidgetsBinding.instance.addObserver(this);
     _doubanId = widget.subject.id;
     _checkHistoryAndLoadData();
@@ -805,6 +822,15 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     _readySourceTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
+    for (final node in _panelTabFocus) {
+      node.dispose();
+    }
+    for (final node in _episodeFocus.values) {
+      node.dispose();
+    }
+    for (final node in _sourceFocus.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -839,7 +865,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
         ? (viewport.shortestSide < 600 ? 16.0 : 24.0)
         : (viewport.width > 960 ? 48.0 : 24.0);
 
-    return ZenScaffold(
+    return FocusTraversalGroup(
+      policy: GeometricDirectionalTraversalPolicy(),
+      child: ZenScaffold(
       body: Stack(
         children: [
           Positioned.fill(
@@ -904,6 +932,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
             ]),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1157,22 +1186,163 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     });
   }
 
-  Widget _buildEpisodePanel(ThemeData theme, double height) {
-    return Container(
-      height: height,
-      decoration: BoxDecoration(color: theme.colorScheme.surface, borderRadius: BorderRadius.circular(20), border: Border.all(color: theme.dividerColor)),
-      child: Column(
-        children: [
-          TabBar(
-            controller: _tabController,
-            indicatorSize: TabBarIndicatorSize.label,
-            indicatorColor: theme.colorScheme.primary,
-            labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-            unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.normal, fontSize: 13),
-            tabs: const [Tab(text: '选集'), Tab(text: '源站')],
+  /// D-pad handling inside the episode/source panel. Tab left/right
+  /// switches tabs; tab down enters the current tab's content (first
+  /// episode / first source) instead of escaping to the collapse
+  /// button below the panel; up from the top row of the content
+  /// returns to the tab. Everything else uses geometric traversal.
+  KeyEventResult _handlePanelKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final primary = FocusManager.instance.primaryFocus;
+    final tabIndex = primary == null ? -1 : _panelTabFocus.indexOf(primary);
+    if (tabIndex >= 0) {
+      if (key == LogicalKeyboardKey.arrowLeft ||
+          key == LogicalKeyboardKey.arrowRight) {
+        final next = (tabIndex +
+                (key == LogicalKeyboardKey.arrowRight ? 1 : -1))
+            .clamp(0, 1);
+        if (next != tabIndex) {
+          _tabController.animateTo(next);
+          _panelTabFocus[next].requestFocus();
+        }
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowDown) {
+        final target = _firstPanelContentFocus(tabIndex);
+        if (target != null) {
+          target.requestFocus();
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowUp && primary != null) {
+      // Up from the first source card returns to the tab, skipping the
+      // re-probe button that sits above the list.
+      final sourceNodes = _sourceFocus.values
+          .where((n) => n.context != null && n.canRequestFocus)
+          .toList()
+        ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
+      if (sourceNodes.isNotEmpty && primary == sourceNodes.first) {
+        _panelTabFocus[_tabController.index].requestFocus();
+        return KeyEventResult.handled;
+      }
+      // Up from the top row of the episode grid returns to the tab
+      // (through the autoplay/sort row when traversal finds it first
+      // is fine; only intercept when nothing in the panel is above).
+      if (_episodeFocus.values.contains(primary)) {
+        final above = _episodeFocus.values.any((n) =>
+            n != primary &&
+            n.context != null &&
+            n.rect.center.dy < primary.rect.top);
+        if (!above) {
+          final target = GeometricDirectionalTraversalPolicy.geometricTarget(
+            node.nearestScope?.traversalDescendants ?? const [],
+            primary.rect,
+            TraversalDirection.up,
+          );
+          if (target == null || _panelTabFocus.contains(target)) {
+            _panelTabFocus[_tabController.index].requestFocus();
+            return KeyEventResult.handled;
+          }
+        }
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  FocusNode? _firstPanelContentFocus(int tabIndex) {
+    if (tabIndex == 0) {
+      final current = _episodeFocus[_currentEpisodeIndex];
+      if (current != null && current.context != null) return current;
+      final nodes = _episodeFocus.values
+          .where((n) => n.context != null && n.canRequestFocus)
+          .toList()
+        ..sort((a, b) {
+          final byTop = a.rect.top.compareTo(b.rect.top);
+          return byTop != 0 ? byTop : a.rect.left.compareTo(b.rect.left);
+        });
+      return nodes.firstOrNull;
+    }
+    final nodes = _sourceFocus.values
+        .where((n) => n.context != null && n.canRequestFocus)
+        .toList()
+      ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
+    return nodes.firstOrNull;
+  }
+
+  Widget _buildPanelTab(ThemeData theme, int index, String label) {
+    final selected = _tabController.index == index;
+    return Expanded(
+      child: RemoteAction(
+        focusNode: _panelTabFocus[index],
+        onActivate: () => _tabController.animateTo(index),
+        child: GestureDetector(
+          onTap: () => _tabController.animateTo(index),
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: selected
+                      ? theme.colorScheme.primary
+                      : theme.dividerColor,
+                  width: selected ? 2 : 1,
+                ),
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                color: selected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.secondary,
+              ),
+            ),
           ),
-          Expanded(child: TabBarView(controller: _tabController, children: [_buildEpisodeTab(theme), _buildSourceTab(theme)])),
-        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEpisodePanel(ThemeData theme, double height) {
+    return Focus(
+      canRequestFocus: false,
+      onKeyEvent: _handlePanelKey,
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(color: theme.colorScheme.surface, borderRadius: BorderRadius.circular(20), border: Border.all(color: theme.dividerColor)),
+        child: Column(
+          children: [
+            Row(children: [
+              _buildPanelTab(theme, 0, '选集'),
+              _buildPanelTab(theme, 1, '源站'),
+            ]),
+            Expanded(
+              child: TabBarView(
+                controller: _tabController,
+                children: [
+                  // The hidden tab must not take remote focus.
+                  ExcludeFocus(
+                    excluding: _tabController.index != 0,
+                    child: _buildEpisodeTab(theme),
+                  ),
+                  ExcludeFocus(
+                    excluding: _tabController.index != 1,
+                    child: _buildSourceTab(theme),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1417,6 +1587,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
               final title = group.titles[index];
 
               return InkWell(
+                focusNode: _episodeNode(index),
                 onTap: () => _handlePlayAction(index),
                 child: MouseRegion(
                   cursor: SystemMouseCursors.click,
@@ -1503,6 +1674,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage> with WidgetsB
     final score = _scoreMap[res];
     final testing = _probes.contains(res) || _probeQueue.contains(res);
     return InkWell(
+      focusNode: _sourceNode(res),
       onTap: () => _switchSource(res),
       borderRadius: BorderRadius.circular(12),
       child: AnimatedContainer(duration: const Duration(milliseconds: 300), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12), decoration: BoxDecoration(color: isSelected ? theme.colorScheme.primary.withValues(alpha: 0.08) : theme.colorScheme.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: isSelected ? theme.colorScheme.primary.withValues(alpha: 0.4) : theme.dividerColor.withValues(alpha: 0.5), width: isSelected ? 1.5 : 1)),

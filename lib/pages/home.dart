@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/douban_service.dart';
@@ -447,6 +448,37 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
   bool _cardFocused = false;
   bool _deleteFocused = false;
 
+  // The delete button sits inside the card; if it took part in
+  // directional traversal, left/right between cards would land on the
+  // neighbouring card's delete button. It is reached with up from its
+  // own card (and down returns), so it skips traversal.
+  final _cardFocus = FocusNode();
+  final _deleteFocus = FocusNode(skipTraversal: true);
+
+  @override
+  void dispose() {
+    _cardFocus.dispose();
+    _deleteFocus.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _handleCardKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+        _cardFocus.hasPrimaryFocus) {
+      _deleteFocus.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+        _deleteFocus.hasPrimaryFocus) {
+      _cardFocus.requestFocus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     final record = widget.record;
@@ -456,7 +488,10 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
         ? record.playTime / record.totalTime
         : 0.0;
 
-    return MouseRegion(
+    return Focus(
+      canRequestFocus: false,
+      onKeyEvent: _handleCardKey,
+      child: MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       cursor: SystemMouseCursors.click,
@@ -466,6 +501,7 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
         child: Stack(
           children: [
             InkWell(
+              focusNode: _cardFocus,
               onFocusChange: (focused) =>
                   setState(() => _cardFocused = focused),
               onTap: () {
@@ -600,6 +636,7 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                     : 0.0,
                 duration: const Duration(milliseconds: 150),
                 child: RemoteAction(
+                  focusNode: _deleteFocus,
                   onActivate: () => ref
                       .read(historyProvider.notifier)
                       .removeRecord(record.searchTitle),
@@ -632,6 +669,7 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

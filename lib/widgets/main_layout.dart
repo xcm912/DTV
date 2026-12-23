@@ -126,14 +126,27 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       previous.requestFocus();
       return true;
     }
-    final first = FocusTraversalGroup.of(
-      scope.context!,
-    ).findFirstFocus(scope, ignoreCurrentFocus: true);
-    final target = first != null && first is! FocusScopeNode
-        ? first
-        : scope.traversalDescendants
-              .where((item) => item is! FocusScopeNode)
-              .firstOrNull;
+    // Enter the content at the element visually nearest to the focused
+    // sidebar item, not the first in reading order: on the home page
+    // reading order starts with the far-right header action, while the
+    // first history card is what sits next to the sidebar.
+    final focused = FocusManager.instance.primaryFocus;
+    final target =
+        (focused != null &&
+                focused.context?.findRenderObject()?.attached == true
+            ? GeometricDirectionalTraversalPolicy.geometricTarget(
+                scope.traversalDescendants,
+                focused.rect,
+                TraversalDirection.right,
+                // Entering a page should land near its top (first
+                // setting/filter), while still preferring the first
+                // card over a far-right header action on home.
+                topBias: 2.5,
+              )
+            : null) ??
+        scope.traversalDescendants
+            .where((item) => item is! FocusScopeNode)
+            .firstOrNull;
     if (target == null) return false;
     FocusTraversalPolicy.defaultTraversalRequestFocusCallback(target);
     return true;
@@ -245,7 +258,9 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           _navItem('/settings');
         }
 
-        return PopScope(
+        return FocusTraversalGroup(
+          policy: GeometricDirectionalTraversalPolicy(),
+          child: PopScope(
           canPop: false,
           onPopInvokedWithResult: (didPop, result) {
             if (!didPop) _handleShellBack();
@@ -418,6 +433,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                     ),
                   ),
                 ),
+          ),
           ),
         );
       },
