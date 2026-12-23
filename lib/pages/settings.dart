@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/config_service.dart';
+import '../services/player_kernel.dart';
 import '../services/hls_ad_rules.dart';
 import '../services/subscription_service.dart';
 import '../services/update_service.dart';
@@ -31,12 +33,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   String _doubanImageProxy = 'cmliussss-cdn-tencent';
   bool _isTeenageMode = false;
   String _version = 'v1.0.0';
+  PlayerKernel _kernel = PlayerKernelStore.current;
 
   @override
   void initState() {
     super.initState();
     _loadSettings();
     _loadVersion();
+    PlayerKernelStore.load().then((k) { if (mounted) setState(() => _kernel = k); });
   }
 
   void _loadVersion() async {
@@ -114,8 +118,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   _buildNavigationItem(
                     icon: LucideIcons.shieldCheck,
                     title: '广告拦截',
-                    showDivider: false,
                     onTap: () => _pushPage(const AdBlockSettingsPage()),
+                  ),
+                  _buildSelectionItem(
+                    icon: LucideIcons.playCircle,
+                    title: '播放器设置',
+                    value: _kernel.label,
+                    showDivider: false,
+                    onTap: _showKernelPicker,
                   ),
                 ]),
 
@@ -202,6 +212,58 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   // --- 组件构建方法 ---
+
+  void _showKernelPicker() async {
+    final options = playerKernelsFor(defaultTargetPlatform);
+    final selected = await showDialog<PlayerKernel>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('播放器设置'),
+        children: [
+          for (final kernel in options)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, kernel),
+              child: Row(
+                children: [
+                  Icon(
+                    kernel == _kernel
+                        ? LucideIcons.checkCircle2
+                        : LucideIcons.circle,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(kernel.label,
+                            style: const TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.w600)),
+                        Text(kernel.description,
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .secondary)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 8, 24, 4),
+            child: Text('切换后下次播放生效，正在播放的不受影响。',
+                style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+    if (selected != null && selected != _kernel) {
+      await PlayerKernelStore.save(selected);
+      if (mounted) setState(() => _kernel = selected);
+    }
+  }
 
   Widget _buildSectionTitle(String title) {
     return Padding(
