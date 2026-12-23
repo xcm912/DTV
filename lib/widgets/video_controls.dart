@@ -81,6 +81,16 @@ class ZenVideoControls extends ConsumerStatefulWidget {
 
 class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   final _keyboardFocus = FocusNode();
+
+  // Explicit nodes for the control-bar buttons so fullscreen D-pad
+  // up/down can move focus into the bar (previously the root node
+  // consumed every arrow for seeking/showing and the buttons below
+  // were unreachable), plus the first settings/submenu entries.
+  final _barFocus = <String, FocusNode>{};
+  final _settingsEntryFocus = FocusNode();
+  final _submenuEntryFocus = FocusNode();
+
+  FocusNode _barNode(String key) => _barFocus.putIfAbsent(key, FocusNode.new);
   VideoPlayerValue? _latestValue;
   Timer? _hideTimer;
   Timer? _hintTimer;
@@ -201,6 +211,11 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     _hideTimer?.cancel();
     _hintTimer?.cancel();
     _keyboardFocus.dispose();
+    for (final node in _barFocus.values) {
+      node.dispose();
+    }
+    _settingsEntryFocus.dispose();
+    _submenuEntryFocus.dispose();
     super.dispose();
   }
 
@@ -247,6 +262,13 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     }
   }
 
+  void _afterFrame(void Function() action) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) action();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   void _openSettings() {
     _hideTimer?.cancel();
     setState(() {
@@ -255,6 +277,30 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       _showAspectSubMenu = false;
       _showInfoSubMenu = false;
       _displayToggles = true;
+    });
+    _afterFrame(() {
+      if (_showSettings) _settingsEntryFocus.requestFocus();
+    });
+  }
+
+  void _openSubMenu(void Function() open) {
+    setState(open);
+    _afterFrame(() {
+      if (_showSettings) _submenuEntryFocus.requestFocus();
+    });
+  }
+
+  /// Show the control bar and move remote focus onto its first button.
+  void _focusControlBar() {
+    _cancelAndRestartTimer();
+    _afterFrame(() {
+      for (final key in ['play', 'next', 'volume', 'settings', 'episode']) {
+        final node = _barFocus[key];
+        if (node != null && node.context != null && node.canRequestFocus) {
+          node.requestFocus();
+          return;
+        }
+      }
     });
   }
 
@@ -267,13 +313,21 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         _showAspectSubMenu = false;
         _showInfoSubMenu = false;
       });
+      _afterFrame(() {
+        if (_showSettings) _settingsEntryFocus.requestFocus();
+      });
       return true;
     }
     if (_showSettings) {
       setState(() => _showSettings = false);
       _startHideTimer();
       if (_chewieController?.isFullScreen == true) {
-        _keyboardFocus.requestFocus();
+        final settings = _barFocus['settings'];
+        if (settings != null && settings.context != null) {
+          settings.requestFocus();
+        } else {
+          _keyboardFocus.requestFocus();
+        }
       }
       return true;
     }
@@ -513,7 +567,20 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     if (_handleMediaKey(key, repeat: repeat)) {
       return KeyEventResult.handled;
     }
-    if (!node.hasPrimaryFocus) return KeyEventResult.ignored;
+    if (!node.hasPrimaryFocus) {
+      final primary = FocusManager.instance.primaryFocus;
+      if (key == LogicalKeyboardKey.arrowDown &&
+          primary != null &&
+          _barFocus.values.contains(primary) &&
+          _chewieController?.isFullScreen == true) {
+        _hideControls();
+        _keyboardFocus.requestFocus();
+        return KeyEventResult.handled;
+      }
+      // Arrows traverse the visible buttons/slider geometrically and
+      // confirm activates the focused button (RemoteAction/ListTile).
+      return KeyEventResult.ignored;
+    }
 
     final isFullScreen = _chewieController?.isFullScreen == true;
     switch (key) {
@@ -543,14 +610,20 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       case LogicalKeyboardKey.arrowUp:
       case LogicalKeyboardKey.arrowDown:
         if (!isFullScreen) return KeyEventResult.ignored;
-        if (widget.isLive && widget.onChannelChange != null) {
-          // Fullscreen live: up = previous channel, down = next
-          // (list order), wrapping around. Controls stay hidden; the
-          // channel name hint confirms the switch. Left/right or
-          // confirm still summon the control bar.
+        if (widget.isLive &&
+            widget.onChannelChange != null &&
+            !_displayToggles) {
+          // Fullscreen live with the bar hidden: up = previous
+          // channel, down = next (list order), wrapping around.
+          // Left/right summons the bar; once it is visible, up/down
+          // moves focus into it like VOD.
           _changeChannel(key == LogicalKeyboardKey.arrowDown ? 1 : -1);
         } else {
-          _cancelAndRestartTimer();
+          // Enter the bottom bar so settings/episode/etc. can be
+          // chosen with left/right and confirm. Left/right from the
+          // root keeps seeking (+/-10s, hold to accelerate) whether
+          // the bar is shown or hidden.
+          _focusControlBar();
         }
         return KeyEventResult.handled;
       case LogicalKeyboardKey.keyL:
@@ -608,7 +681,13 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       );
     }
 
-    return PopScope(
+    return FocusTraversalGroup(
+      policy: GeometricDirectionalTraversalPolicy(),
+      child: Shortcuts(
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
+        },
+        child: PopScope(
       // Back closes the settings overlay layer first; only then does
       // it exit fullscreen / leave the page.
       canPop: !_showSettings,
@@ -720,6 +799,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           ),
         ),
       ),
+        ),
+      ),
     );
   }
 
@@ -742,6 +823,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
               _cancelAndRestartTimer();
             },
             size: 26,
+            focusKey: 'lock',
           ),
         ),
       ),
@@ -824,21 +906,43 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   }
 
   Widget _buildMainSettingsList() {
+    var first = true;
+    Widget item({
+      required String title,
+      String? subtitle,
+      Widget? trailing,
+      VoidCallback? onTap,
+      Color? textColor,
+    }) {
+      final node = first ? _settingsEntryFocus : null;
+      first = false;
+      return _buildSettingItem(
+        title: title,
+        subtitle: subtitle,
+        trailing: trailing,
+        onTap: onTap,
+        textColor: textColor,
+        focusNode: node,
+      );
+    }
+
     return ListView(
       padding: EdgeInsets.zero,
       children: [
         if (widget.displaySettings case final display?) ...[
-          _buildSettingItem(
+          item(
             title: '画面比例',
             subtitle: display.aspectMode.label,
-            onTap: () => setState(() => _showAspectSubMenu = true),
+            onTap: () => _openSubMenu(() => _showAspectSubMenu = true),
           ),
-          _buildSettingItem(
+          item(
             title: '播放信息',
             onTap: () => setState(() => _showInfoSubMenu = true),
           ),
-          _buildSettingItem(
+          item(
             title: '显示信息栏',
+            onTap: () =>
+                setState(() => display.setShowPlaybackInfo(!display.showPlaybackInfo)),
             trailing: Switch(
               value: display.showPlaybackInfo,
               onChanged: (value) =>
@@ -847,7 +951,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           ),
         ],
         if (widget.onPlaybackEngineChanged != null)
-          _buildSettingItem(
+          item(
             title: '播放内核',
             subtitle: widget.playbackEngineLabel,
             onTap: _pickPlaybackEngine,
@@ -856,19 +960,19 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           if (_videoPlayerController case final video?
               when IduanJuDevice.supportsPip &&
                   IduanJuDevice.playerId(video) >= 0)
-            _buildSettingItem(title: '系统画中画', onTap: _openPictureInPicture),
+            item(title: '系统画中画', onTap: _openPictureInPicture),
           if (supportsIduanJuSharpness)
-            _buildSettingItem(
+            item(
               title: '实时锐化',
               subtitle: ['关闭', '标准', '强效'][settings.sharpness],
               onTap: () => settings.setSharpness((settings.sharpness + 1) % 3),
             ),
-          _buildSettingItem(title: '音轨', onTap: () => _pickTrack('audio')),
-          _buildSettingItem(title: '字幕', onTap: () => _pickTrack('subtitle')),
+          item(title: '音轨', onTap: () => _pickTrack('audio')),
+          item(title: '字幕', onTap: () => _pickTrack('subtitle')),
           if (_chewieController?.isLive != true)
-            _buildSettingItem(title: '弹幕与样式', onTap: _danmakuSettings),
+            item(title: '弹幕与样式', onTap: _danmakuSettings),
         ],
-        _buildSettingItem(
+        item(
           title: '播放倍速',
           subtitle: '${_latestValue?.playbackSpeed}x',
           trailing: const Icon(
@@ -876,11 +980,12 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             color: Colors.white38,
             size: 12,
           ),
-          onTap: () => setState(() => _showSpeedSubMenu = true),
+          onTap: () => _openSubMenu(() => _showSpeedSubMenu = true),
         ),
-        _buildSettingItem(
+        item(
           title: '去广告',
           subtitle: widget.adBlockingStatus,
+          onTap: () => widget.onAdBlockingToggle?.call(),
           trailing: Transform.scale(
             scale: 0.7,
             child: ZenSwitch(
@@ -889,8 +994,17 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             ),
           ),
         ),
-        _buildSettingItem(
+        item(
           title: '跳过片头片尾',
+          onTap: () {
+            final newConfig = SkipConfig(
+              enable: !_localSkipConfig.enable,
+              introTime: _localSkipConfig.introTime,
+              outroTime: _localSkipConfig.outroTime,
+            );
+            setState(() => _localSkipConfig = newConfig);
+            widget.onSkipConfigChange?.call(newConfig);
+          },
           trailing: Transform.scale(
             scale: 0.7,
             child: ZenSwitch(
@@ -908,7 +1022,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           ),
         ),
         const Divider(color: Colors.white12, height: 10),
-        _buildSettingItem(
+        item(
           title: '设当前为片头',
           subtitle: _localSkipConfig.introTime > 0
               ? '${_localSkipConfig.introTime}s'
@@ -925,7 +1039,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             widget.onSkipConfigChange?.call(newConfig);
           },
         ),
-        _buildSettingItem(
+        item(
           title: '设当前为片尾',
           subtitle: _localSkipConfig.outroTime > 0
               ? '跳过最后 ${_localSkipConfig.outroTime}s'
@@ -945,7 +1059,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             }
           },
         ),
-        _buildSettingItem(
+        item(
           title: '重置跳过设置',
           onTap: () {
             const newConfig = SkipConfig(
@@ -965,8 +1079,9 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   Widget _buildAspectList() => ListView(
     padding: EdgeInsets.zero,
     children: [
-      for (final mode in VideoAspectMode.values)
+      for (final (index, mode) in VideoAspectMode.values.indexed)
         _buildSettingItem(
+          focusNode: index == 0 ? _submenuEntryFocus : null,
           title: mode.label,
           trailing: widget.displaySettings?.aspectMode == mode
               ? const Icon(Icons.check, size: 18, color: Colors.lightBlueAccent)
@@ -1147,13 +1262,15 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     final List<double> speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
     return ListView(
       padding: EdgeInsets.zero,
-      children: speeds.map((speed) {
+      children: speeds.indexed.map((entry) {
+        final (index, speed) = entry;
         final isSelected = _latestValue?.playbackSpeed == speed;
         return Container(
           color: isSelected
               ? Colors.greenAccent.withValues(alpha: 0.1)
               : Colors.transparent,
           child: _buildSettingItem(
+            focusNode: index == 0 ? _submenuEntryFocus : null,
             title: '${speed}x',
             textColor: isSelected ? Colors.greenAccent : Colors.white,
             trailing: isSelected
@@ -1180,8 +1297,11 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     Widget? trailing,
     VoidCallback? onTap,
     Color? textColor,
+    FocusNode? focusNode,
   }) {
     return ListTile(
+      focusNode: focusNode,
+      focusColor: Colors.white24,
       title: Text(
         title,
         style: TextStyle(color: textColor ?? Colors.white, fontSize: 12),
@@ -1192,7 +1312,9 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
               style: const TextStyle(color: Colors.white38, fontSize: 9),
             )
           : null,
-      trailing: trailing,
+      trailing: trailing == null
+          ? null
+          : ExcludeFocus(excluding: onTap != null, child: trailing),
       onTap: onTap,
       dense: true,
       visualDensity: VisualDensity.compact,
@@ -1216,6 +1338,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
               LucideIcons.chevronLeft,
               widget.onExitFullScreen,
               size: 28,
+              focusKey: 'back',
             ),
           ],
         ),
@@ -1262,6 +1385,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                       _buildIconBtn(
                         LucideIcons.stepForward,
                         widget.onNextEpisode!,
+                        focusKey: 'next',
                       ),
                     if (_videoPlayerController != null)
                       _buildVolumeButton(context),
@@ -1269,9 +1393,14 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                     _buildPosition(context),
                     if (!compact) const Spacer(),
                     if (!isLive || widget.displaySettings != null)
-                      _buildIconBtn(LucideIcons.settings, _openSettings),
+                      _buildIconBtn(
+                        LucideIcons.settings,
+                        _openSettings,
+                        focusKey: 'settings',
+                      ),
                     if (widget.onChooseEpisode case final choose?)
                       TextButton(
+                        focusNode: _barNode('episode'),
                         onPressed: choose,
                         style: TextButton.styleFrom(
                           foregroundColor: Colors.white,
@@ -1285,6 +1414,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                           ? LucideIcons.shrink
                           : LucideIcons.expand,
                       _toggleFullScreen,
+                      focusKey: 'fullscreen',
                     ),
                   ];
                   return compact
@@ -1311,8 +1441,18 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     }
   }
 
-  Widget _buildIconBtn(IconData icon, VoidCallback onTap, {double size = 18}) {
-    return _HoverableIcon(icon: icon, onTap: onTap, size: size);
+  Widget _buildIconBtn(
+    IconData icon,
+    VoidCallback onTap, {
+    double size = 18,
+    String? focusKey,
+  }) {
+    return _HoverableIcon(
+      icon: icon,
+      onTap: onTap,
+      size: size,
+      focusNode: focusKey == null ? null : _barNode(focusKey),
+    );
   }
 
   Widget _buildVolumeButton(BuildContext context) {
@@ -1332,6 +1472,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         children: [
           _HoverableIcon(
             icon: iconData,
+            focusNode: _barNode('volume'),
             onTap: () {
               if (volume > 0) {
                 _lastVolume = volume;
@@ -1348,7 +1489,9 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             height: 30,
             // A collapsed (0-width) slider must not take remote focus.
             child: ExcludeFocus(
-              excluding: !_showVolumeSlider,
+              // On TV the slider would trap left/right; the icon
+              // button beside it toggles mute instead.
+              excluding: !_showVolumeSlider || _isTv,
               child: Focus(
                 canRequestFocus: false,
                 onFocusChange: (focused) =>
@@ -1617,6 +1760,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
 
   Widget _buildPlayPause(VideoPlayerController controller) {
     return _HoverableIcon(
+      focusNode: _barNode('play'),
       icon: controller.value.isPlaying ? LucideIcons.pause : LucideIcons.play,
       onTap: () {
         if (controller.value.isPlaying) {
@@ -1691,7 +1835,12 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             thumbColor: Colors.white,
             trackShape: const RectangularSliderTrackShape(),
           ),
-          child: Focus(
+          // On TV the full-width slider would intercept horizontal
+          // movement between bar buttons; seeking is left/right on
+          // the player root instead.
+          child: ExcludeFocus(
+            excluding: _isTv,
+            child: Focus(
             canRequestFocus: false,
             onFocusChange: (focused) =>
                 setState(() => _progressFocused = focused),
@@ -1736,6 +1885,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                       _cancelAndRestartTimer();
                     },
             ),
+            ),
           ),
         ),
       ),
@@ -1747,11 +1897,13 @@ class _HoverableIcon extends StatefulWidget {
   final IconData icon;
   final VoidCallback onTap;
   final double size;
+  final FocusNode? focusNode;
 
   const _HoverableIcon({
     required this.icon,
     required this.onTap,
     this.size = 18,
+    this.focusNode,
   });
 
   @override
@@ -1765,6 +1917,7 @@ class _HoverableIconState extends State<_HoverableIcon> {
   Widget build(BuildContext context) {
     return RemoteAction(
       onActivate: widget.onTap,
+      focusNode: widget.focusNode,
       child: MouseRegion(
         onEnter: (_) => setState(() => _isHovered = true),
         onExit: (_) => setState(() => _isHovered = false),
