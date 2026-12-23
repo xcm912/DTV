@@ -15,6 +15,7 @@ import '../services/resilient_video_controller.dart';
 import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../providers/settings_provider.dart';
+import 'remote_action.dart';
 import 'video_controls.dart';
 import 'iduanju_video.dart';
 import 'windows_fullscreen.dart';
@@ -805,7 +806,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       context: host,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (context) => FractionallySizedBox(
+      builder: (context) => FocusTraversalGroup(
+        policy: GeometricDirectionalTraversalPolicy(),
+        child: FractionallySizedBox(
         heightFactor: .72,
         child: Column(
           children: [
@@ -828,6 +831,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               ),
             )),
           ],
+        ),
         ),
       ),
     );
