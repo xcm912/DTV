@@ -10,6 +10,7 @@ import '../services/hls_ad_rules.dart';
 import '../services/subscription_service.dart';
 import '../services/update_service.dart';
 import '../providers/settings_provider.dart';
+import '../providers/android_tv_provider.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/edit_dialog.dart';
 import 'source_manage.dart';
@@ -68,7 +69,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
-    final isPC = screenWidth > 800;
+    final isPC = screenWidth > 800 ||
+        isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     final horizontalPadding = isPC ? 48.0 : 24.0;
 
     return ZenScaffold(
@@ -242,7 +244,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       child: InkWell(
         onTap: onTap,
         splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
+        // focusColor comes from the theme (accent blue) so the remote
+        // focus is visible from TV distance.
         child: Column(
           children: [
             Padding(
@@ -296,9 +299,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       icon: icon,
       title: title,
       showDivider: showDivider,
-      trailing: ZenSwitch(
-        value: value,
-        onChanged: onChanged,
+      // Whole row is the single focus/tap target; the switch is
+      // display-only so remote traversal doesn't stop on a tiny thumb
+      // and a tap can't toggle twice.
+      onTap: () => onChanged(!value),
+      trailing: IgnorePointer(
+        child: ExcludeFocus(
+          child: ZenSwitch(
+            value: value,
+            onChanged: onChanged,
+          ),
+        ),
       ),
     );
   }
@@ -621,7 +632,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   void _showSimplePicker(String title, Map<dynamic, String> options, dynamic currentVal, Function(dynamic) onSelect) {
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
-    final isPC = screenWidth > 800;
+    final isPC = screenWidth > 800 ||
+        isTvMode(context, ref.read(androidTvProvider).value ?? false);
 
     showModalBottomSheet(
       context: context,
@@ -832,7 +844,8 @@ class TeenageModeSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final screenWidth = MediaQuery.of(context).size.width;
-    final isPC = screenWidth > 800;
+    final isPC = screenWidth > 800 ||
+        isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     final horizontalPadding = isPC ? 48.0 : 24.0;
     final theme = Theme.of(context);
     final isTeenageMode = ref.watch(teenageModeProvider);
@@ -966,7 +979,11 @@ class TeenageModeSettingsPage extends ConsumerWidget {
   }) {
     return Material(
       color: Colors.transparent,
-      child: Column(
+      child: InkWell(
+        // Whole row is the single focus/tap target (see main settings).
+        onTap: () => onChanged(!value),
+        splashColor: Colors.transparent,
+        child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -980,9 +997,13 @@ class TeenageModeSettingsPage extends ConsumerWidget {
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                 ),
-                ZenSwitch(
-                  value: value,
-                  onChanged: onChanged,
+                IgnorePointer(
+                  child: ExcludeFocus(
+                    child: ZenSwitch(
+                      value: value,
+                      onChanged: onChanged,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -995,6 +1016,7 @@ class TeenageModeSettingsPage extends ConsumerWidget {
               color: Theme.of(context).dividerColor,
             ),
         ],
+        ),
       ),
     );
   }
@@ -1066,7 +1088,8 @@ class AdBlockSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final screenWidth = MediaQuery.of(context).size.width;
-    final isPC = screenWidth > 800;
+    final isPC = screenWidth > 800 ||
+        isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     final horizontalPadding = isPC ? 48.0 : 24.0;
     final theme = Theme.of(context);
 
