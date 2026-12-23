@@ -294,7 +294,13 @@ class _HomePageState extends ConsumerState<HomePage> {
                         ),
                         ZenButton(
                           backgroundColor: Colors.redAccent,
-            autofocus: true,
+                          // TV remote needs a starting focus; on
+                          // Windows/iOS don't pre-focus the destructive
+                          // action (a stray Enter would clear history).
+                          autofocus: isTvMode(
+                            context,
+                            ref.read(androidTvProvider).value ?? false,
+                          ),
                           onPressed: () {
                             ref.read(historyProvider.notifier).clearHistory();
                             Navigator.pop(context);
@@ -448,12 +454,16 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
   bool _cardFocused = false;
   bool _deleteFocused = false;
 
-  // The delete button sits inside the card; if it took part in
+  // On TV the delete button sits inside the card; if it took part in
   // directional traversal, left/right between cards would land on the
   // neighbouring card's delete button. It is reached with up from its
-  // own card (and down returns), so it skips traversal.
+  // own card (and down returns), so it skips traversal — TV only.
+  // Windows/iOS/phone keep it in the normal Tab order.
   final _cardFocus = FocusNode();
-  final _deleteFocus = FocusNode(skipTraversal: true);
+  final _deleteFocus = FocusNode();
+
+  bool get _isTv =>
+      isTvMode(context, ref.read(androidTvProvider).value ?? false);
 
   @override
   void dispose() {
@@ -463,6 +473,7 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
   }
 
   KeyEventResult _handleCardKey(FocusNode node, KeyEvent event) {
+    if (!_isTv) return KeyEventResult.ignored;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
@@ -483,6 +494,10 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
   Widget build(BuildContext context) {
     final record = widget.record;
     final theme = Theme.of(context);
+    _deleteFocus.skipTraversal = isTvMode(
+      context,
+      ref.watch(androidTvProvider).value ?? false,
+    );
     final isDark = theme.brightness == Brightness.dark;
     final progress = record.totalTime > 0
         ? record.playTime / record.totalTime
