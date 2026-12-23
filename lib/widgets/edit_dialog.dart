@@ -1,9 +1,12 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../providers/android_tv_provider.dart';
 
 /// A shared edit dialog component used for both adding and editing items.
-class EditDialog extends StatefulWidget {
+class EditDialog extends ConsumerStatefulWidget {
   final Widget title;
   final Widget content;
   final List<Widget> actions;
@@ -20,22 +23,27 @@ class EditDialog extends StatefulWidget {
   });
 
   @override
-  State<EditDialog> createState() => _EditDialogState();
+  ConsumerState<EditDialog> createState() => _EditDialogState();
 }
 
-class _EditDialogState extends State<EditDialog> {
+class _EditDialogState extends ConsumerState<EditDialog> {
   final _scope = FocusScopeNode(debugLabel: 'EditDialog');
 
   @override
   void initState() {
     super.initState();
-    // Remote users need a starting focus inside the dialog. Wait two
+    // TV remote users need a starting focus inside the dialog; on
+    // Windows/iOS/phone don't steal focus (on iOS focusing the first
+    // text field would pop the keyboard uninvited). Wait two
     // frames so an explicit autofocus child (e.g. the terms dialog's
     // agree button, which is not the first focusable) wins; only when
     // nothing inside took focus do we focus the first focusable node.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _scope.focusedChild != null) return;
+        if (!isTvMode(context, ref.read(androidTvProvider).value ?? false)) {
+          return;
+        }
         final first = _scope.traversalDescendants
             .where((node) => node is! FocusScopeNode && node.canRequestFocus)
             .firstOrNull;
