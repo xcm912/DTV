@@ -10,6 +10,7 @@ import '../models/site.dart';
 import '../services/ad_block_service.dart';
 import '../services/ios_video_backend.dart';
 import '../services/playback_tuning.dart';
+import '../services/player_kernel.dart';
 import '../services/iduanju_device.dart';
 import '../services/resilient_video_controller.dart';
 import '../services/live_playback_service.dart';
@@ -151,6 +152,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   @override
   void initState() {
     super.initState();
+    // iOS kernel choice from 设置 → 播放器设置; in-player switching still works.
+    _playbackEngine = switch (PlayerKernelStore.current) {
+      PlayerKernel.system => IosPlaybackEngine.system,
+      PlayerKernel.mpv => IosPlaybackEngine.compatibility,
+      PlayerKernel.automatic || PlayerKernel.exoplayer => IosPlaybackEngine.automatic,
+    };
     unawaited(SharedPreferences.getInstance().then((prefs) {
       if (mounted && !_isDisposed) _displaySettings.restore(prefs);
     }));
