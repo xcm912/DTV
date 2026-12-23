@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:go_router/go_router.dart';
 import '../services/douban_service.dart';
+import '../services/douban_explore_filters.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/douban_selector.dart';
 import '../providers/android_tv_provider.dart';
@@ -21,8 +22,8 @@ class ExplorePage extends ConsumerStatefulWidget {
 
 class _ExplorePageState extends ConsumerState<ExplorePage> {
   late String primarySelection;
-  late String secondarySelection;
-  Map<String, String> multiLevelFilters = {};
+  Map<String, String> multiLevelFilters =
+      Map.of(DoubanExploreFilters.defaultSelections);
 
   List<DoubanSubject> movies = [];
   bool _loading = false;
@@ -39,23 +40,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
   @override
   void initState() {
     super.initState();
-    // 根据类型设置默认选择
-    if (widget.type == 'movie') {
-      primarySelection = '热门';
-      secondarySelection = '全部';
-    } else if (widget.type == 'tv') {
-      primarySelection = '最近热门';
-      secondarySelection = 'tv';
-    } else if (widget.type == 'show') {
-      primarySelection = '最近热门';
-      secondarySelection = 'show';
-    } else if (widget.type == 'anime') {
-      primarySelection = '番剧';
-      secondarySelection = '';
-    } else {
-      primarySelection = '热门';
-      secondarySelection = '全部';
-    }
+    primarySelection = DoubanExploreFilters.defaultPrimary(widget.type);
 
     _scrollController.addListener(_onScroll);
     _loadData();
@@ -136,32 +121,17 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
   }
 
   Future<DoubanCatalogPage> _fetchData(DoubanService service, int pageStart) {
-    final type = widget.type;
-    if (type == 'anime') {
-      final isSeries = primarySelection == '番剧';
-      return service.getRecommendPage(
-        isSeries ? 'tv' : 'movie',
-        {'category': '动画', if (isSeries) 'format': '电视剧'},
-        pageStart: pageStart,
-      );
-    }
-    final kind = type == 'movie' ? 'movie' : 'tv';
-    if (primarySelection == '全部') {
-      final format = switch (type) { 'tv' => '电视剧', 'show' => '综艺', _ => null };
-      return service.getRecommendPage(
-        kind,
-        {
-          if (format != null) 'format': format,
-          for (final filter in multiLevelFilters.entries)
-            if (filter.value != 'all') filter.key: filter.value,
-        },
-        pageStart: pageStart,
-      );
-    }
-    return service.getRexxarPage(
-      kind,
-      type == 'movie' ? primarySelection : secondarySelection,
-      secondarySelection,
+    // Presets and the type/region/year/sort filters compose into a single
+    // recommend request for every category; recent_hot cannot express
+    // those combinations, so it is no longer used here.
+    final request = DoubanExploreFilters.recommendRequest(
+      type: widget.type,
+      primary: primarySelection,
+      multi: multiLevelFilters,
+    );
+    return service.getRecommendPage(
+      request.kind,
+      request.filters,
       pageStart: pageStart,
     );
   }
@@ -206,25 +176,13 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
               child: DoubanSelector(
                 type: widget.type,
                 primarySelection: primarySelection,
-                secondarySelection: secondarySelection,
+                multiSelections: multiLevelFilters,
                 onPrimaryChange: (value) {
                   setState(() {
                     primarySelection = value;
-                    multiLevelFilters = {};
-                    // 重置二级选择
-                    if (widget.type == 'movie') {
-                      secondarySelection = '全部';
-                    } else if (widget.type == 'tv') {
-                      secondarySelection = 'tv';
-                    } else if (widget.type == 'show') {
-                      secondarySelection = 'show';
-                    }
-                  });
-                  _loadData();
-                },
-                onSecondaryChange: (value) {
-                  setState(() {
-                    secondarySelection = value;
+                    // Keep genre/region/year; reset sort so the new
+                    // preset's own ordering applies.
+                    multiLevelFilters = {...multiLevelFilters, 'sort': 'T'};
                   });
                   _loadData();
                 },

@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/movie.dart';
 import 'config_service.dart';
+import 'douban_explore_filters.dart';
 
 final doubanServiceProvider = Provider((ref) => DoubanService(ref));
 
@@ -197,7 +198,7 @@ class DoubanService {
     }
   }
 
-  Future<List<DoubanSubject>> getRexxarList(String kind, String category, String type, {int pageStart = 0, int count = 24}) async {
+  Future<List<DoubanSubject>> getRexxarList(String kind, String category, String type, {int pageStart = 0, int count = DoubanExploreFilters.pageCount}) async {
     try {
       final page = await getRexxarPage(kind, category, type, pageStart: pageStart, count: count);
       return page.items;
@@ -207,7 +208,7 @@ class DoubanService {
   }
 
   Future<DoubanCatalogPage> getRexxarPage(
-    String kind, String category, String type, {int pageStart = 0, int count = 24}
+    String kind, String category, String type, {int pageStart = 0, int count = DoubanExploreFilters.pageCount}
   ) async {
     final baseUrl = await getDoubanBase('m');
     return _getCatalog(baseUrl, '/rexxar/api/v2/subject/recent_hot/$kind', {
@@ -227,56 +228,51 @@ class DoubanService {
     final tags = <String>[];
     final selectedCategories = <String, String>{};
 
-    // Some callers may pass the filter under the legacy key 'type'.
-    // Support both for robustness.
-    final category = filters['category'] ?? filters['type'];
-    final format = filters['format'];
-    final region = filters['region'];
-    final year = filters['year'];
-    final platform = filters['platform'];
-    final label = filters['label'];
-    final sort = filters['sort'];
-
-    if (category != null && category != 'all' && category.isNotEmpty) {
-      tags.add(category);
-      selectedCategories['类型'] = category;
-    }
-    if (format != null && format != 'all' && format.isNotEmpty) {
-      if (category == null || category.isEmpty || category == 'all') {
-        tags.add(format);
-      }
-      selectedCategories['形式'] = format;
-    }
-    if (region != null && region != 'all' && region.isNotEmpty) {
-      tags.add(region);
-      selectedCategories['地区'] = region;
-    }
-    if (label != null && label != 'all' && label.isNotEmpty) {
-      tags.add(label);
-    }
-    if (year != null && year != 'all' && year.isNotEmpty) {
-      tags.add(year);
-    }
-    if (platform != null && platform != 'all' && platform.isNotEmpty) {
-      tags.add(platform);
+    String? active(String key) {
+      final value = filters[key];
+      return (value == null || value == 'all' || value.isEmpty) ? null : value;
     }
 
-    final queryParams = {
+    final category = active('category');
+    final genre = active('type');
+    final format = active('format');
+    final region = active('region');
+    final year = active('year');
+    final platform = active('platform');
+    final label = active('label');
+    final sort = active('sort');
+
+    void addTag(String? tag) {
+      if (tag != null && !tags.contains(tag)) tags.add(tag);
+    }
+
+    // Format (电视剧/综艺) rides in selected_categories; it only joins the
+    // tag list when nothing more specific is selected, matching the
+    // long-standing behaviour for anime (动画 + 形式:电视剧).
+    if (category == null && genre == null) addTag(format);
+    addTag(category);
+    addTag(genre);
+    addTag(region);
+    addTag(label);
+    addTag(year);
+    addTag(platform);
+
+    final typeCategory = genre ?? category;
+    if (typeCategory != null) selectedCategories['类型'] = typeCategory;
+    if (format != null) selectedCategories['形式'] = format;
+    if (region != null) selectedCategories['地区'] = region;
+    if (year != null) selectedCategories['年代'] = year;
+
+    final queryParams = <String, Object>{
       'refresh': '0',
       'start': pageStart,
-      'count': 24,
+      'count': DoubanExploreFilters.pageCount,
       'uncollect': 'false',
       'score_range': '0,10',
       'tags': tags.join(','),
       'selected_categories': jsonEncode(selectedCategories),
+      if (sort != null) 'sort': sort,
     };
-
-    if (sort != null && sort != 'T' && sort.isNotEmpty) {
-      queryParams['sort'] = sort;
-    } else if (kind == 'movie' && tags.isEmpty) {
-      // The unfiltered movie feed otherwise starts with a short curated list.
-      queryParams['sort'] = 'U';
-    }
 
     return _getCatalog(baseUrl, '/rexxar/api/v2/$kind/recommend', queryParams);
   }
