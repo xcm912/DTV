@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+import 'android_video_backend.dart';
 import 'ios_video_backend.dart';
 import 'windows_video_backend.dart';
 
@@ -21,6 +22,7 @@ class IduanJuDevice {
     final platform = VideoPlayerPlatform.instance;
     if (platform is WindowsVideoBackend) return mediaKitPlayer(platform, id);
     if (platform is IosVideoBackend) return platform.compatibilityPlayer(id);
+    if (platform is AndroidVideoBackend) return platform.mpvPlayer(id);
     return null;
   }
 

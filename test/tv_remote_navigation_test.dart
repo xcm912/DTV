@@ -124,7 +124,7 @@ void main() {
         expect(find.text('跟随系统'), findsWidgets);
         await press(LogicalKeyboardKey.escape);
         expect(focused('主题模式'), isTrue);
-        for (var i = 0; i < 8; i++) {
+        for (var i = 0; i < 9; i++) {
           await press(LogicalKeyboardKey.arrowDown);
         }
         expect(focused('增强功能'), isTrue);

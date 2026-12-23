@@ -42,7 +42,8 @@ class WindowsVideoBackend extends MediaKitVideoPlayer {
     if (player is NativePlayer) {
       // Do not add VOD read-ahead to live streams here; the widget knows which
       // kind of media is opening and applies its packet limits before play.
-      await applyMpvPlaybackProperties(player.setProperty, isLive: true);
+      await applyMpvPlaybackProperties(player.setProperty, isLive: true,
+          desktop: true, platform: MpvPlatform.windows);
     }
     return id;
   }

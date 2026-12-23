@@ -20,7 +20,9 @@ import 'providers/settings_provider.dart';
 import 'providers/android_tv_provider.dart';
 import 'services/ad_block_service.dart';
 import 'services/config_service.dart';
+import 'services/android_video_backend.dart';
 import 'services/ios_video_backend.dart';
+import 'services/player_kernel.dart';
 import 'services/subscription_service.dart';
 import 'services/windows_video_backend.dart';
 import 'widgets/main_layout.dart';
@@ -30,7 +32,9 @@ import 'widgets/zen_ui.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await PlayerKernelStore.load();
   if (Platform.isIOS) IosVideoBackend.initialize();
+  if (Platform.isAndroid) AndroidVideoBackend.initialize();
 
   if (Platform.isWindows) {
     WindowsVideoBackend.initialize();
