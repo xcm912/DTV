@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../providers/android_tv_provider.dart';
 
 /// Directional focus policy for TV: the target is the visually nearest
 /// operable element in that direction, scored by distance along the
@@ -78,7 +81,31 @@ class GeometricDirectionalTraversalPolicy extends ReadingOrderTraversalPolicy {
   }
 }
 
-class RemoteAction extends StatefulWidget {
+/// Focus traversal group that uses the geometric D-pad policy only on
+/// Android TV. Windows/iOS/Android phone keep Flutter's default
+/// reading-order traversal, so keyboard Tab/arrow behaviour there is
+/// exactly what it was before the TV remote work.
+class TvFocusTraversalGroup extends ConsumerWidget {
+  const TvFocusTraversalGroup({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isTv = isTvMode(
+      context,
+      ref.watch(androidTvProvider).value ?? false,
+    );
+    return FocusTraversalGroup(
+      policy: isTv
+          ? GeometricDirectionalTraversalPolicy()
+          : ReadingOrderTraversalPolicy(),
+      child: child,
+    );
+  }
+}
+
+class RemoteAction extends ConsumerStatefulWidget {
   /// Focus ring color. The theme primary is black/white monochrome, so a
   /// primary/onSurface ring disappears on selected sidebar items, primary
   /// buttons and active filter chips. This blue stays visible on black,
@@ -101,14 +128,20 @@ class RemoteAction extends StatefulWidget {
   final ValueChanged<bool>? onFocusChange;
 
   @override
-  State<RemoteAction> createState() => _RemoteActionState();
+  ConsumerState<RemoteAction> createState() => _RemoteActionState();
 }
 
-class _RemoteActionState extends State<RemoteAction> {
+class _RemoteActionState extends ConsumerState<RemoteAction> {
   bool _highlight = false;
 
   @override
   Widget build(BuildContext context) {
+    // The high-contrast blue ring is a TV-distance affordance. On
+    // Windows/iOS/phone keep the original monochrome focus ring.
+    final isTv = isTvMode(
+      context,
+      ref.watch(androidTvProvider).value ?? false,
+    );
     return FocusableActionDetector(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
@@ -140,7 +173,14 @@ class _RemoteActionState extends State<RemoteAction> {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
           border: _highlight
-              ? Border.all(color: RemoteAction.focusBorderColor, width: 2.5)
+              ? Border.all(
+                  color: isTv
+                      ? RemoteAction.focusBorderColor
+                      : widget.focusNode == null
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.onSurface,
+                  width: isTv ? 2.5 : 2,
+                )
               : null,
         ),
         child: widget.child,
