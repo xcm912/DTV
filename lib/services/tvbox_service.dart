@@ -53,8 +53,7 @@ class TvBoxSource {
 typedef TvBoxPlayback = ({Uri url, Map<String, String> headers});
 
 class TvBoxWebPlayback extends FormatException {
-  const TvBoxWebPlayback(this.url)
-    : super('站源只返回了网页播放地址');
+  const TvBoxWebPlayback(this.url) : super('站源只返回了网页播放地址');
 
   final Uri url;
 }
@@ -126,6 +125,129 @@ class TvBoxService {
     } catch (_) {
       await file.delete();
       rethrow;
+    }
+  }
+
+  /// Downloads a .py source from [url] and imports it exactly like a local
+  /// file. [name] optionally overrides the display/file name.
+  Future<void> addOnline(String url, {String? name}) async {
+    final existing = (await sources()).map((s) => s.filename).toSet();
+    final downloaded = await downloadOnlineSource(
+      url,
+      name: name,
+      existingFilenames: existing,
+    );
+    await add(downloaded.filename, downloaded.bytes);
+  }
+
+  /// Download + validate an online .py source without importing it.
+  static Future<({Uint8List bytes, String filename})> downloadOnlineSource(
+    String url, {
+    String? name,
+    Set<String> existingFilenames = const {},
+  }) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      throw const FormatException('请输入有效的 HTTP 或 HTTPS 在线源链接');
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..userAgent = 'DTV/1.1 (TVBox source import)';
+    try {
+      final request = await client
+          .getUrl(uri)
+          .timeout(const Duration(seconds: 15));
+      request.followRedirects = true;
+      request.maxRedirects = 5;
+      final response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
+      if (response.statusCode != HttpStatus.ok) {
+        await response.drain<void>();
+        throw FormatException('下载失败，服务器返回 HTTP ${response.statusCode}');
+      }
+      if (response.contentLength > maxScriptSize) {
+        await response.drain<void>();
+        throw const FormatException('在线源文件超过 2 MB');
+      }
+      final chunks = <int>[];
+      await for (final chunk in response.timeout(const Duration(seconds: 20))) {
+        chunks.addAll(chunk);
+        if (chunks.length > maxScriptSize) {
+          throw const FormatException('在线源文件超过 2 MB');
+        }
+      }
+      final bytes = Uint8List.fromList(chunks);
+      if (bytes.isEmpty) {
+        throw const FormatException('下载到的在线源文件是空的');
+      }
+      final String text;
+      try {
+        text = utf8.decode(bytes);
+      } on FormatException {
+        throw const FormatException('下载到的内容不是 Python 源文件');
+      }
+      if (!RegExp(r'class\s+Spider\b').hasMatch(text)) {
+        throw const FormatException('下载到的内容里没有 TVBox Spider 类');
+      }
+      final filename = _onlineFilename(
+        uri,
+        response.headers,
+        name,
+        existingFilenames,
+      );
+      return (bytes: bytes, filename: filename);
+    } on FormatException {
+      rethrow;
+    } on TimeoutException {
+      throw const FormatException('下载在线源超时，请检查链接或网络');
+    } on SocketException {
+      throw const FormatException('无法连接在线源服务器，请检查链接或网络');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static String _onlineFilename(
+    Uri uri,
+    HttpHeaders headers,
+    String? name,
+    Set<String> existing,
+  ) {
+    String? candidate = name?.trim();
+    if (candidate == null || candidate.isEmpty) {
+      final disposition = headers.value('content-disposition');
+      final match = disposition == null
+          ? null
+          : RegExp(
+              r'''filename\*?=(?:UTF-8'')?"?([^";]+)"?''',
+              caseSensitive: false,
+            ).firstMatch(disposition);
+      candidate = match?.group(1);
+    }
+    if (candidate == null || candidate.isEmpty) {
+      final segments = uri.pathSegments.where((s) => s.isNotEmpty);
+      candidate = segments.isEmpty ? uri.host : segments.last;
+    }
+    String decoded;
+    try {
+      decoded = Uri.decodeComponent(candidate);
+    } on ArgumentError {
+      decoded = candidate;
+    }
+    var filename = decoded
+        .replaceAll(RegExp(r'[/\\:*?"<>|]'), '_')
+        .trim();
+    if (!filename.toLowerCase().endsWith('.py')) filename = '$filename.py';
+    if (filename == '.py') filename = 'online-source.py';
+    if (!existing.contains(filename)) return filename;
+    final stem = filename.substring(0, filename.length - 3);
+    for (var index = 1; ; index++) {
+      final renamed = '$stem ($index).py';
+      if (!existing.contains(renamed)) return renamed;
     }
   }
 
@@ -291,9 +413,17 @@ class TvBoxService {
     // A station may issue a new signed address even for the same quality.
     for (final alternative in _alternativeIds(id)) {
       try {
-        final result = await browse(source, 'player', [flag, alternative, <String>[]]);
+        final result = await browse(source, 'player', [
+          flag,
+          alternative,
+          <String>[],
+        ]);
         if (_playbackValues(result).isEmpty) continue;
-        final playback = await _decodePlayback(result, alternative, exclude: failedUrl);
+        final playback = await _decodePlayback(
+          result,
+          alternative,
+          exclude: failedUrl,
+        );
         if (playback.url != failedUrl) return playback;
       } on FormatException {
         continue;
@@ -302,7 +432,11 @@ class TvBoxService {
     return null;
   }
 
-  Future<TvBoxPlayback> _decodePlayback(Map<String, dynamic> data, String id, {Uri? exclude}) async {
+  Future<TvBoxPlayback> _decodePlayback(
+    Map<String, dynamic> data,
+    String id, {
+    Uri? exclude,
+  }) async {
     final format = (data['format'] ?? data['type'])?.toString() ?? '';
     final raw = data['header'] ?? data['headers'];
     Object? decoded = raw;
@@ -340,7 +474,8 @@ class TvBoxService {
     for (final url in candidates) {
       if (url == exclude) continue;
       if (_isMedia(url, format) ||
-          (!_needsParsing(data['parse']) && !_needsParsing(data['jx']) &&
+          (!_needsParsing(data['parse']) &&
+              !_needsParsing(data['jx']) &&
               !_webPage.hasMatch(url.path))) {
         return (url: url, headers: headers);
       }
@@ -348,18 +483,25 @@ class TvBoxService {
       final playback = await _ref
           .read(livePlaybackServiceProvider)
           .resolve(url, headers);
-      if (playback.format != LiveMediaFormat.unknown || _isMedia(playback.uri, '')) {
+      if (playback.format != LiveMediaFormat.unknown ||
+          _isMedia(playback.uri, '')) {
         return (url: playback.uri, headers: headers);
       }
     }
     if (page != null) throw TvBoxWebPlayback(page);
     final message = (data['msg'] ?? data['message'])?.toString().trim();
-    throw FormatException(message == null || message.isEmpty
-        ? '站源未返回媒体地址，请重试或切换线路'
-        : message.substring(0, message.length.clamp(0, 200)));
+    throw FormatException(
+      message == null || message.isEmpty
+          ? '站源未返回媒体地址，请重试或切换线路'
+          : message.substring(0, message.length.clamp(0, 200)),
+    );
   }
 
-  Future<Map<String, dynamic>> _playerResult(TvBoxSource source, String flag, String id) async {
+  Future<Map<String, dynamic>> _playerResult(
+    TvBoxSource source,
+    String flag,
+    String id,
+  ) async {
     Future<Map<String, dynamic>> request(String episode) =>
         browse(source, 'player', [flag, episode, <String>[]]);
 
@@ -380,14 +522,19 @@ class TvBoxService {
     return original;
   }
 
-  static final _resolutionId = RegExp(r'^([^|\s]+=\S*?)\|\|(\d{1,5}(?:@\d{1,5})+)$');
+  static final _resolutionId = RegExp(
+    r'^([^|\s]+=\S*?)\|\|(\d{1,5}(?:@\d{1,5})+)$',
+  );
 
   static Iterable<String> _alternativeIds(String id) {
     final match = _resolutionId.firstMatch(id);
     if (match == null) return const [];
     final resolutions = match.group(2)!.split('@').toSet().toList()
       ..sort((a, b) => int.parse(b).compareTo(int.parse(a)));
-    return resolutions.skip(1).take(2).map((resolution) => '${match.group(1)}||$resolution');
+    return resolutions
+        .skip(1)
+        .take(2)
+        .map((resolution) => '${match.group(1)}||$resolution');
   }
 
   static Iterable<Uri> _mediaCandidates(Object? value) sync* {
@@ -395,7 +542,8 @@ class TvBoxService {
       for (final entry in value.take(24).where((entry) => entry is! List)) {
         yield* _mediaCandidates(entry);
       }
-    } else if (_mediaAddress(value is Map ? value['url'] : value) case final uri?) {
+    } else if (_mediaAddress(value is Map ? value['url'] : value)
+        case final uri?) {
       yield uri;
     }
   }
@@ -406,21 +554,28 @@ class TvBoxService {
     yield* _mediaCandidates(data['playUrl']).where((uri) => _isMedia(uri, ''));
   }
 
-  static bool _needsParsing(Object? value) => value == 1 || value == '1' || value == true || value == 'true';
+  static bool _needsParsing(Object? value) =>
+      value == 1 || value == '1' || value == true || value == 'true';
 
   static final _webPage = RegExp(r'\.s?html?$', caseSensitive: false);
 
   static bool _isMedia(Uri uri, String format) =>
       LivePlaybackService.format(uri, format) != LiveMediaFormat.unknown ||
-      RegExp(r'\.(m3u|mkv|webm|mpd|ts|avi)$', caseSensitive: false).hasMatch(uri.path);
+      RegExp(
+        r'\.(m3u|mkv|webm|mpd|ts|avi)$',
+        caseSensitive: false,
+      ).hasMatch(uri.path);
 
   static Uri? _mediaAddress(Object? raw) {
     if (raw is! String) return null;
     final value = raw.trim();
     final uri = Uri.tryParse(value.startsWith('//') ? 'https:$value' : value);
-    return uri != null && const {'http', 'https'}.contains(uri.scheme) &&
-            uri.host.isNotEmpty && uri.userInfo.isEmpty
-        ? uri : null;
+    return uri != null &&
+            const {'http', 'https'}.contains(uri.scheme) &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty
+        ? uri
+        : null;
   }
 
   Future<void> _start() async {
