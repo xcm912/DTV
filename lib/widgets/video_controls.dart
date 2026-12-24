@@ -63,6 +63,9 @@ class ZenVideoControls extends ConsumerStatefulWidget {
   /// channel name for the on-screen hint, or null if not applicable.
   final String? Function(int delta)? onChannelChange;
 
+  /// TV detail page only: see EchoVideoPlayer.onTvMediaPlayKey.
+  final VoidCallback? onTvMediaPlayKey;
+
   const ZenVideoControls({
     super.key,
     this.isAdBlockingEnabled = true,
@@ -90,6 +93,7 @@ class ZenVideoControls extends ConsumerStatefulWidget {
     this.displaySettings,
     this.isLive = false,
     this.onChannelChange,
+    this.onTvMediaPlayKey,
   });
 
   @override
@@ -181,7 +185,13 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       final primary = FocusManager.instance.primaryFocus;
-      if (_isTv && (primary == null || primary is FocusScopeNode)) {
+      // TV detail page (onTvMediaPlayKey set) has an explicit big
+      // play button that owns initial focus; the preview player must
+      // not claim it (batch A: button first, player is not the
+      // fullscreen entry any more).
+      if (_isTv &&
+          widget.onTvMediaPlayKey == null &&
+          (primary == null || primary is FocusScopeNode)) {
         _keyboardFocus.requestFocus();
       }
     });
@@ -520,6 +530,21 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   /// Dedicated remote media keys, honored wherever focus sits inside
   /// the player. Returns true when the key was consumed.
   bool _handleMediaKey(LogicalKeyboardKey key, {required bool repeat}) {
+    // TV detail page: media play / menu key from inside the preview
+    // player enters fullscreen via the page (batch A), instead of
+    // toggling pause/settings. Fullscreen, settings overlay and the
+    // lock keep their original media-key behaviour.
+    if (_isTv &&
+        !_isLocked &&
+        !_showSettings &&
+        _chewieController?.isFullScreen != true &&
+        widget.onTvMediaPlayKey != null &&
+        (key == LogicalKeyboardKey.mediaPlay ||
+            key == LogicalKeyboardKey.mediaPlayPause ||
+            key == LogicalKeyboardKey.contextMenu)) {
+      if (!repeat) widget.onTvMediaPlayKey!.call();
+      return true;
+    }
     final player = _videoPlayerController;
     switch (key) {
       case LogicalKeyboardKey.mediaPlay:
