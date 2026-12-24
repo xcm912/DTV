@@ -16,6 +16,7 @@ import '../services/resilient_video_controller.dart';
 import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../providers/settings_provider.dart';
+import '../providers/android_tv_provider.dart';
 import 'remote_action.dart';
 import 'video_controls.dart';
 import 'iduanju_video.dart';
@@ -376,8 +377,22 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           widget.isLive &&
               liveFormat != LiveMediaFormat.progressive &&
               !['.mp4', '.mov', '.mpd', '.mkv', '.webm'].any(path.endsWith);
-      final double volume =
-          restoreState?.volume ?? ref.read(playerVolumeProvider);
+      // Android TV: player gain stays at full and the system media
+      // volume is the single volume (remote keys/slider/mute move
+      // it), so no persisted in-app volume is applied there.
+      // No Theme/MediaQuery here: this runs during initState. The
+      // dispatcher view gives the same viewport isTvMode would see.
+      final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+      final isTv = resolveTvMode(
+        nativeDetected: ref.read(androidTvProvider).value ?? false,
+        platform: defaultTargetPlatform,
+        viewport: view == null
+            ? Size.zero
+            : view.physicalSize / view.devicePixelRatio,
+      );
+      final double volume = isTv
+          ? 1.0
+          : (restoreState?.volume ?? ref.read(playerVolumeProvider));
       final requestedStart = _playbackStart;
       var usingProxy = proxyUri != uri;
       final canUseCompatibility =

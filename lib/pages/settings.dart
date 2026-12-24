@@ -14,6 +14,7 @@ import '../services/update_service.dart';
 import '../providers/settings_provider.dart';
 import '../providers/android_tv_provider.dart';
 import '../widgets/zen_ui.dart';
+import '../widgets/remote_action.dart';
 import '../widgets/edit_dialog.dart';
 import 'source_manage.dart';
 import 'category_manage.dart';
@@ -300,14 +301,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     VoidCallback? onTap,
     bool showDivider = true,
   }) {
-    return Material(
+    return TvFocusBorder(
       key: key,
+      borderRadius: 0,
+      child: Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         splashColor: Colors.transparent,
-        // focusColor comes from the theme (accent blue) so the remote
-        // focus is visible from TV distance.
+        // TV focus is the blue outline from TvFocusBorder (transparent
+        // interior); the theme focus fill is transparent on TV.
         child: Column(
           children: [
             Padding(
@@ -335,6 +338,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
           ],
         ),
+      ),
       ),
     );
   }

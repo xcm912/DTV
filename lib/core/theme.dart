@@ -24,6 +24,25 @@ class ZenTheme {
 
   static const Color accentBlue = Color(0xFF0A84FF);         // iOS 标准蓝色，用于链接或特定点缀
 
+  /// TV focus is a blue outline only (Jason: a filled card hides the
+  /// poster). Material widgets that paint focus as a fill get a
+  /// transparent focusColor below; chips/buttons additionally get this
+  /// focused border so focus stays visible without any fill. [resting]
+  /// keeps the unfocused outline the widget already had.
+  static WidgetStateProperty<BorderSide?> _tvFocusedSide(Color resting) =>
+      WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? const BorderSide(color: accentBlue, width: 2.5)
+            : BorderSide(color: resting),
+      );
+
+  // ChipThemeData.side is not state-aware in this Flutter version, so
+  // chips get their TV focus outline from TvFocusBorder at the call
+  // site instead of the theme.
+
+  static ButtonStyle? _tvButtonStyle(bool tvFocus, Color resting) =>
+      tvFocus ? ButtonStyle(side: _tvFocusedSide(resting)) : null;
+
   // --- 字体设置 ---
 
   static TextTheme _buildTextTheme(Color primaryColor, Color secondaryColor) {
@@ -127,13 +146,22 @@ class ZenTheme {
       brightness: Brightness.light,
       scaffoldBackgroundColor: lightBackground,
       primaryColor: lightAccent,
-      // TV only: remote focus must be visible from across the room; the
-      // monochrome primary would vanish on selected (black/white)
-      // items. Windows/iOS/phone keep the default focus/hover colors.
-      focusColor: tvFocus ? accentBlue.withValues(alpha: 0.25) : null,
-      hoverColor: tvFocus ? accentBlue.withValues(alpha: 0.08) : null,
+      // TV only: remote focus is a blue outline with a transparent
+      // interior (RemoteAction / TvFocusBorder / chip+button borders
+      // below), never a fill over the content. Windows/iOS/phone keep
+      // the default focus/hover colors.
+      focusColor: tvFocus ? Colors.transparent : null,
+      hoverColor: tvFocus ? Colors.transparent : null,
       cardColor: lightSurface,
       dividerColor: lightTextTertiary.withValues(alpha: 0.1),
+      textButtonTheme: TextButtonThemeData(
+          style: _tvButtonStyle(tvFocus, Colors.transparent)),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+          style: _tvButtonStyle(tvFocus, Colors.transparent)),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+          style: _tvButtonStyle(tvFocus, const Color(0xFFD1D1D6))),
+      iconButtonTheme: IconButtonThemeData(
+          style: _tvButtonStyle(tvFocus, Colors.transparent)),
       colorScheme: const ColorScheme.light(
         primary: lightAccent,
         onPrimary: Colors.white,
@@ -182,10 +210,18 @@ class ZenTheme {
       brightness: Brightness.dark,
       scaffoldBackgroundColor: darkBackground,
       primaryColor: darkAccent,
-      focusColor: tvFocus ? accentBlue.withValues(alpha: 0.35) : null,
-      hoverColor: tvFocus ? accentBlue.withValues(alpha: 0.12) : null,
+      focusColor: tvFocus ? Colors.transparent : null,
+      hoverColor: tvFocus ? Colors.transparent : null,
       cardColor: darkSurface,
       dividerColor: darkTextTertiary.withValues(alpha: 0.1),
+      textButtonTheme: TextButtonThemeData(
+          style: _tvButtonStyle(tvFocus, Colors.transparent)),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+          style: _tvButtonStyle(tvFocus, Colors.transparent)),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+          style: _tvButtonStyle(tvFocus, const Color(0xFF38383A))),
+      iconButtonTheme: IconButtonThemeData(
+          style: _tvButtonStyle(tvFocus, Colors.transparent)),
       colorScheme: const ColorScheme.dark(
         primary: darkAccent,
         onPrimary: Colors.black,

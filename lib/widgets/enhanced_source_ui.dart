@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'remote_action.dart';
+
 enum SourcePalette {
   overview(Color(0xFF5942DF), Color(0xFF185DC8)),
   tvBox(Color(0xFF2458D3), Color(0xFF087E9D)),
@@ -231,7 +233,8 @@ class SourceListTile extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final stackActions = constraints.maxWidth < 400 && actions.length > 1;
-        final tile = ListTile(
+        final tile = TvFocusBorder(
+          child: ListTile(
           leading: leading,
           title: title,
           subtitle: subtitle,
@@ -239,6 +242,7 @@ class SourceListTile extends StatelessWidget {
           trailing: stackActions
               ? null
               : Row(mainAxisSize: MainAxisSize.min, children: actions),
+          ),
         );
         if (!stackActions) return tile;
 

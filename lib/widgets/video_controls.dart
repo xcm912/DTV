@@ -10,11 +10,28 @@ import '../providers/android_tv_provider.dart';
 import '../services/resilient_video_controller.dart';
 import '../services/iduanju_device.dart';
 import '../services/playback_tuning.dart';
+import '../services/tv_volume_service.dart';
 import 'iduanju_video.dart';
 import 'remote_action.dart';
 import 'zen_ui.dart';
 import 'video_presentation.dart';
 import 'playback_info_view.dart';
+
+/// Windows only: hide the mouse cursor over the video after this
+/// long without mouse movement (same delay as the control bar).
+/// macOS/Linux desktop, iOS and Android keep the cursor/touch
+/// behaviour they had; TV has no cursor.
+const Duration cursorAutoHideDelay = Duration(seconds: 3);
+
+/// Whether the cursor may hide right now: Windows, actually playing,
+/// and no settings menu open. Paused video or an open menu keeps the
+/// cursor visible. Pure so the timing policy is unit-testable.
+bool shouldAutoHideCursor({
+  required TargetPlatform platform,
+  required bool isPlaying,
+  required bool settingsOpen,
+}) =>
+    platform == TargetPlatform.windows && isPlaying && !settingsOpen;
 
 class ZenVideoControls extends ConsumerStatefulWidget {
   final bool isAdBlockingEnabled;
@@ -103,6 +120,12 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   double? _scrubPosition;
   bool _isLocked = false;
   bool _volumeHovered = false;
+  bool _cursorHidden = false;
+  // Android TV system volume (single source of truth there; see
+  // TvVolumeService). Null until the first native read lands.
+  TvVolumeState? _tvVolume;
+  bool _tvVolumeSyncStarted = false;
+  final _tvVolumeService = TvVolumeService();
   bool _volumeFocused = false;
   // On TV there is no hover, so keep the slider expanded and visible;
   // elsewhere it expands on hover/focus. Collapsed = ExcludeFocus.
@@ -255,17 +278,31 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   void _cancelAndRestartTimer() {
     _hideTimer?.cancel();
     _startHideTimer();
-    if (!_displayToggles) setState(() => _displayToggles = true);
+    if (!_displayToggles || _cursorHidden) {
+      setState(() {
+        _displayToggles = true;
+        _cursorHidden = false;
+      });
+    }
   }
 
   void _startHideTimer() {
-    _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted &&
-          !_showSettings &&
-          !(_isTv &&
-              _keyboardFocus.hasFocus &&
-              !_keyboardFocus.hasPrimaryFocus)) {
+    _hideTimer = Timer(cursorAutoHideDelay, () {
+      if (!mounted || _showSettings) return;
+      if (!(_isTv &&
+          _keyboardFocus.hasFocus &&
+          !_keyboardFocus.hasPrimaryFocus)) {
         _hideControls();
+      }
+      // Windows: the cursor hides with the control bar while playing;
+      // any mouse movement (onHover) shows both again. Paused video
+      // keeps the cursor.
+      if (shouldAutoHideCursor(
+        platform: Theme.of(context).platform,
+        isPlaying: _videoPlayerController?.value.isPlaying ?? false,
+        settingsOpen: _showSettings,
+      )) {
+        setState(() => _cursorHidden = true);
       }
     });
   }
@@ -290,6 +327,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
 
   void _openSettings() {
     _hideTimer?.cancel();
+    _cursorHidden = false;
     setState(() {
       _showSettings = true;
       _showSpeedSubMenu = false;
@@ -425,6 +463,47 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     _cancelAndRestartTimer();
   }
 
+  /// First TV build: read the system volume for the slider/icon and
+  /// pin the player itself to full gain so the system stream is the
+  /// only volume (remote keys, slider and mute all move it).
+  void _ensureTvVolumeSync() {
+    if (_tvVolumeSyncStarted || !_isTv) return;
+    _tvVolumeSyncStarted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _videoPlayerController?.setVolume(1.0);
+      final state = await _tvVolumeService.current();
+      if (mounted && state != null) setState(() => _tvVolume = state);
+    });
+  }
+
+  Future<void> _adjustTvVolume(TvVolumeAction action) async {
+    _videoPlayerController?.setVolume(1.0);
+    final state = await _tvVolumeService.adjust(action);
+    if (!mounted || state == null) return;
+    setState(() => _tvVolume = state);
+    final volume = state.effectiveVolume;
+    if (volume > 0) _lastVolume = volume;
+    _showActionHint(
+      state.muted ? '静音' : '音量: ${(volume * 100).toInt()}%',
+      volume == 0
+          ? LucideIcons.volumeX
+          : volume < 0.5
+          ? LucideIcons.volume1
+          : LucideIcons.volume2,
+    );
+  }
+
+  Future<void> _setTvVolume(double fraction) async {
+    _videoPlayerController?.setVolume(1.0);
+    // Optimistic local state so the slider tracks the drag; the
+    // native read-back (quantised to stream steps) then replaces it.
+    setState(
+      () => _tvVolume = TvVolumeState(volume: fraction, muted: false),
+    );
+    final state = await _tvVolumeService.setVolume(fraction);
+    if (mounted && state != null) setState(() => _tvVolume = state);
+  }
+
   static bool _isArrowKey(LogicalKeyboardKey key) =>
       key == LogicalKeyboardKey.arrowLeft ||
       key == LogicalKeyboardKey.arrowRight ||
@@ -552,6 +631,19 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     final repeat = event is KeyRepeatEvent;
     final key = event.logicalKey;
 
+    // TV remote volume keys adjust the system media volume (and the
+    // slider/icon follow it). Consumed here so the system does not
+    // also adjust it a second time; outside the player the native
+    // volumeControlStream handles the same keys. Non-TV platforms
+    // never reach this branch and keep their system handling.
+    final volumeAction = _isTv ? tvVolumeActionForKey(key) : null;
+    if (volumeAction != null) {
+      if (!(repeat && volumeAction == TvVolumeAction.toggleMute)) {
+        _adjustTvVolume(volumeAction);
+      }
+      return KeyEventResult.handled;
+    }
+
     // Settings overlay: back closes one layer instead of leaving the
     // page/fullscreen; other keys traverse the overlay items.
     if (_showSettings) {
@@ -665,6 +757,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     // Rebuild when native TV detection resolves so key handling and
     // layout switch to TV behavior without restarting playback.
     ref.watch(androidTvProvider);
+    _ensureTvVolumeSync();
     if (_latestValue?.hasError ?? false) {
       return Center(
         child: Column(
@@ -716,7 +809,16 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             focusNode: _keyboardFocus,
             onKeyEvent: _handleRemoteKey,
             child: MouseRegion(
+              // Windows playback: cursor hides after
+              // cursorAutoHideDelay without movement (see
+              // _startHideTimer); moving the mouse shows it again.
+              cursor: _cursorHidden
+                  ? SystemMouseCursors.none
+                  : MouseCursor.defer,
               onHover: (_) => _cancelAndRestartTimer(),
+              onExit: (_) {
+                if (_cursorHidden) setState(() => _cursorHidden = false);
+              },
               child: GestureDetector(
                 onTap: () {
                   if (_isLocked) {
@@ -834,14 +936,6 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                                   color: RemoteAction.focusBorderColor,
                                   width: 3.5,
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: RemoteAction.focusBorderColor
-                                        .withValues(alpha: .45),
-                                    blurRadius: 18,
-                                    spreadRadius: 1,
-                                  ),
-                                ],
                               ),
                               child: Align(
                                 alignment: Alignment.topCenter,
@@ -1378,9 +1472,12 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     Color? textColor,
     FocusNode? focusNode,
   }) {
-    return ListTile(
+    return TvFocusBorder(
+      borderRadius: 0,
+      child: ListTile(
       focusNode: focusNode,
-      focusColor: Colors.white24,
+      // TV: blue outline only, no fill. Non-TV keeps the soft fill.
+      focusColor: _isTv ? Colors.transparent : Colors.white24,
       title: Text(
         title,
         style: TextStyle(color: textColor ?? Colors.white, fontSize: 12),
@@ -1398,6 +1495,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       dense: true,
       visualDensity: VisualDensity.compact,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      ),
     );
   }
 
@@ -1535,7 +1633,11 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   }
 
   Widget _buildVolumeButton(BuildContext context) {
-    final volume = _videoPlayerController?.value.volume ?? 1.0;
+    // On TV this shows the system media volume, not the player's
+    // internal gain (pinned to 1.0 there).
+    final volume = _isTv
+        ? (_tvVolume?.effectiveVolume ?? 1.0)
+        : (_videoPlayerController?.value.volume ?? 1.0);
     IconData iconData = LucideIcons.volume2;
     if (volume == 0) {
       iconData = LucideIcons.volumeX;
@@ -1553,7 +1655,9 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             icon: iconData,
             focusNode: _barNode('volume'),
             onTap: () {
-              if (volume > 0) {
+              if (_isTv) {
+                _adjustTvVolume(TvVolumeAction.toggleMute);
+              } else if (volume > 0) {
                 _lastVolume = volume;
                 _videoPlayerController?.setVolume(0.0);
               } else {
@@ -1596,10 +1700,17 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                       child: Slider(
                         value: volume,
                         onChanged: (val) {
-                          _videoPlayerController?.setVolume(val);
-                          if (val > 0) {
-                            _lastVolume = val;
-                            widget.onVolumeChanged?.call(val);
+                          if (_isTv) {
+                            // Slider writes the system volume; the
+                            // player stays at full gain and nothing
+                            // is persisted as an in-app volume.
+                            _setTvVolume(val);
+                          } else {
+                            _videoPlayerController?.setVolume(val);
+                            if (val > 0) {
+                              _lastVolume = val;
+                              widget.onVolumeChanged?.call(val);
+                            }
                           }
                           _cancelAndRestartTimer();
                         },
@@ -1638,9 +1749,13 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       // 右侧：音量
       _dragHintType = 'volume';
       _dragStartVolume = (_dragStartVolume + delta).clamp(0.0, 1.0);
-      _videoPlayerController!.setVolume(_dragStartVolume);
-      if (widget.enhancedSettings != null) {
-        widget.onVolumeChanged?.call(_dragStartVolume);
+      if (_isTv) {
+        _setTvVolume(_dragStartVolume);
+      } else {
+        _videoPlayerController!.setVolume(_dragStartVolume);
+        if (widget.enhancedSettings != null) {
+          widget.onVolumeChanged?.call(_dragStartVolume);
+        }
       }
       if (_dragStartVolume > 0) _lastVolume = _dragStartVolume;
       _showActionHint(
@@ -1772,7 +1887,9 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       onVerticalDragStart: (details) {
         if (_isLocked) return;
         _dragStartOffset = details.localPosition;
-        _dragStartVolume = _videoPlayerController?.value.volume ?? 0.0;
+        _dragStartVolume = _isTv
+        ? (_tvVolume?.effectiveVolume ?? 1.0)
+        : (_videoPlayerController?.value.volume ?? 0.0);
         _dragStartBrightness =
             widget.enhancedSettings?.brightness ?? _brightness;
       },
