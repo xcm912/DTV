@@ -113,10 +113,7 @@ void main() {
   testWidgets('TV entry: big play button is first focus, 1 confirm '
       'fullscreen, exit returns focus to button', (tester) async {
     await pumpDetail(tester);
-    expect(
-      find.byKey(const ValueKey('tv-detail-play-button')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('tv-detail-play-button')), findsOneWidget);
     expect(find.text('播放 第1集'), findsOneWidget);
     expect(_playFocused(), isTrue, reason: '首焦应落大播放按钮');
 
@@ -141,42 +138,41 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('TV traps fixed and media key from source panel goes '
+  testWidgets('TV zone navigation and media key from source row goes '
       'fullscreen', (tester) async {
     await pumpDetail(tester);
     expect(_playFocused(), isTrue);
 
-    // Right enters the panel tab; left from first tab used to be
-    // swallowed, now it returns to the play button.
+    // Actions row: right walks 选集/换源/收藏, left walks back.
     await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(find.text('选集'), findsWidgets);
     expect(_playFocused(), isFalse);
     await _press(tester, LogicalKeyboardKey.arrowLeft);
-    expect(_playFocused(), isTrue, reason: '选集 tab 左键应回大按钮');
+    expect(_playFocused(), isTrue, reason: '主操作排左键应回大按钮');
 
-    // Into the source list; left from a source card used to be a
-    // coin flip, now it returns to the play button.
-    await _press(tester, LogicalKeyboardKey.arrowRight);
-    await _press(tester, LogicalKeyboardKey.arrowRight);
+    // Down enters the episode row at the current episode; left
+    // walks sort/autoplay chips, then home to the play button.
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(_playFocused(), isFalse);
     await _press(tester, LogicalKeyboardKey.arrowLeft);
-    expect(_playFocused(), isTrue, reason: '源站卡左键应回大按钮');
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_playFocused(), isTrue, reason: '选集行左边缘应回大按钮');
 
-    // Collapse button down used to be a dead end.
-    Focus.of(tester.element(find.text('收起选集'))).requestFocus();
-    await tester.pump();
+    // Down twice reaches the source row; left edge returns home.
     await _press(tester, LogicalKeyboardKey.arrowDown);
-    expect(_playFocused(), isTrue, reason: '收起选集下键不应是死路');
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(_playFocused(), isFalse);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_playFocused(), isTrue, reason: '源站行左边缘应回大按钮');
 
-    // Media play key from inside the source panel: straight to
+    // Media play key from inside the source row: straight to
     // fullscreen without hunting for the player focus.
-    await _press(tester, LogicalKeyboardKey.arrowRight);
-    await _press(tester, LogicalKeyboardKey.arrowRight);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.mediaPlayPause);
     await tester.pumpAndSettle();
-    expect(_inFullscreen(), isTrue, reason: '面板内媒体键应直达全屏');
-    // Android TV back is a system pop, not an escape key event.
+    expect(_inFullscreen(), isTrue, reason: '源站行内媒体键应直达全屏');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(_playFocused(), isTrue);
@@ -187,16 +183,16 @@ void main() {
     tester,
   ) async {
     await pumpDetail(tester);
-    await _press(tester, LogicalKeyboardKey.arrowRight);
-    await _press(tester, LogicalKeyboardKey.arrowRight);
-    await _press(tester, LogicalKeyboardKey.arrowDown);
-    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.arrowDown); // episode row
+    await _press(tester, LogicalKeyboardKey.arrowDown); // source row
+    await _press(tester, LogicalKeyboardKey.arrowRight); // 源站2
     await _press(tester, LogicalKeyboardKey.select);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     if (video.events.length > 1) video.ready(1);
     await tester.pumpAndSettle();
     expect(_playFocused(), isTrue, reason: '换源后焦点回大按钮');
+    expect(find.textContaining('当前源：源站2'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -204,7 +200,9 @@ void main() {
     await pumpDetail(tester, tv: false, platform: TargetPlatform.windows);
     expect(find.byKey(const ValueKey('tv-detail-play-button')), findsNothing);
     expect(find.text('播放 第1集'), findsNothing);
-    expect(find.text('确认键全屏 · 播放键直达'), findsNothing);
+    expect(find.text('预览'), findsNothing);
+    expect(find.textContaining('任意位置全屏'), findsNothing);
+    expect(find.text('收起选集'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
