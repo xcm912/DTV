@@ -38,10 +38,42 @@ class AdBlockService {
     sha256,
     List.generate(32, (_) => _random.nextInt(256)),
   );
-  final Dio _dio = Dio(
+  // Remote HLS keeps the tight timeouts; a loopback playlist comes from a
+  // local spider proxy that may download-then-serve, so it gets far more
+  // room. Segments from a loopback playlist bypass this proxy entirely
+  // (see _mediaUrl), which breaks the double-proxy timeout chain that
+  // froze playback after a few minutes on slow networks.
+  static const remoteConnectTimeout = Duration(seconds: 7);
+  static const remoteReceiveTimeout = Duration(seconds: 12);
+  static const localConnectTimeout = Duration(seconds: 15);
+  static const localReceiveTimeout = Duration(seconds: 60);
+  static const remotePlaylistDeadline = Duration(seconds: 18);
+  static const localPlaylistDeadline = Duration(seconds: 75);
+
+  @visibleForTesting
+  static bool isLoopbackUri(Uri uri) {
+    final host = uri.host.toLowerCase();
+    return host == 'localhost' ||
+        host == '::1' ||
+        host.startsWith('127.');
+  }
+
+  @visibleForTesting
+  static Duration receiveTimeoutFor(Uri uri) =>
+      isLoopbackUri(uri) ? localReceiveTimeout : remoteReceiveTimeout;
+
+  @visibleForTesting
+  static Duration connectTimeoutFor(Uri uri) =>
+      isLoopbackUri(uri) ? localConnectTimeout : remoteConnectTimeout;
+
+  @visibleForTesting
+  static Duration playlistDeadlineFor(Uri uri) =>
+      isLoopbackUri(uri) ? localPlaylistDeadline : remotePlaylistDeadline;
+
+  static Dio _client(Duration connect, Duration receive) => Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 7),
-      receiveTimeout: const Duration(seconds: 12),
+      connectTimeout: connect,
+      receiveTimeout: receive,
       validateStatus: (status) => true,
       headers: {
         'user-agent':
@@ -49,6 +81,12 @@ class AdBlockService {
       },
     ),
   );
+
+  // Dio only takes connectTimeout at client level, hence two clients.
+  final Dio _dio = _client(remoteConnectTimeout, remoteReceiveTimeout);
+  final Dio _localDio = _client(localConnectTimeout, localReceiveTimeout);
+
+  Dio _clientFor(Uri uri) => isLoopbackUri(uri) ? _localDio : _dio;
 
   Future<void> init() {
     if (_server != null) return Future.value();
@@ -229,14 +267,13 @@ class AdBlockService {
         },
       ),
     );
-    final deadline = media
-        ? null
-        : Timer(const Duration(seconds: 18), token.cancel);
+    Timer? deadline;
     try {
       final parameters = request.uri.queryParameters;
       final target = utf8.decode(base64Url.decode(parameters['url'] ?? ''));
       final uri = _httpUri(target);
       if (uri == null) throw const FormatException('Invalid HLS URL');
+      if (!media) deadline = Timer(playlistDeadlineFor(uri), token.cancel);
       final keepTimeline = parameters['timeline'] == '1';
       final sessionId = parameters['session'];
       final session = _sessions[sessionId];
@@ -443,13 +480,14 @@ class AdBlockService {
   }) async {
     var uri = initial;
     for (var redirect = 0; redirect <= 5; redirect++) {
-      final response = await _dio.requestUri<ResponseBody>(
+      final response = await _clientFor(uri).requestUri<ResponseBody>(
         uri,
         cancelToken: token,
         options: Options(
           method: head ? 'HEAD' : 'GET',
           responseType: ResponseType.stream,
           followRedirects: false,
+          receiveTimeout: receiveTimeoutFor(uri),
           headers: {
             ...mediaHeadersFor(origin, uri, headers),
             if (range != null) 'range': range,
@@ -472,6 +510,14 @@ class AdBlockService {
 
   String _mediaUrl(String url, String? session, String fallbackExtension) {
     if (session == null) return url;
+    // Loopback media (segments/keys/maps served by a local spider proxy)
+    // goes straight to that proxy: only playlists pass through here for
+    // ad filtering. Relaying segments added a second proxy hop whose
+    // 12s receive timeout cancelled slow segment downloads and retried
+    // them, starving playback. Remote media keeps the relay so session
+    // headers still reach the CDN.
+    final uri = Uri.tryParse(url);
+    if (uri != null && isLoopbackUri(uri)) return url;
     final path = Uri.tryParse(url)?.path.toLowerCase();
     final suffix = path?.split('.').last;
     final extension = _mediaExtensions.contains(suffix)
