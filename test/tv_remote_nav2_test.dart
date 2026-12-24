@@ -42,16 +42,6 @@ Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
 }
 
 
-void _focusPanelTab(WidgetTester tester, String label) {
-  final elements = find.text(label).evaluate().toList()
-    ..sort((a, b) {
-      final ra = a.renderObject as RenderBox;
-      final rb = b.renderObject as RenderBox;
-      return ra.localToGlobal(Offset.zero).dx
-          .compareTo(rb.localToGlobal(Offset.zero).dx);
-    });
-  Focus.of(elements.last).requestFocus();
-}
 
 void main() {
   late _VideoPlatform video;
@@ -165,7 +155,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('detail tabs enter episode grid and source list freely', (
+  testWidgets('detail zones enter episode row and source row freely', (
     tester,
   ) async {
     tvViewport(tester);
@@ -212,36 +202,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('第1集'), findsOneWidget);
 
-    // Tab down enters the episode grid instead of 收起选集 below.
-    _focusPanelTab(tester, '选集');
-    await tester.pump();
+    // Batch B zones: down from the play button enters the episode
+    // row at the current episode; right walks episodes.
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(_focused(tester, find.text('第1集')), isTrue);
-    expect(_focused(tester, find.text('收起选集')), isFalse);
-
     await _press(tester, LogicalKeyboardKey.arrowRight);
     expect(_focused(tester, find.text('第2集')), isTrue);
-    await _press(tester, LogicalKeyboardKey.arrowDown);
-    expect(_focused(tester, find.text('收起选集')), isFalse);
-    final row2 = FocusManager.instance.primaryFocus!;
-    expect(row2.rect.top, greaterThan(tester.getTopLeft(find.text('第2集')).dy));
 
-    // Back to the tab, switch to 源站 with right, down into the list.
-    _focusPanelTab(tester, '选集');
-    await tester.pump();
-    await _press(tester, LogicalKeyboardKey.arrowRight);
-    expect(_focused(tester, find.text('源站')), isTrue);
-    await tester.pumpAndSettle();
+    // Down enters the source row; every source is reachable.
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(_focused(tester, find.text('源站甲')), isTrue);
-    expect(_focused(tester, find.text('收起选集')), isFalse);
-
-    // Every source is reachable and selectable.
-    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
     expect(_focused(tester, find.text('源站乙')), isTrue);
-    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
     expect(_focused(tester, find.text('源站丙')), isTrue);
-    await _press(tester, LogicalKeyboardKey.arrowUp);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
     expect(_focused(tester, find.text('源站乙')), isTrue);
     await _press(tester, LogicalKeyboardKey.select);
     await tester.pump(const Duration(milliseconds: 300));
@@ -249,16 +224,13 @@ void main() {
       tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
       contains('源站乙'),
     );
+    // Source switch returns focus to the big play button.
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-detail-play');
 
-    // Up from the first source returns to the tab. (Switching source
-    // auto-jumps to the episode tab, so re-activate the source tab.)
-    _focusPanelTab(tester, '源站');
-    await tester.pump();
-    await _press(tester, LogicalKeyboardKey.select);
-    await tester.pumpAndSettle();
+    // Up chain: episodes, then straight home to the play button.
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowUp);
-    expect(_focused(tester, find.text('源站')), isTrue);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-detail-play');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
