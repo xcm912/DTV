@@ -8,6 +8,7 @@ import '../services/config_service.dart';
 import '../models/live.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/video_player.dart';
+import '../widgets/remote_action.dart';
 import '../providers/android_tv_provider.dart';
 
 class LivePage extends ConsumerStatefulWidget {
@@ -342,7 +343,8 @@ class _LivePageState extends ConsumerState<LivePage> {
 
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: InkWell(
+          child: TvFocusBorder(
+            child: InkWell(
             focusNode: isSelected ? _currentChannelFocus : null,
             onTap: () => setState(() => _currentChannel = channel),
             borderRadius: BorderRadius.circular(12),
@@ -399,6 +401,7 @@ class _LivePageState extends ConsumerState<LivePage> {
                     Icon(LucideIcons.play, size: 14, color: theme.colorScheme.primary),
                 ],
               ),
+            ),
             ),
           ),
         );
