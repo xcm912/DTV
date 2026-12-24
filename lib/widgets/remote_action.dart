@@ -163,9 +163,10 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
         ),
       },
       // TV focus must be unmistakable from across the room: a thick
-      // blue ring, a soft glow and a slight scale-up. Jason reported
-      // losing the focus position in the detail page source list with
-      // the previous thin ring. Non-TV keeps the original ring only.
+      // blue ring and a slight scale-up, with a transparent interior.
+      // No glow shadow: a BoxShadow on a transparent decoration shows
+      // through the whole box and tints the poster blue (Jason's TV
+      // screenshot). Non-TV keeps the original ring only.
       child: AnimatedScale(
         scale: isTv && _highlight ? 1.04 : 1,
         duration: const Duration(milliseconds: 120),
@@ -183,20 +184,55 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
                     width: isTv ? 3.5 : 2,
                   )
                 : null,
-            boxShadow: isTv && _highlight
-                ? [
-                    BoxShadow(
-                      color: RemoteAction.focusBorderColor.withValues(
-                        alpha: .55,
-                      ),
-                      blurRadius: 14,
-                      spreadRadius: 1,
-                    ),
-                  ]
-                : null,
           ),
           child: widget.child,
         ),
+      ),
+    );
+  }
+}
+
+/// Blue outline around a Material widget (InkWell/ListTile row) while
+/// it holds remote focus on TV, transparent interior, no fill. Adds
+/// no focus stop of its own: it only observes descendant focus, so
+/// traversal order is unchanged on every platform. On Windows/iOS/
+/// phone it renders the child untouched (their focus fill comes from
+/// the default theme, as before).
+class TvFocusBorder extends ConsumerStatefulWidget {
+  const TvFocusBorder({
+    super.key,
+    required this.child,
+    this.borderRadius = 12,
+  });
+
+  final Widget child;
+  final double borderRadius;
+
+  @override
+  ConsumerState<TvFocusBorder> createState() => _TvFocusBorderState();
+}
+
+class _TvFocusBorderState extends ConsumerState<TvFocusBorder> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        if (focused != _focused) setState(() => _focused = focused);
+      },
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(widget.borderRadius),
+          border: isTv && _focused
+              ? Border.all(color: RemoteAction.focusBorderColor, width: 3.5)
+              : null,
+        ),
+        child: widget.child,
       ),
     );
   }
