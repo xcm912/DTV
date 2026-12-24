@@ -6,8 +6,10 @@ part of 'video_detail.dart';
 /// existing play / switch-source / favorite callbacks — no business
 /// logic is duplicated here.
 ///
-/// Focus model: five explicit zones (back / actions / episodes /
-/// sources / description). Up/down moves between zones with
+/// Focus model: six explicit zones (back / play / secondary
+/// actions / episodes / sources / description), matching the
+/// visual rows so down from play lands on 选集/换源/收藏 before
+/// the episode row (Jason真机反馈). Up/down moves between zones with
 /// per-zone memory, left/right moves inside a zone, left at a
 /// zone's left edge returns to the big play button, and the media
 /// key goes fullscreen from anywhere (batch A). The preview player
@@ -107,7 +109,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
     final source = _currentSource;
     return [
       [_backFocus],
-      [_tvPlayFocus, _tvEpisodesBtnFocus, _tvSourcesBtnFocus, _tvFavoriteFocus],
+      [_tvPlayFocus],
+      [_tvEpisodesBtnFocus, _tvSourcesBtnFocus, _tvFavoriteFocus],
       [
         if (group != null) ...[
           _tvAutoplayFocus,
@@ -132,8 +135,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
     if (remembered != null && nodes.contains(remembered)) return remembered;
     return switch (zone) {
       1 => _tvPlayFocus,
-      2 => _episodeNode(_currentEpisodeIndex),
-      3 => _currentSource == null ? nodes.first : _sourceNode(_currentSource!),
+      3 => _episodeNode(_currentEpisodeIndex),
+      4 => _currentSource == null ? nodes.first : _sourceNode(_currentSource!),
       _ => nodes.first,
     };
   }
@@ -197,12 +200,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
           if (zone == 1) _backFocus.requestFocus();
           return true;
         }
-        if (zone == 2) {
-          // Up from episodes always lands on play (home position),
-          // so any zone reaches play in at most two up presses.
-          _requestTvPlayFocusNow();
-          return true;
-        }
+        // Up walks the visual rows one at a time (episodes ->
+        // secondary actions -> play), never skipping a row.
         for (var z = zone - 1; z >= 1; z--) {
           if (zones[z].isNotEmpty) {
             _tvFocusZone(z);
@@ -232,7 +231,14 @@ extension _TvDetailLayout on _VideoDetailPageState {
         : viewport.width >= 1100
         ? 48.0
         : 32.0;
-    final previewWidth = math.min(viewport.width * 0.34, 560.0);
+    final previewWidth = math.min(viewport.width * 0.40, 680.0);
+    // Preview sits lower, roughly aligned with the title block,
+    // instead of hugging the top edge (Jason真机反馈).
+    final previewTopInset = viewport.width >= 1600
+        ? 110.0
+        : viewport.width >= 1100
+        ? 96.0
+        : 64.0;
     final previewHeight = previewWidth * 9 / 16;
     final rate = _fullSubject?.rate ?? widget.subject.rate;
     final group = _selectedLine;
@@ -274,26 +280,39 @@ extension _TvDetailLayout on _VideoDetailPageState {
         SafeArea(
           child: Column(
             children: [
+              // Header (info + preview) is fixed, not scrollable:
+              // focus ensureVisible in the rows below must not
+              // shove the preview up against the top edge.
+              Padding(
+                padding: EdgeInsets.fromLTRB(pad, 20, pad, 0),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _buildTvInfoColumn(
+                        theme,
+                        viewport,
+                        rate: rate,
+                        episodeCount: group?.urls.length,
+                      ),
+                    ),
+                    const SizedBox(width: 32),
+                    Padding(
+                      padding: EdgeInsets.only(top: previewTopInset),
+                      child: _buildTvPreview(
+                        theme,
+                        previewWidth,
+                        previewHeight,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 26),
               Expanded(
                 child: ListView(
-                  padding: EdgeInsets.fromLTRB(pad, 20, pad, 16),
+                  padding: EdgeInsets.fromLTRB(pad, 0, pad, 16),
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: _buildTvInfoColumn(
-                            theme,
-                            viewport,
-                            rate: rate,
-                            episodeCount: group?.urls.length,
-                          ),
-                        ),
-                        const SizedBox(width: 32),
-                        _buildTvPreview(theme, previewWidth, previewHeight),
-                      ],
-                    ),
-                    const SizedBox(height: 26),
                     _buildTvEpisodeRow(theme),
                     const SizedBox(height: 22),
                     _buildTvSourceRow(theme),
@@ -376,25 +395,28 @@ extension _TvDetailLayout on _VideoDetailPageState {
           ),
         ],
         const SizedBox(height: 20),
+        // Play on its own row, secondary actions on the next, so
+        // D-pad down walks the rows exactly as they look.
+        _buildTvPlayButton(theme),
+        const SizedBox(height: 12),
         Wrap(
           spacing: 14,
           runSpacing: 12,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            _buildTvPlayButton(theme),
             _buildTvSecondaryButton(
               theme,
               focusNode: _tvEpisodesBtnFocus,
               icon: LucideIcons.listVideo,
               label: '选集',
-              onActivate: () => _tvFocusZone(2),
+              onActivate: () => _tvFocusZone(3),
             ),
             _buildTvSecondaryButton(
               theme,
               focusNode: _tvSourcesBtnFocus,
               icon: LucideIcons.layers,
               label: '换源',
-              onActivate: () => _tvFocusZone(3),
+              onActivate: () => _tvFocusZone(4),
             ),
             _buildTvSecondaryButton(
               theme,
@@ -461,6 +483,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
   /// glance, but ExcludeFocus keeps it out of the D-pad path.
   Widget _buildTvPreview(ThemeData theme, double width, double height) {
     return SizedBox(
+      key: const ValueKey('tv-detail-preview'),
       width: width,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -673,7 +696,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
         _buildTvRowHeading('播放源', status: _isSearching ? '正在全网搜索源站…' : null),
         if (sources.isEmpty)
           Container(
-            height: 92,
+            height: 64,
             alignment: Alignment.centerLeft,
             child: Text(
               _noSitesConfigured ? '未配置有效视频源' : '未搜到资源',
@@ -682,7 +705,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
           )
         else
           SizedBox(
-            height: 92,
+            height: 64,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: prefixCount + sources.length,
@@ -738,12 +761,16 @@ extension _TvDetailLayout on _VideoDetailPageState {
                   child: GestureDetector(
                     onTap: () => unawaited(_switchSource(res)),
                     child: Container(
-                      width: 252,
-                      height: 84,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 12,
+                      // Narrow single-row card: source name and
+                      // episode count on one line (Jason真机反馈),
+                      // so more sources fit on screen.
+                      constraints: const BoxConstraints(
+                        minWidth: 180,
+                        maxWidth: 300,
                       ),
+                      height: 56,
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      alignment: Alignment.centerLeft,
                       decoration: BoxDecoration(
                         color: isCurrent
                             ? const Color(0xFF1D2C4A)
@@ -755,33 +782,19 @@ extension _TvDetailLayout on _VideoDetailPageState {
                               : const Color(0xFF28334A),
                         ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            res.sourceName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: isCurrent
-                                  ? FontWeight.w800
-                                  : FontWeight.w600,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            sub,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              color: Color(0xFF8B96A9),
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        sub.isEmpty
+                            ? res.sourceName
+                            : '${res.sourceName}  $sub',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: isCurrent
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   ),
