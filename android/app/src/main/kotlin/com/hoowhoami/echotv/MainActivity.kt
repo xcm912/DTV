@@ -1,7 +1,10 @@
 package com.hoowhoami.echotv
 
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Bundle
 import android.content.res.Configuration
 import android.os.Build
 import android.speech.tts.TextToSpeech
@@ -27,6 +30,45 @@ class MainActivity : FlutterActivity() {
         runCatching {
             VideoPlayerPlugin::class.java.getDeclaredField("videoPlayers").apply { isAccessible = true }
         }.getOrNull()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // TV only: remote volume keys adjust the system media stream
+        // (the stream the player actually plays through) instead of
+        // the default stream, so the remote and the in-app volume are
+        // one and the same. Phones/tablets keep default behaviour.
+        if (isTvDevice()) volumeControlStream = AudioManager.STREAM_MUSIC
+    }
+
+    private fun isTvDevice(): Boolean {
+        val mode = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
+        // Cheap boxes often skip uiMode/Leanback but still have no
+        // touchscreen; phones and tablets always report one, so
+        // "no touch + a TV-sized screen" is a safe box signal.
+        val noTouchscreen = !packageManager.hasSystemFeature(
+            PackageManager.FEATURE_TOUCHSCREEN)
+        val tvSized = resources.configuration.smallestScreenWidthDp >= 540
+        return mode == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            packageManager.hasSystemFeature("android.hardware.type.television") ||
+            (noTouchscreen && tvSized)
+    }
+
+    private fun audioManager(): AudioManager =
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private fun volumeState(): Map<String, Any> {
+        val audio = audioManager()
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            .coerceAtLeast(1)
+        val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val muted = Build.VERSION.SDK_INT >= 23 &&
+            audio.isStreamMute(AudioManager.STREAM_MUSIC)
+        return mapOf(
+            "volume" to current.toDouble() / max,
+            "muted" to muted,
+        )
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -71,20 +113,44 @@ class MainActivity : FlutterActivity() {
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dtv/android_tv")
             .setMethodCallHandler { call, result ->
-                if (call.method == "isTv") {
-                    val mode = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
-                    // Cheap boxes often skip uiMode/Leanback but still have
-                    // no touchscreen; phones and tablets always report one,
-                    // so "no touch + a TV-sized screen" is a safe box signal.
-                    val noTouchscreen = !packageManager.hasSystemFeature(
-                        PackageManager.FEATURE_TOUCHSCREEN)
-                    val tvSized = resources.configuration.smallestScreenWidthDp >= 540
-                    result.success(mode == Configuration.UI_MODE_TYPE_TELEVISION ||
-                        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-                        packageManager.hasSystemFeature("android.hardware.type.television") ||
-                        (noTouchscreen && tvSized))
-                } else {
-                    result.notImplemented()
+                // Dart only calls the volume methods in TV mode
+                // (including fallback-detected boxes the native check
+                // misses), so they are not gated on isTvDevice() here.
+                when (call.method) {
+                    "isTv" -> result.success(isTvDevice())
+                    "getVolume" -> result.success(volumeState())
+                    "adjustVolume" -> {
+                        val audio = audioManager()
+                        val direction = call.argument<Int>("direction") ?: 0
+                        val adjust = when {
+                            direction > 0 -> AudioManager.ADJUST_RAISE
+                            direction < 0 -> AudioManager.ADJUST_LOWER
+                            Build.VERSION.SDK_INT >= 23 ->
+                                AudioManager.ADJUST_TOGGLE_MUTE
+                            else -> AudioManager.ADJUST_SAME
+                        }
+                        audio.adjustStreamVolume(
+                            AudioManager.STREAM_MUSIC, adjust, 0)
+                        result.success(volumeState())
+                    }
+                    "setVolume" -> {
+                        val audio = audioManager()
+                        val fraction = (call.argument<Double>("volume") ?: 0.0)
+                            .coerceIn(0.0, 1.0)
+                        val max = audio.getStreamMaxVolume(
+                            AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        if (fraction > 0 && Build.VERSION.SDK_INT >= 23 &&
+                            audio.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                            audio.adjustStreamVolume(
+                                AudioManager.STREAM_MUSIC,
+                                AudioManager.ADJUST_UNMUTE, 0)
+                        }
+                        audio.setStreamVolume(
+                            AudioManager.STREAM_MUSIC,
+                            (fraction * max).toInt().coerceIn(0, max), 0)
+                        result.success(volumeState())
+                    }
+                    else -> result.notImplemented()
                 }
             }
         deviceChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dtv/iduanju_device")
