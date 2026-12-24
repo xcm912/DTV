@@ -66,6 +66,11 @@ class ZenVideoControls extends ConsumerStatefulWidget {
   /// TV detail page only: see EchoVideoPlayer.onTvMediaPlayKey.
   final VoidCallback? onTvMediaPlayKey;
 
+  /// TV detail preview (batch B): inline playback is an ambient
+  /// layer with no control bar and no focus; fullscreen restores
+  /// the full controls. False everywhere else.
+  final bool tvPreview;
+
   const ZenVideoControls({
     super.key,
     this.isAdBlockingEnabled = true,
@@ -94,6 +99,7 @@ class ZenVideoControls extends ConsumerStatefulWidget {
     this.isLive = false,
     this.onChannelChange,
     this.onTvMediaPlayKey,
+    this.tvPreview = false,
   });
 
   @override
@@ -783,6 +789,36 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     // layout switch to TV behavior without restarting playback.
     ref.watch(androidTvProvider);
     _ensureTvVolumeSync();
+    if (widget.tvPreview) {
+      // Ambient preview: buffering spinner only. No control bar
+      // (it overflowed the small window) and nothing focusable.
+      // The inline instance stays mounted behind the fullscreen
+      // route with isFullScreen true, so width distinguishes the
+      // preview box (<=560) from the fullscreen controls instance.
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 640) {
+            return _buildControls(context);
+          }
+          final buffering =
+              _latestValue == null ||
+              !_latestValue!.isInitialized ||
+              _latestValue!.isBuffering;
+          return buffering
+              ? const Center(
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    strokeWidth: 2,
+                  ),
+                )
+              : const SizedBox.expand();
+        },
+      );
+    }
+    return _buildControls(context);
+  }
+
+  Widget _buildControls(BuildContext context) {
     if (_latestValue?.hasError ?? false) {
       return Center(
         child: Column(
