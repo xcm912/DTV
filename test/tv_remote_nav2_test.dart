@@ -202,8 +202,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('第1集'), findsOneWidget);
 
-    // Batch B zones: down from the play button enters the episode
-    // row at the current episode; right walks episodes.
+    // Batch B zones: down from play lands on the secondary row
+    // first, down again enters episodes at the current episode.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'tv-detail-episodes-btn',
+    );
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(_focused(tester, find.text('第1集')), isTrue);
     await _press(tester, LogicalKeyboardKey.arrowRight);
@@ -211,13 +216,13 @@ void main() {
 
     // Down enters the source row; every source is reachable.
     await _press(tester, LogicalKeyboardKey.arrowDown);
-    expect(_focused(tester, find.text('源站甲')), isTrue);
+    expect(_focused(tester, find.textContaining('源站甲  ')), isTrue);
     await _press(tester, LogicalKeyboardKey.arrowRight);
-    expect(_focused(tester, find.text('源站乙')), isTrue);
+    expect(_focused(tester, find.textContaining('源站乙  ')), isTrue);
     await _press(tester, LogicalKeyboardKey.arrowRight);
-    expect(_focused(tester, find.text('源站丙')), isTrue);
+    expect(_focused(tester, find.textContaining('源站丙  ')), isTrue);
     await _press(tester, LogicalKeyboardKey.arrowLeft);
-    expect(_focused(tester, find.text('源站乙')), isTrue);
+    expect(_focused(tester, find.textContaining('源站乙  ')), isTrue);
     await _press(tester, LogicalKeyboardKey.select);
     await tester.pump(const Duration(milliseconds: 300));
     expect(
@@ -227,7 +232,7 @@ void main() {
     // Source switch returns focus to the big play button.
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-detail-play');
 
-    // Up chain: episodes, then straight home to the play button.
+    // Down to secondary row, up returns home to the play button.
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowUp);
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-detail-play');
