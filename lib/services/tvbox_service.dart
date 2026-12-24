@@ -64,8 +64,14 @@ class TvBoxService {
   final Ref _ref;
   static const _prefsKey = 'tvbox_python_sources_v1';
   static const maxScriptSize = 2 * 1024 * 1024;
+
+  /// Test hook so add/stress tests can run on the Linux CI host.
+  @visibleForTesting
+  static bool debugForceSupported = false;
+
   static bool get supported =>
-      !kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isWindows);
+      debugForceSupported ||
+      (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isWindows));
 
   final _pending = <int, Completer<Map<String, dynamic>>>{};
   PythonBridge? _bridge;
@@ -73,6 +79,17 @@ class TvBoxService {
   Completer<Object?>? _ready;
   int _nextId = 0;
   bool _closed = false;
+
+  /// Serializes source-list mutations. Overlapping adds (manual + QR
+  /// submit, double taps) used to read the same stale list and race
+  /// their saves; now they queue up instead.
+  Future<void> _mutationTail = Future.value();
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final run = _mutationTail.then((_) => action());
+    _mutationTail = run.then<void>((_) {}, onError: (_, _) {});
+    return run;
+  }
 
   Future<Directory> _directory() async {
     final support = await getApplicationSupportDirectory();
@@ -100,32 +117,108 @@ class TvBoxService {
     _ref.invalidate(tvBoxSourcesProvider);
   }
 
-  Future<void> add(String filename, Uint8List bytes) async {
-    if (!filename.toLowerCase().endsWith('.py') ||
-        bytes.isEmpty ||
-        bytes.length > maxScriptSize) {
+  /// Dart-side script validation for imports.
+  ///
+  /// Adding a source used to round-trip through the embedded CPython
+  /// host just to AST-check the file. That meant the first import spun
+  /// up the in-process interpreter and every import queued behind
+  /// whatever spiders were doing; on Windows a wedged Python host then
+  /// made repeated imports hang. The check below mirrors the online
+  /// import validation; full syntax/interface errors still surface when
+  /// the source is first browsed (Python load), as before for spiders
+  /// that pass AST but fail at runtime.
+  static void validateScriptBytes(Uint8List bytes) {
+    if (bytes.isEmpty || bytes.length > maxScriptSize) {
       throw const FormatException('请选择非空且不超过 2 MB 的 .py 文件');
     }
-    final list = await sources();
-    final id = sha256.convert(bytes).toString();
-    if (list.any((source) => source.id == id)) {
-      throw const FormatException('这个站源已导入');
+    if (bytes.contains(0)) {
+      throw const FormatException('文件内容不是 Python 源文件');
     }
-    if (list.length >= 100) throw StateError('最多可保存 100 个站源');
-    final directory = await _directory();
-    final file = File('${directory.path}${Platform.pathSeparator}$id.py');
-    await file.writeAsBytes(bytes, flush: true);
+    final String text;
     try {
-      await _call('validate', id);
-      final name = filename.substring(0, filename.length - 3).trim();
-      await _save([
-        ...list,
-        TvBoxSource(id, name.isEmpty ? filename : name, filename, true),
-      ]);
-    } catch (_) {
-      await file.delete();
-      rethrow;
+      text = utf8.decode(bytes);
+    } on FormatException {
+      throw const FormatException('文件内容不是 Python 源文件');
     }
+    if (!RegExp(r'class\s+Spider\b').hasMatch(text)) {
+      throw const FormatException('文件中没有 TVBox Spider 类');
+    }
+  }
+
+  Future<void> add(String filename, Uint8List bytes) => _serialized(() async {
+    final result = await _addLocked([(filename: filename, bytes: bytes)]);
+    if (result.added == 0) {
+      throw FormatException(result.errors.first);
+    }
+  });
+
+  /// Batch import: validates and writes every file, then saves the
+  /// source list once. Per-file failures are collected instead of
+  /// aborting the whole batch, and no half-written files are kept.
+  Future<({int added, List<String> errors})> addMany(
+    List<({String filename, Uint8List bytes})> files, {
+    void Function(int done, int total)? onProgress,
+  }) => _serialized(() => _addLocked(files, onProgress: onProgress));
+
+  Future<({int added, List<String> errors})> _addLocked(
+    List<({String filename, Uint8List bytes})> files, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final list = await sources();
+    final known = list.map((source) => source.id).toSet();
+    final directory = await _directory();
+    final added = <TvBoxSource>[];
+    final errors = <String>[];
+    var done = 0;
+    for (final entry in files) {
+      done++;
+      onProgress?.call(done, files.length);
+      try {
+        if (!entry.filename.toLowerCase().endsWith('.py')) {
+          throw const FormatException('请选择 .py 文件');
+        }
+        validateScriptBytes(entry.bytes);
+        final id = sha256.convert(entry.bytes).toString();
+        if (known.contains(id)) {
+          throw const FormatException('这个站源已导入');
+        }
+        if (list.length + added.length >= 100) {
+          throw StateError('最多可保存 100 个站源');
+        }
+        final file = File('${directory.path}${Platform.pathSeparator}$id.py');
+        await file.writeAsBytes(entry.bytes, flush: true);
+        known.add(id);
+        final name = entry.filename
+            .substring(0, entry.filename.length - 3)
+            .trim();
+        added.add(
+          TvBoxSource(
+            id,
+            name.isEmpty ? entry.filename : name,
+            entry.filename,
+            true,
+          ),
+        );
+      } catch (error) {
+        errors.add(
+          '${entry.filename}：${error is FormatException ? error.message : error}',
+        );
+      }
+    }
+    if (added.isNotEmpty) {
+      try {
+        await _save([...list, ...added]);
+      } catch (_) {
+        for (final source in added) {
+          final file = File(
+            '${directory.path}${Platform.pathSeparator}${source.id}.py',
+          );
+          if (await file.exists()) await file.delete();
+        }
+        rethrow;
+      }
+    }
+    return (added: added.length, errors: errors);
   }
 
   /// Downloads a .py source from [url] and imports it exactly like a local
@@ -238,9 +331,7 @@ class TvBoxService {
     } on ArgumentError {
       decoded = candidate;
     }
-    var filename = decoded
-        .replaceAll(RegExp(r'[/\\:*?"<>|]'), '_')
-        .trim();
+    var filename = decoded.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_').trim();
     if (!filename.toLowerCase().endsWith('.py')) filename = '$filename.py';
     if (filename == '.py') filename = 'online-source.py';
     if (!existing.contains(filename)) return filename;
@@ -251,7 +342,10 @@ class TvBoxService {
     }
   }
 
-  Future<void> update(TvBoxSource source) async {
+  Future<void> update(TvBoxSource source) =>
+      _serialized(() => _updateLocked(source));
+
+  Future<void> _updateLocked(TvBoxSource source) async {
     final name = source.name.trim();
     if (name.isEmpty || name.length > 80) {
       throw const FormatException('站源名称需为 1–80 个字符');
@@ -264,7 +358,10 @@ class TvBoxService {
     ]);
   }
 
-  Future<void> remove(TvBoxSource source) async {
+  Future<void> remove(TvBoxSource source) =>
+      _serialized(() => _removeLocked(source));
+
+  Future<void> _removeLocked(TvBoxSource source) async {
     final list = await sources();
     await _save(list.where((item) => item.id != source.id).toList());
     final directory = await _directory();
