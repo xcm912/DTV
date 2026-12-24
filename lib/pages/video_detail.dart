@@ -108,6 +108,17 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   final _episodeFocus = <int, FocusNode>{};
   final _sourceFocus = <VideoDetail, FocusNode>{};
 
+  // TV batch A: explicit big play button owns initial focus and is
+  // the fullscreen entry; the preview player no longer has to be
+  // focused to go fullscreen. All uses are isTvMode-gated.
+  final _tvPlayFocus = FocusNode(debugLabel: 'tv-detail-play');
+  final _collapseFocus = FocusNode(debugLabel: 'tv-detail-collapse');
+  final _backFocus = FocusNode(debugLabel: 'tv-detail-back');
+  bool _tvPlayInitialClaimed = false;
+  bool _tvPlayReadyClaimed = false;
+  bool _tvFullscreen = false;
+  Timer? _tvFullscreenRetryTimer;
+
   FocusNode _episodeNode(int index) =>
       _episodeFocus.putIfAbsent(index, FocusNode.new);
   FocusNode _sourceNode(VideoDetail source) =>
@@ -858,6 +869,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       if (!_needsPlaybackResolution(detail) && identical(detail, source)) {
         unawaited(_fetchFullDetail(detail));
       }
+      // Manual source switch: focus returns to the big play button
+      // (the source card it was on is excluded once the tab flips
+      // back to episodes). Fullscreen sheet switches keep focus
+      // inside fullscreen.
+      if (!automatic && _isTv && !_tvFullscreen) {
+        _focusTvPlayButton();
+      }
       _loadSkipConfig();
       return true;
     } catch (error) {
@@ -1036,6 +1054,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     _stopProbes();
     _autoSelectionTimer?.cancel();
     _readySourceTimer?.cancel();
+    _tvFullscreenRetryTimer?.cancel();
+    _tvPlayFocus.dispose();
+    _collapseFocus.dispose();
+    _backFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     for (final node in _panelTabFocus) {
@@ -1084,7 +1106,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         : (viewport.width > 960 ? 48.0 : 24.0);
 
     return TvFocusTraversalGroup(
-      child: ZenScaffold(
+      child: Focus(
+        canRequestFocus: false,
+        onKeyEvent: _handleTvDetailKey,
+        child: ZenScaffold(
         body: Stack(
           children: [
             Positioned.fill(
@@ -1108,6 +1133,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                     floating: true,
                     pinned: isIOS,
                     leading: IconButton(
+                      focusNode: _backFocus,
                       icon: const Icon(LucideIcons.chevronLeft, size: 24),
                       onPressed: _leaveDetails,
                     ),
@@ -1160,8 +1186,114 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
             ),
           ],
         ),
+        ),
       ),
     );
+  }
+
+  bool get _isTv =>
+      isTvMode(context, ref.read(androidTvProvider).value ?? false);
+
+  /// Park remote focus on the TV big play button (next frame, once
+  /// the button is in the tree and this page is the current route).
+  void _focusTvPlayButton() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_isTv || _tvFullscreen) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (_tvPlayFocus.context != null) _tvPlayFocus.requestFocus();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _requestTvPlayFocusNow() {
+    if (_tvPlayFocus.context != null) {
+      _tvPlayFocus.requestFocus();
+    } else {
+      _focusTvPlayButton();
+    }
+  }
+
+  /// First TV build claims initial focus for the play button, even
+  /// if native TV detection resolved after the first frame or the
+  /// user already pressed a direction key while searching.
+  void _claimTvPlayInitialFocus() {
+    if (_tvPlayInitialClaimed) return;
+    _tvPlayInitialClaimed = true;
+    _focusTvPlayButton();
+  }
+
+  /// Enter fullscreen for the current episode from the big button or
+  /// the media/menu key, wherever focus currently sits. While the
+  /// source/player is still loading, retry briefly so one press
+  /// during search still lands in fullscreen once ready.
+  void _enterTvFullscreen() {
+    if (!_isTv || _tvFullscreen) return;
+    _tvFullscreenRetryTimer?.cancel();
+    if (_playerKey.currentState?.enterFullscreen() == true) return;
+    var attempts = 0;
+    _tvFullscreenRetryTimer = Timer.periodic(
+      const Duration(milliseconds: 400),
+      (timer) {
+        attempts++;
+        if (!mounted ||
+            _tvFullscreen ||
+            ModalRoute.of(context)?.isCurrent != true ||
+            attempts > 15) {
+          timer.cancel();
+          return;
+        }
+        if (_playerKey.currentState?.enterFullscreen() == true) {
+          timer.cancel();
+        }
+      },
+    );
+  }
+
+  /// Page-level TV keys: media play / menu key anywhere on the
+  /// detail page (panel, tabs, collapse button) enters fullscreen.
+  /// Focus inside the preview player is handled earlier by the
+  /// controls via onTvMediaPlayKey; fullscreen never reaches here
+  /// because its route is on top.
+  KeyEventResult _handleTvDetailKey(FocusNode node, KeyEvent event) {
+    if (!_isTv || _tvFullscreen) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.mediaPlay ||
+        key == LogicalKeyboardKey.mediaPlayPause ||
+        key == LogicalKeyboardKey.contextMenu) {
+      if (event is KeyDownEvent) _enterTvFullscreen();
+      return KeyEventResult.handled;
+    }
+    final primary = FocusManager.instance.primaryFocus;
+    // Collapse/expand button: down used to be a dead end (the info
+    // section below has no focusable element). Route it back to the
+    // play button instead of swallowing the press.
+    if (key == LogicalKeyboardKey.arrowDown && primary == _collapseFocus) {
+      _requestTvPlayFocusNow();
+      return KeyEventResult.handled;
+    }
+    // Back button down used to land on the player lock button when
+    // the control bar was visible (confirm = lock). Route to play.
+    if (key == LogicalKeyboardKey.arrowDown && primary == _backFocus) {
+      _requestTvPlayFocusNow();
+      return KeyEventResult.handled;
+    }
+    // Big play button exits are explicit so they are predictable:
+    // right/down enter the episode/source panel (geometric right
+    // would land on the collapse button on the same row).
+    if (primary == _tvPlayFocus &&
+        (key == LogicalKeyboardKey.arrowRight ||
+            key == LogicalKeyboardKey.arrowDown)) {
+      if (_isEpisodeSelectorCollapsed) {
+        _collapseFocus.requestFocus();
+      } else {
+        _panelTabFocus[_tabController.index].requestFocus();
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _leaveDetails() {
@@ -1187,6 +1319,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       return Column(
         children: [
           _buildVideoPlayer(theme),
+          if (_isTv) ...[
+            const SizedBox(height: 12),
+            _buildTvPlayButton(theme),
+          ],
           const SizedBox(height: 20),
           _buildEpisodePanel(theme, panelHeight),
         ],
@@ -1225,12 +1361,26 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
           ],
         ),
         const SizedBox(height: 12),
-        Align(
-          alignment: Alignment.centerRight,
-          child: RemoteAction(
-            onActivate: () => setState(
-              () => _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed,
-            ),
+        Row(
+          children: [
+            if (isTv) ...[
+              _buildTvPlayButton(theme),
+              const SizedBox(width: 16),
+              Text(
+                '确认键全屏 · 播放键直达',
+                style: TextStyle(
+                  fontSize: 14,
+                  color: theme.colorScheme.secondary,
+                ),
+              ),
+            ],
+            const Spacer(),
+            RemoteAction(
+              focusNode: _collapseFocus,
+              onActivate: () => setState(
+                () =>
+                    _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed,
+              ),
             child: GestureDetector(
               onTap: () => setState(
                 () =>
@@ -1271,9 +1421,67 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                 ),
               ),
             ),
-          ),
+            ),
+          ],
         ),
       ],
+    );
+  }
+
+  /// TV-only explicit fullscreen entry (batch A). Large type/target
+  /// for elderly users, label carries the current episode, and it
+  /// owns initial focus so one confirm press goes fullscreen.
+  Widget _buildTvPlayButton(ThemeData theme) {
+    _claimTvPlayInitialFocus();
+    final group = _selectedLine;
+    // Source became ready after search/probing: reclaim focus to
+    // the play button even if direction keys during loading had
+    // drifted it into the panel (the old player claim never did).
+    if (group != null && !_tvPlayReadyClaimed) {
+      _tvPlayReadyClaimed = true;
+      _focusTvPlayButton();
+    }
+    final label = group == null || group.urls.length <= 1
+        ? '全屏播放'
+        : '播放 第${_currentEpisodeIndex + 1}集';
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: RemoteAction(
+        key: const ValueKey('tv-detail-play-button'),
+        focusNode: _tvPlayFocus,
+        autofocus: true,
+        onActivate: _enterTvFullscreen,
+        child: GestureDetector(
+          onTap: _enterTvFullscreen,
+          child: Container(
+            height: 60,
+            padding: const EdgeInsets.symmetric(horizontal: 28),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  LucideIcons.play,
+                  size: 26,
+                  color: theme.colorScheme.onPrimary,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: theme.colorScheme.onPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1395,6 +1603,15 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
               }
             : null,
         title: '${widget.subject.title} - ${group.titles[episode]}',
+        // TV batch A: media/menu key inside the preview enters
+        // fullscreen; leaving fullscreen parks focus back on the
+        // big play button. Non-TV never triggers either path
+        // (controls gate on isTvMode, focus helper gates too).
+        onTvMediaPlayKey: _enterTvFullscreen,
+        onFullscreenChanged: (fullscreen) {
+          _tvFullscreen = fullscreen;
+          if (!fullscreen) _focusTvPlayButton();
+        },
         initialPosition: _initialResumePosition,
         skipConfig: _skipConfig,
         onSkipConfigChange: (newConfig) async {
@@ -1562,6 +1779,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     final primary = FocusManager.instance.primaryFocus;
     final tabIndex = primary == null ? -1 : _panelTabFocus.indexOf(primary);
     if (tabIndex >= 0) {
+      // Left from the first tab used to be swallowed; it now returns
+      // to the big play button (batch A home position).
+      if (key == LogicalKeyboardKey.arrowLeft && tabIndex == 0) {
+        _requestTvPlayFocusNow();
+        return KeyEventResult.handled;
+      }
       if (key == LogicalKeyboardKey.arrowLeft ||
           key == LogicalKeyboardKey.arrowRight) {
         final next =
@@ -1583,6 +1806,29 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         }
       }
       return KeyEventResult.ignored;
+    }
+    // Left from a source card used to be a coin flip between the
+    // tab and the player; left from the leftmost episode chip was
+    // similarly unpredictable. Both now return to the play button.
+    if (key == LogicalKeyboardKey.arrowLeft && primary != null) {
+      if (_sourceFocus.values.contains(primary)) {
+        _requestTvPlayFocusNow();
+        return KeyEventResult.handled;
+      }
+      if (_episodeFocus.values.contains(primary)) {
+        final hasLeftNeighbour = _episodeFocus.values.any(
+          (n) =>
+              n != primary &&
+              n.context != null &&
+              n.rect.right <= primary.rect.left + 1 &&
+              n.rect.top < primary.rect.bottom &&
+              n.rect.bottom > primary.rect.top,
+        );
+        if (!hasLeftNeighbour) {
+          _requestTvPlayFocusNow();
+          return KeyEventResult.handled;
+        }
+      }
     }
     if (key == LogicalKeyboardKey.arrowUp && primary != null) {
       // Up from the first source card returns to the tab, skipping the

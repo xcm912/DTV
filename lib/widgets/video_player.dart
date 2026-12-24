@@ -68,6 +68,12 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final bool isResolving;
   final String? resolveError;
   final ValueChanged<bool>? onFullscreenChanged;
+
+  /// TV detail page only: media play / menu key pressed while focus
+  /// is inside the (non-fullscreen) player goes to the page so it can
+  /// enter fullscreen, instead of toggling pause/settings. Null on
+  /// every other page/platform keeps the original media-key behaviour.
+  final VoidCallback? onTvMediaPlayKey;
   final Function(Duration position, Duration duration, {bool isFinal})?
   onProgress;
   final VoidCallback? onEnded;
@@ -111,6 +117,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.isResolving = false,
     this.resolveError,
     this.onFullscreenChanged,
+    this.onTvMediaPlayKey,
     this.onProgress,
     this.onEnded,
     this.onRetry,
@@ -628,6 +635,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           onPlaybackSpeedChanged: widget.onPlaybackSpeedChanged,
           isLive: widget.isLive,
           onChannelChange: widget.onChannelChange,
+          onTvMediaPlayKey: widget.onTvMediaPlayKey,
         ),
         materialProgressColors: ChewieProgressColors(
           playedColor: widget.isLive ? Colors.white : const Color(0xFF0A84FF),
@@ -892,6 +900,26 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
     _closingFullScreenRoute = route;
     route.navigator?.pop();
+  }
+
+  bool get isFullscreen => _chewieController?.isFullScreen == true;
+
+  /// Enter fullscreen from outside the player (TV detail page's big
+  /// play button / media key), so fullscreen no longer requires
+  /// remote focus to be inside the player. Returns false while the
+  /// player is still initializing (no Chewie controller yet).
+  bool enterFullscreen() {
+    final chewie = _chewieController;
+    if (_isDisposed || _leavingPage || chewie == null) return false;
+    if (chewie.isFullScreen) return true;
+    final video = _videoController;
+    if (video != null &&
+        video.value.isInitialized &&
+        !video.value.isPlaying) {
+      unawaited(video.play().catchError((Object _) {}));
+    }
+    chewie.enterFullScreen();
+    return true;
   }
 
   /// Current playback position, for resuming after a source switch
