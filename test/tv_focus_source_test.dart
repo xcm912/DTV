@@ -189,13 +189,14 @@ void main() {
       'tv-detail-play',
     );
 
-    // Batch B: down through the episode zone into the source row,
-    // then walk right across every source: each focused card
-    // carries the strong ring and stays on screen.
+    // Batch B: down through secondary/episode zones into the
+    // source row, then walk right across every source: each
+    // focused card carries the strong ring and stays on screen.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     for (var i = 1; i <= 8; i++) {
-      final finder = find.text('源站$i');
+      final finder = find.textContaining('源站$i  ');
       expect(finder, findsWidgets, reason: '源站$i should be built');
       expect(
         _focusRing(tester, finder),
