@@ -132,7 +132,7 @@ void main() {
     expect(scale.scale, greaterThan(1));
   });
 
-  testWidgets('detail player frame and source list focus stay visible', (
+  testWidgets('detail play button and source row focus stay visible', (
     tester,
   ) async {
     tvViewport(tester);
@@ -189,21 +189,10 @@ void main() {
       'tv-detail-play',
     );
 
-    // Into the source tab, then walk down the whole list: every
-    // focused card carries the strong ring and stays on screen.
-    final tabElements = find.text('源站').evaluate().toList()
-      ..sort((a, b) {
-        final ra = a.renderObject as RenderBox;
-        final rb = b.renderObject as RenderBox;
-        return ra
-            .localToGlobal(Offset.zero)
-            .dx
-            .compareTo(rb.localToGlobal(Offset.zero).dx);
-      });
-    Focus.of(tabElements.last).requestFocus();
-    await tester.pump();
-    await _press(tester, LogicalKeyboardKey.select);
-    await tester.pumpAndSettle();
+    // Batch B: down through the episode zone into the source row,
+    // then walk right across every source: each focused card
+    // carries the strong ring and stays on screen.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     for (var i = 1; i <= 8; i++) {
       final finder = find.text('源站$i');
@@ -214,9 +203,11 @@ void main() {
         reason: '源站$i focused card must show the TV ring',
       );
       final rect = tester.getRect(finder.first);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(1280));
       expect(rect.top, greaterThanOrEqualTo(0));
       expect(rect.bottom, lessThanOrEqualTo(720));
-      if (i < 8) await _press(tester, LogicalKeyboardKey.arrowDown);
+      if (i < 8) await _press(tester, LogicalKeyboardKey.arrowRight);
     }
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -28,6 +28,8 @@ import '../widgets/playback_line_picker.dart';
 import '../widgets/remote_action.dart';
 import '../providers/android_tv_provider.dart';
 
+part 'video_detail_tv.dart';
+
 class VideoDetailPage extends ConsumerStatefulWidget {
   final DoubanSubject subject;
   final List<VideoDetail> searchResults;
@@ -114,6 +116,19 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   final _tvPlayFocus = FocusNode(debugLabel: 'tv-detail-play');
   final _collapseFocus = FocusNode(debugLabel: 'tv-detail-collapse');
   final _backFocus = FocusNode(debugLabel: 'tv-detail-back');
+  // TV batch B: zone focus nodes for the TV-only layout
+  // (video_detail_tv.dart). All uses are isTvMode-gated.
+  final _tvEpisodesBtnFocus = FocusNode(debugLabel: 'tv-detail-episodes-btn');
+  final _tvSourcesBtnFocus = FocusNode(debugLabel: 'tv-detail-sources-btn');
+  final _tvFavoriteFocus = FocusNode(debugLabel: 'tv-detail-favorite');
+  final _tvAutoplayFocus = FocusNode(debugLabel: 'tv-detail-autoplay');
+  final _tvSortFocus = FocusNode(debugLabel: 'tv-detail-sort');
+  final _tvDescFocus = FocusNode(debugLabel: 'tv-detail-description');
+  final _tvLineFocus = <int, FocusNode>{};
+  final _tvVersionFocus = <VideoDetail, FocusNode>{};
+  final _tvZoneMemory = <int, FocusNode>{};
+  bool _tvDescExpanded = false;
+  bool _isFavorite = false;
   bool _tvPlayInitialClaimed = false;
   bool _tvPlayReadyClaimed = false;
   bool _tvFullscreen = false;
@@ -123,6 +138,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       _episodeFocus.putIfAbsent(index, FocusNode.new);
   FocusNode _sourceNode(VideoDetail source) =>
       _sourceFocus.putIfAbsent(source, FocusNode.new);
+  FocusNode _tvLineNode(int index) =>
+      _tvLineFocus.putIfAbsent(index, FocusNode.new);
+  FocusNode _tvVersionNode(VideoDetail source) =>
+      _tvVersionFocus.putIfAbsent(source, FocusNode.new);
+
+  /// setState for the TV layout extension (part file).
+  void _refresh(VoidCallback fn) => setState(fn);
 
   @override
   void initState() {
@@ -134,6 +156,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     WidgetsBinding.instance.addObserver(this);
     _doubanId = widget.subject.id;
     _checkHistoryAndLoadData();
+    unawaited(_loadTvFavorite());
   }
 
   @override
@@ -1058,6 +1081,18 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     _tvPlayFocus.dispose();
     _collapseFocus.dispose();
     _backFocus.dispose();
+    _tvEpisodesBtnFocus.dispose();
+    _tvSourcesBtnFocus.dispose();
+    _tvFavoriteFocus.dispose();
+    _tvAutoplayFocus.dispose();
+    _tvSortFocus.dispose();
+    _tvDescFocus.dispose();
+    for (final node in _tvLineFocus.values) {
+      node.dispose();
+    }
+    for (final node in _tvVersionFocus.values) {
+      node.dispose();
+    }
     WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     for (final node in _panelTabFocus) {
@@ -1105,6 +1140,15 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         ? (viewport.shortestSide < 600 ? 16.0 : 24.0)
         : (viewport.width > 960 ? 48.0 : 24.0);
 
+    if (isTvMode(context, ref.watch(androidTvProvider).value ?? false)) {
+      return TvFocusTraversalGroup(
+        child: Focus(
+          canRequestFocus: false,
+          onKeyEvent: _handleTvDetailKey,
+          child: Scaffold(body: _buildTvDetailPage(theme, viewport)),
+        ),
+      );
+    }
     return TvFocusTraversalGroup(
       child: Focus(
         canRequestFocus: false,
@@ -1266,32 +1310,14 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       if (event is KeyDownEvent) _enterTvFullscreen();
       return KeyEventResult.handled;
     }
-    final primary = FocusManager.instance.primaryFocus;
-    // Collapse/expand button: down used to be a dead end (the info
-    // section below has no focusable element). Route it back to the
-    // play button instead of swallowing the press.
-    if (key == LogicalKeyboardKey.arrowDown && primary == _collapseFocus) {
-      _requestTvPlayFocusNow();
-      return KeyEventResult.handled;
-    }
-    // Back button down used to land on the player lock button when
-    // the control bar was visible (confirm = lock). Route to play.
-    if (key == LogicalKeyboardKey.arrowDown && primary == _backFocus) {
-      _requestTvPlayFocusNow();
-      return KeyEventResult.handled;
-    }
-    // Big play button exits are explicit so they are predictable:
-    // right/down enter the episode/source panel (geometric right
-    // would land on the collapse button on the same row).
-    if (primary == _tvPlayFocus &&
-        (key == LogicalKeyboardKey.arrowRight ||
-            key == LogicalKeyboardKey.arrowDown)) {
-      if (_isEpisodeSelectorCollapsed) {
-        _collapseFocus.requestFocus();
-      } else {
-        _panelTabFocus[_tabController.index].requestFocus();
-      }
-      return KeyEventResult.handled;
+    // Batch B zone navigation (back / actions / episodes / sources
+    // / description). Explicit routing replaces the geometric
+    // panel-era paths; see video_detail_tv.dart.
+    if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown) {
+      if (_handleTvZoneKey(key)) return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
   }
@@ -1319,30 +1345,19 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       return Column(
         children: [
           _buildVideoPlayer(theme),
-          if (_isTv) ...[
-            const SizedBox(height: 12),
-            _buildTvPlayButton(theme),
-          ],
           const SizedBox(height: 20),
           _buildEpisodePanel(theme, panelHeight),
         ],
       );
     }
-    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
-    // TV: narrower episode panel and a true 16:9 player that uses the
-    // screen height, instead of the fixed desktop heights that left
-    // the player small with dead space around it. Win/iOS unchanged.
+    // Non-TV only (batch B): TV builds _buildTvDetailPage instead.
     final panelWidth = isIOS
         ? (availableWidth * .34).clamp(252.0, 360.0)
-        : isTv
-        ? (availableWidth * .30).clamp(300.0, 340.0)
         : (viewport.width > 1400 ? 400.0 : 360.0);
     final playerWidth =
         availableWidth - 24 - (_isEpisodeSelectorCollapsed ? 0 : panelWidth);
     final playerHeight = isIOS
         ? math.min(playerWidth * 9 / 16, viewport.height * .7)
-        : isTv
-        ? math.min(playerWidth * 9 / 16, viewport.height * .78)
         : _calculatePlayerHeight(viewport.width);
     return Column(
       children: [
@@ -1363,17 +1378,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         const SizedBox(height: 12),
         Row(
           children: [
-            if (isTv) ...[
-              _buildTvPlayButton(theme),
-              const SizedBox(width: 16),
-              Text(
-                '确认键全屏 · 播放键直达',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: theme.colorScheme.secondary,
-                ),
-              ),
-            ],
             const Spacer(),
             RemoteAction(
               focusNode: _collapseFocus,
@@ -1491,7 +1495,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     return 640;
   }
 
-  Widget _buildVideoPlayer(ThemeData theme, {double? wideHeight}) {
+  Widget _buildVideoPlayer(
+    ThemeData theme, {
+    double? wideHeight,
+    bool tvPreview = false,
+  }) {
     Widget content;
 
     if (_currentSource == null) {
@@ -1608,6 +1616,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         // big play button. Non-TV never triggers either path
         // (controls gate on isTvMode, focus helper gates too).
         onTvMediaPlayKey: _enterTvFullscreen,
+        tvPreview: tvPreview,
         onFullscreenChanged: (fullscreen) {
           _tvFullscreen = fullscreen;
           if (!fullscreen) _focusTvPlayButton();

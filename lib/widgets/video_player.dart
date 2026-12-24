@@ -74,6 +74,9 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   /// enter fullscreen, instead of toggling pause/settings. Null on
   /// every other page/platform keeps the original media-key behaviour.
   final VoidCallback? onTvMediaPlayKey;
+
+  /// TV detail preview (batch B): see ZenVideoControls.tvPreview.
+  final bool tvPreview;
   final Function(Duration position, Duration duration, {bool isFinal})?
   onProgress;
   final VoidCallback? onEnded;
@@ -118,6 +121,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.resolveError,
     this.onFullscreenChanged,
     this.onTvMediaPlayKey,
+    this.tvPreview = false,
     this.onProgress,
     this.onEnded,
     this.onRetry,
@@ -636,6 +640,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           isLive: widget.isLive,
           onChannelChange: widget.onChannelChange,
           onTvMediaPlayKey: widget.onTvMediaPlayKey,
+          tvPreview: widget.tvPreview,
         ),
         materialProgressColors: ChewieProgressColors(
           playedColor: widget.isLive ? Colors.white : const Color(0xFF0A84FF),
