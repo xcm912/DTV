@@ -16,6 +16,7 @@ import '../services/windows_file_picker.dart';
 import '../widgets/qr_input_panel.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
+import '../widgets/remote_action.dart';
 import '../widgets/enhanced_source_ui.dart';
 import 'hiker.dart';
 import 'iduanju.dart';
@@ -672,21 +673,21 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
                   spacing: 8,
                   runSpacing: 6,
                   children: [
-                    ChoiceChip(
+                    TvFocusBorder(borderRadius: 20, child: ChoiceChip(
                       label: const Text('推荐'),
                       selected: _category == null && _search.isEmpty,
                       onSelected: (_) => _selectCategory(null),
-                    ),
+                    )),
                     for (final category in categories)
                       if (category['type_id'] != null)
-                        ChoiceChip(
+                        TvFocusBorder(borderRadius: 20, child: ChoiceChip(
                           label: Text(category['type_name']?.toString() ?? ''),
                           selected:
                               _search.isEmpty &&
                               _category == category['type_id'].toString(),
                           onSelected: (_) =>
                               _selectCategory(category['type_id'].toString()),
-                        ),
+                        )),
                   ],
                 ),
                 if (_search.isEmpty)
@@ -700,7 +701,7 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
                             child: Text(filter['name']?.toString() ?? ''),
                           ),
                           for (final value in _rows(filter['value']))
-                            ChoiceChip(
+                            TvFocusBorder(borderRadius: 20, child: ChoiceChip(
                               label: Text(value['n']?.toString() ?? ''),
                               selected:
                                   (_filters[filter['key'].toString()] ?? '') ==
@@ -710,7 +711,7 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
                                     value['v']?.toString() ?? '';
                                 _load(1);
                               },
-                            ),
+                            )),
                         ],
                       ),
                 if (_loading) const LinearProgressIndicator(),
