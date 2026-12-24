@@ -178,10 +178,16 @@ void main() {
     video.ready(0);
     await tester.pumpAndSettle();
 
-    // Nothing else holds focus on entry, so the player claims it and
-    // must show the strong frame + hint (previously invisible).
-    expect(find.byKey(const ValueKey('tv-player-focus-frame')), findsOneWidget);
-    expect(find.text('播放器 · 确认键全屏'), findsOneWidget);
+    // Batch A: the explicit big play button owns entry focus, not
+    // the preview player (which no longer claims it on detail).
+    expect(
+      find.byKey(const ValueKey('tv-detail-play-button')),
+      findsOneWidget,
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'tv-detail-play',
+    );
 
     // Into the source tab, then walk down the whole list: every
     // focused card carries the strong ring and stays on screen.
