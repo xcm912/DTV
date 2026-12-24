@@ -143,15 +143,24 @@ void main() {
     await pumpDetail(tester);
     expect(_playFocused(), isTrue);
 
-    // Actions row: right walks 选集/换源/收藏, left walks back.
+    // Down from play lands on the secondary row first (选集),
+    // right walks 换源/收藏, up returns to play.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'tv-detail-episodes-btn',
+    );
     await _press(tester, LogicalKeyboardKey.arrowRight);
-    expect(find.text('选集'), findsWidgets);
-    expect(_playFocused(), isFalse);
-    await _press(tester, LogicalKeyboardKey.arrowLeft);
-    expect(_playFocused(), isTrue, reason: '主操作排左键应回大按钮');
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'tv-detail-sources-btn',
+    );
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(_playFocused(), isTrue, reason: '次级行上键应回大按钮');
 
-    // Down enters the episode row at the current episode; left
-    // walks sort/autoplay chips, then home to the play button.
+    // Down twice enters the episode row at the current episode;
+    // left walks sort/autoplay chips, then home to play.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(_playFocused(), isFalse);
     await _press(tester, LogicalKeyboardKey.arrowLeft);
@@ -159,7 +168,8 @@ void main() {
     await _press(tester, LogicalKeyboardKey.arrowLeft);
     expect(_playFocused(), isTrue, reason: '选集行左边缘应回大按钮');
 
-    // Down twice reaches the source row; left edge returns home.
+    // Down three times reaches the source row; left edge home.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(_playFocused(), isFalse);
@@ -168,6 +178,7 @@ void main() {
 
     // Media play key from inside the source row: straight to
     // fullscreen without hunting for the player focus.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.mediaPlayPause);
@@ -183,6 +194,7 @@ void main() {
     tester,
   ) async {
     await pumpDetail(tester);
+    await _press(tester, LogicalKeyboardKey.arrowDown); // secondary row
     await _press(tester, LogicalKeyboardKey.arrowDown); // episode row
     await _press(tester, LogicalKeyboardKey.arrowDown); // source row
     await _press(tester, LogicalKeyboardKey.arrowRight); // 源站2
