@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +12,7 @@ import '../models/movie.dart';
 import '../services/tvbox_service.dart';
 import '../services/catpaw_service.dart';
 import '../services/qr_input_service.dart';
+import '../services/windows_file_picker.dart';
 import '../widgets/qr_input_panel.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
@@ -110,8 +114,10 @@ class TvBoxSourcesPage extends ConsumerStatefulWidget {
 class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
   bool _saving = false;
   String? _error;
+  String? _progress;
 
   Future<void> _change(Future<void> Function() action) async {
+    if (_saving) return; //防重入：添加进行中忽略重复点击
     setState(() {
       _saving = true;
       _error = null;
@@ -121,38 +127,89 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
     } catch (error) {
       if (mounted) setState(() => _error = _message(error));
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _progress = null;
+        });
+      }
     }
   }
 
   Future<void> _import() => _change(() async {
-    final file = await openFile(
-      acceptedTypeGroups: const [
-        XTypeGroup(
-          label: 'TVBox Python',
-          extensions: ['py'],
-          uniformTypeIdentifiers: [
-            'public.python-script',
-            'public.source-code',
-            'public.plain-text',
-          ],
-          mimeTypes: [
-            'text/x-python',
-            'text/plain',
-            'application/octet-stream',
-          ],
-        ),
-      ],
-    );
-    if (file == null || !mounted) return;
-    final length = await file.length();
-    if (length == 0 || length > TvBoxService.maxScriptSize) {
-      throw const FormatException('请选择非空且不超过 2 MB 的 .py 文件');
+    // Windows: isolated STA subprocess dialog (see WindowsFilePicker);
+    // the in-process IFileDialog could hide behind the window or
+    // deadlock after repeated calls, freezing the app. Other
+    // platforms keep file_selector. Both paths multi-select so a
+    // batch of sources needs one dialog, not one per file.
+    final picked = <({String filename, List<int> bytes})>[];
+    if (Platform.isWindows) {
+      final paths = await WindowsFilePicker.pickFiles(
+        extensions: const ['py'],
+        title: '导入 TVBox Python 站源（可多选）',
+      );
+      if (paths == null || !mounted) return;
+      for (final path in paths) {
+        final file = File(path);
+        picked.add((
+          filename: path.split(RegExp(r'[/\\]')).last,
+          bytes: await file.readAsBytes(),
+        ));
+      }
+    } else {
+      final files = await openFiles(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'TVBox Python',
+            extensions: ['py'],
+            uniformTypeIdentifiers: [
+              'public.python-script',
+              'public.source-code',
+              'public.plain-text',
+            ],
+            mimeTypes: [
+              'text/x-python',
+              'text/plain',
+              'application/octet-stream',
+            ],
+          ),
+        ],
+      );
+      if (files.isEmpty || !mounted) return;
+      for (final file in files) {
+        picked.add((filename: file.name, bytes: await file.readAsBytes()));
+      }
     }
-    if (mounted) {
-      await ref
-          .read(tvBoxServiceProvider)
-          .add(file.name, await file.readAsBytes());
+    if (!mounted || picked.isEmpty) return;
+    final result = await ref
+        .read(tvBoxServiceProvider)
+        .addMany(
+          [
+            for (final entry in picked)
+              (
+                filename: entry.filename,
+                bytes: Uint8List.fromList(entry.bytes),
+              ),
+          ],
+          onProgress: (done, total) {
+            if (mounted) {
+              setState(() => _progress = '正在导入 $done/$total…');
+            }
+          },
+        );
+    if (!mounted) return;
+    if (result.errors.isNotEmpty) {
+      setState(
+        () => _error =
+            '已导入 ${result.added} 个，${result.errors.length} 个失败：\n${result.errors.join('\n')}',
+      );
+    } else if (result.added > 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('已导入 ${result.added} 个站源'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   });
 
@@ -380,7 +437,7 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
               FilledButton.icon(
                 onPressed: _saving || !TvBoxService.supported ? null : _import,
                 icon: const Icon(LucideIcons.plus),
-                label: const Text('导入 .py 文件'),
+                label: const Text('导入 .py 文件（可多选）'),
               ),
               OutlinedButton.icon(
                 onPressed: _saving || !TvBoxService.supported
@@ -392,6 +449,11 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
             ],
           ),
           if (_saving) const LinearProgressIndicator(),
+          if (_progress != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(_progress!),
+            ),
           if (_error != null)
             Text(
               _error!,
