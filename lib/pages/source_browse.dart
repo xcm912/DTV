@@ -8,6 +8,7 @@ import '../models/movie.dart';
 import '../models/site.dart';
 import '../services/cms_service.dart';
 import '../widgets/zen_ui.dart';
+import '../widgets/remote_action.dart';
 import 'video_detail.dart';
 
 class SourceBrowsePage extends ConsumerStatefulWidget {
@@ -149,13 +150,13 @@ class _SourceBrowsePageState extends ConsumerState<SourceBrowsePage> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              ChoiceChip(
+              TvFocusBorder(borderRadius: 20, child: ChoiceChip(
                 label: const Text('全部'),
                 selected: _categoryId == null,
                 onSelected: (_) => _selectCategory(null),
-              ),
+              )),
               for (final group in groups.entries)
-                ChoiceChip(
+                TvFocusBorder(borderRadius: 20, child: ChoiceChip(
                   label: Text(group.key.name),
                   selected: group.key == current?.key,
                   onSelected: (_) {
@@ -165,7 +166,7 @@ class _SourceBrowsePageState extends ConsumerState<SourceBrowsePage> {
                     final first = group.value.where((item) => !parentIds.contains(item.id)).firstOrNull;
                     _selectCategory(first?.id ?? group.key.id);
                   },
-                ),
+                )),
             ],
           ),
           if (current != null && current.value.isNotEmpty)
@@ -176,11 +177,11 @@ class _SourceBrowsePageState extends ConsumerState<SourceBrowsePage> {
                 runSpacing: 6,
                 children: [
                   for (final category in current.value)
-                    ChoiceChip(
+                    TvFocusBorder(borderRadius: 20, child: ChoiceChip(
                       label: Text(category.name),
                       selected: _categoryId == category.id,
                       onSelected: (_) => _selectCategory(category.id),
-                    ),
+                    )),
                 ],
               ),
             ),
