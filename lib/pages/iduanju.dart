@@ -21,6 +21,7 @@ import '../services/iduanju_device.dart';
 import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/remote_action.dart';
 import '../widgets/iduanju_video.dart';
 import 'play.dart';
 import 'iduanju_editor.dart';
@@ -896,23 +897,23 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
             if (!detail && _music && _musicSections.isNotEmpty)
               Wrap(spacing: 8, children: [
                 for (final section in _musicSections.entries)
-                  ChoiceChip(label: Text(section.value),
+                  TvFocusBorder(borderRadius: 20, child: ChoiceChip(label: Text(section.value),
                     selected: _musicSection == section.key && _keyword.isEmpty,
                     onSelected: (_) {
                       _musicSection = section.key;
                       _keyword = '';
                       _items = [];
                       _load();
-                    }),
+                    })),
               ]),
             if (!detail && _categories.isNotEmpty)
               SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
                 for (final category in [{'id':'','name':'推荐'},..._categories])
-                  Padding(padding: const EdgeInsets.only(right:8),child: ChoiceChip(
+                  Padding(padding: const EdgeInsets.only(right:8),child: TvFocusBorder(borderRadius: 20, child: ChoiceChip(
                     label:Text(idjText(category['name'])),
                     selected:_category == idjText(category['id']) && _keyword.isEmpty,
                     onSelected: (_) { _category = idjText(category['id']); _keyword = ''; _load(); },
-                  )),
+                  ))),
               ])),
             if (_busy) const LinearProgressIndicator(),
             if (_error != null) _ErrorRow(_error!,
