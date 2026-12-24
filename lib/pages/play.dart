@@ -7,6 +7,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/iduanju_video.dart';
 import '../widgets/video_player.dart';
+import '../widgets/remote_action.dart';
 import '../services/tvbox_service.dart';
 import '../services/live_playback_service.dart';
 
@@ -249,7 +250,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
         ],
       ),
     if (widget.episodeTitles.length > 1)
-      FilterChip(label: const Text('自动连播'), selected: _autoPlay,
-        onSelected: (value) => setState(() => _autoPlay = value)),
+      TvFocusBorder(borderRadius: 20, child: FilterChip(label: const Text('自动连播'), selected: _autoPlay,
+        onSelected: (value) => setState(() => _autoPlay = value))),
   ]);
 }
