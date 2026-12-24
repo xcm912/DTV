@@ -131,9 +131,24 @@ void main() {
     expect(find.text('收藏'), findsOneWidget);
     expect(find.textContaining('任意位置全屏'), findsOneWidget);
     expect(_playFocused(), isTrue, reason: '首焦大播放按钮');
+    // Preview is bigger and lowered, not hugging the top edge;
+    // source cards are single-row name + episode count.
+    final previewRect = tester.getRect(
+      find.byKey(const ValueKey('tv-detail-preview')),
+    );
+    expect(previewRect.width, greaterThanOrEqualTo(1280 * 0.39));
+    expect(previewRect.top, greaterThanOrEqualTo(110));
+    expect(find.textContaining('源站2  12 集'), findsOneWidget);
 
-    // Down to episode row (current episode), right to episode 2,
-    // confirm goes fullscreen playing episode 2.
+    // Down first lands on the secondary action row (选集/换源/收藏),
+    // down again on the episode row; right to episode 2, confirm
+    // goes fullscreen playing episode 2.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'tv-detail-episodes-btn',
+      reason: '播放按下应先到选集/换源/收藏行',
+    );
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowRight);
     await _press(tester, LogicalKeyboardKey.select);
@@ -149,7 +164,8 @@ void main() {
     expect(_playFocused(), isTrue, reason: '退全屏焦点回大按钮');
     expect(find.text('播放 第2集'), findsOneWidget);
 
-    // Down to episodes (remembered), down to sources, switch source.
+    // Down through secondary row and episodes to sources, switch.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowRight);
@@ -189,18 +205,18 @@ void main() {
     }
 
     for (final key in [
+      LogicalKeyboardKey.arrowDown, // secondary actions
       LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.arrowDown, // episodes
       LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.arrowDown, // sources
       LogicalKeyboardKey.arrowRight,
-      LogicalKeyboardKey.arrowDown,
-      LogicalKeyboardKey.arrowRight,
-      LogicalKeyboardKey.arrowDown,
-      LogicalKeyboardKey.arrowRight,
-      LogicalKeyboardKey.arrowDown,
-      LogicalKeyboardKey.arrowUp,
-      LogicalKeyboardKey.arrowUp,
-      LogicalKeyboardKey.arrowUp,
-      LogicalKeyboardKey.arrowUp,
+      LogicalKeyboardKey.arrowDown, // description
+      LogicalKeyboardKey.arrowUp, // sources
+      LogicalKeyboardKey.arrowUp, // episodes
+      LogicalKeyboardKey.arrowUp, // secondary actions
+      LogicalKeyboardKey.arrowUp, // play
+      LogicalKeyboardKey.arrowUp, // back
     ]) {
       await _press(tester, key);
       expect(focusInsidePreview(), isFalse, reason: '预览小窗不应获得焦点');
@@ -215,9 +231,9 @@ void main() {
 
   testWidgets('TV favorite toggles and description expands', (tester) async {
     await pumpDetail(tester);
+    await _press(tester, LogicalKeyboardKey.arrowDown); // secondary row
     await _press(tester, LogicalKeyboardKey.arrowRight);
-    await _press(tester, LogicalKeyboardKey.arrowRight);
-    await _press(tester, LogicalKeyboardKey.arrowRight);
+    await _press(tester, LogicalKeyboardKey.arrowRight); // 收藏
     await _press(tester, LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
     expect(find.text('已收藏'), findsOneWidget);
