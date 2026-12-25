@@ -16,6 +16,8 @@ import '../models/site.dart';
 import '../models/movie.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/remote_action.dart';
+import '../widgets/qr_input_panel.dart';
+import '../services/qr_input_service.dart';
 import '../providers/android_tv_provider.dart';
 import '../widgets/hiker_cover.dart';
 import '../providers/settings_provider.dart';
@@ -267,7 +269,24 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(horizontalPadding, 4, horizontalPadding, 0),
-              child: _buildSearchBar(theme),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  _buildSearchBar(theme),
+                  const SizedBox(height: 8),
+                  QrInputButton(
+                    title: '扫码搜索',
+                    label: '手机扫码输入关键词',
+                    fields: const [QrFormField(key: 'q', label: '搜索关键词', required: true)],
+                    onValues: (values) {
+                      final q = (values['q'] ?? '').trim();
+                      if (q.isEmpty) return;
+                      _controller.text = q;
+                      _handleSearch(q);
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
           // 搜索状态栏：显示总数和聚合开关

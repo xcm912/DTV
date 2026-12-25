@@ -424,6 +424,7 @@ class _SubscriptionManagePageState
     final horizontalPadding = isPC ? 48.0 : 24.0;
 
     return ZenScaffold(
+      tvFirstFocus: true,
       body: CustomScrollView(
         slivers: [
           ZenSliverAppBar(

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.29-blue" alt="Version 1.1.29">
+  <img src="https://img.shields.io/badge/version-1.1.30-blue" alt="Version 1.1.30">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -117,7 +117,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 遥控焦点/大按钮详情页 | ✅ 专属 | — | — | — |
 | 鼠标/触摸交互 | — | ✅ 触摸 | ✅ 触摸 | ✅ 鼠标+键盘 |
 | 播放内核 | ExoPlayer（默认）/ MPV | ExoPlayer（默认）/ MPV | 自动（默认）/ MPV / 系统 | MPV |
-| 手机扫码输入（订阅/py 源） | ✅ 显示二维码 | —（本机键盘） | —（本机键盘） | ✅ 显示二维码 |
+| 手机扫码输入（搜索/订阅/直播/增强源各输入处） | ✅ 显示二维码 | —（本机键盘） | —（本机键盘） | ✅ 显示二维码 |
 | TVBox py 源 | ✅ | ✅ | ✅ | ✅（多选批量导入） |
 | 猫爪 JS 源 | ✅ NodeMobile | ✅ NodeMobile | ✅ NodeMobile | ✅ Node.js |
 | 海阔规则 | ✅ QuickJS | ✅ QuickJS | ✅ WebKit 规则进程 | ✅ QuickJS |
@@ -270,7 +270,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.29**：TV 详情页去掉左侧长方形海报、预览恢复大尺寸且播放前显示 TMDB 海报占位，播放源/选集 chips 改浅色半透明小尺寸，分类筛选下拉菜单焦点框跟随遥控上下移动。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.30**：全站 TV 焦点审计修复（全局焦点蓝框兜底+各子页首焦），搜索/直播订阅/增强源各输入处支持手机扫码输入，关于 DTV 可检查更新并下载覆盖安装（代理优先），豆瓣分类并发竞速+缓存提速。
 
 ---
 

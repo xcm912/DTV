@@ -20,6 +20,8 @@ import '../services/iduanju_service.dart';
 import '../services/iduanju_device.dart';
 import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
+import '../widgets/qr_input_panel.dart';
+import '../services/qr_input_service.dart';
 import '../widgets/enhanced_source_ui.dart';
 import '../widgets/remote_action.dart';
 import '../widgets/iduanju_video.dart';
@@ -48,7 +50,8 @@ Future<String?> _input(BuildContext context, String title, {String? seed, bool m
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title),
-      content: TextFormField(
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      TextFormField(
         initialValue: seed,
         autofocus: true,
         minLines: multiline ? 4 : 1,
@@ -56,6 +59,13 @@ Future<String?> _input(BuildContext context, String title, {String? seed, bool m
         onChanged: (value) => text = value,
         decoration: InputDecoration(hintText: multiline ? '粘贴 .idjplugin JSON 或 M3U' : 'https://…'),
       ),
+      const SizedBox(height: 12),
+      QrInputButton(
+        title: '扫码填写$title',
+        fields: [QrFormField(key: 'text', label: title, required: true, maxLength: 65536)],
+        onValues: (values) => Navigator.pop(context, (values['text'] ?? '').trim()),
+      ),
+      ]),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
         FilledButton(onPressed: () => Navigator.pop(context, text.trim()), child: const Text('继续')),

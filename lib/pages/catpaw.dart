@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/catpaw_service.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/qr_input_panel.dart';
+import '../services/qr_input_service.dart';
 import 'tvbox.dart';
 
 class CatPawSourcesPage extends ConsumerStatefulWidget {
@@ -84,7 +86,8 @@ class _CatPawSourcesPageState extends ConsumerState<CatPawSourcesPage> {
         title: Text(configuration ? '源配置' : '重命名'),
         content: SizedBox(
           width: 520,
-          child: TextFormField(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextFormField(
             initialValue: text,
             minLines: configuration ? 6 : 1,
             maxLines: configuration ? 14 : 1,
@@ -96,6 +99,13 @@ class _CatPawSourcesPageState extends ConsumerState<CatPawSourcesPage> {
                   : null,
             ),
           ),
+          const SizedBox(height: 12),
+          QrInputButton(
+            title: configuration ? '扫码填写源配置' : '扫码填写名称',
+            fields: [QrFormField(key: 'text', label: configuration ? '源配置 JSON' : '名称', required: true, maxLength: configuration ? 65536 : 80)],
+            onValues: (values) => Navigator.pop(context, values['text'] ?? ''),
+          ),
+          ]),
         ),
         actions: [
           TextButton(

@@ -157,6 +157,7 @@ class _TmdbSettingsPageState extends ConsumerState<TmdbSettingsPage> {
     final theme = Theme.of(context);
 
     return ZenScaffold(
+      tvFirstFocus: true,
       body: CustomScrollView(
         slivers: [
           const ZenSliverAppBar(title: 'TMDB 设置', subtitle: '详情页背景大图与元数据'),

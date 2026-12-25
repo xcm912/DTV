@@ -15,6 +15,8 @@ import '../services/hiker_http.dart';
 import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/qr_input_panel.dart';
+import '../services/qr_input_service.dart';
 import 'play.dart';
 
 class WebSourcesPage extends ConsumerStatefulWidget {
@@ -100,6 +102,12 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
             decoration: const InputDecoration(labelText: '名称')),
           if (editAddress) TextFormField(initialValue: address, onChanged: (value) => address = value, keyboardType: TextInputType.url,
             decoration: const InputDecoration(labelText: '网页地址')),
+          const SizedBox(height: 12),
+          QrInputButton(
+            title: '扫码填写网页源',
+            fields: const [QrFormField(key: 'title', label: '名称'), QrFormField(key: 'address', label: '网页地址', required: true)],
+            onValues: (values) => Navigator.pop(context, (values['title'] ?? '', values['address'] ?? '')),
+          ),
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
@@ -123,8 +131,16 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('批量添加'),
-        content: TextField(onChanged: (value) => input = value, maxLines: 7,
-          decoration: const InputDecoration(hintText: '每行一个网址、名称|网址，或粘贴导出的清单')),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextField(onChanged: (value) => input = value, maxLines: 7,
+            decoration: const InputDecoration(hintText: '每行一个网址、名称|网址，或粘贴导出的清单')),
+          const SizedBox(height: 12),
+          QrInputButton(
+            title: '扫码批量添加',
+            fields: const [QrFormField(key: 'input', label: '网址清单（每行一个）', required: true, maxLength: 65536)],
+            onValues: (values) => Navigator.pop(context, values['input'] ?? ''),
+          ),
+        ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
           TextButton(onPressed: () => Navigator.pop(context, input), child: const Text('添加')),

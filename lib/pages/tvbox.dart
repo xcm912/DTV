@@ -367,12 +367,20 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('重命名站源'),
-        content: TextFormField(
-          initialValue: name,
-          autofocus: true,
-          maxLength: 80,
-          onChanged: (value) => name = value,
-        ),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextFormField(
+            initialValue: name,
+            autofocus: true,
+            maxLength: 80,
+            onChanged: (value) => name = value,
+          ),
+          const SizedBox(height: 12),
+          QrInputButton(
+            title: '扫码填写名称',
+            fields: const [QrFormField(key: 'name', label: '名称', required: true, maxLength: 80)],
+            onValues: (values) => Navigator.pop(context, values['name'] ?? ''),
+          ),
+        ]),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),

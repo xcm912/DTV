@@ -5,6 +5,8 @@ import '../services/config_service.dart';
 import '../models/site.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/edit_dialog.dart';
+import '../widgets/qr_input_panel.dart';
+import '../services/qr_input_service.dart';
 import 'source_browse.dart';
 
 class SourceManagePage extends ConsumerStatefulWidget {
@@ -76,6 +78,15 @@ class _SourceManagePageState extends ConsumerState<SourceManagePage> {
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
               ),
             ),
+            const SizedBox(height: 16),
+            QrInputButton(
+              title: '扫码填写视频源',
+              fields: const [QrFormField(key: 'name', label: '名称'), QrFormField(key: 'api', label: 'API 地址', required: true)],
+              onValues: (values) {
+                nameController.text = values['name'] ?? '';
+                apiController.text = values['api'] ?? '';
+              },
+            ),
           ],
         ),
         actions: [
@@ -114,6 +125,7 @@ class _SourceManagePageState extends ConsumerState<SourceManagePage> {
     final horizontalPadding = isPC ? 48.0 : 24.0;
 
     return ZenScaffold(
+      tvFirstFocus: true,
       body: CustomScrollView(
         slivers: [
           ZenSliverAppBar(

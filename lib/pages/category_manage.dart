@@ -5,6 +5,8 @@ import '../services/config_service.dart';
 import '../models/site.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/edit_dialog.dart';
+import '../widgets/qr_input_panel.dart';
+import '../services/qr_input_service.dart';
 
 class CategoryManagePage extends ConsumerStatefulWidget {
   const CategoryManagePage({super.key});
@@ -77,6 +79,15 @@ class _CategoryManagePageState extends ConsumerState<CategoryManagePage> {
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                 ),
               ),
+              const SizedBox(height: 16),
+              QrInputButton(
+                title: '扫码填写分类映射',
+                fields: const [QrFormField(key: 'name', label: '显示名称'), QrFormField(key: 'query', label: '查询关键词', required: true)],
+                onValues: (values) {
+                  nameController.text = values['name'] ?? '';
+                  queryController.text = values['query'] ?? '';
+                },
+              ),
             ],
           ),
           actions: [
@@ -118,6 +129,7 @@ class _CategoryManagePageState extends ConsumerState<CategoryManagePage> {
     final horizontalPadding = isPC ? 48.0 : 24.0;
 
     return ZenScaffold(
+      tvFirstFocus: true,
       body: CustomScrollView(
         slivers: [
           ZenSliverAppBar(

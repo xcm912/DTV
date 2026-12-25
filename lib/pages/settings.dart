@@ -927,6 +927,7 @@ class TeenageModeSettingsPage extends ConsumerWidget {
     final isTeenageMode = ref.watch(teenageModeProvider);
 
     return ZenScaffold(
+      tvFirstFocus: true,
       body: CustomScrollView(
         slivers: [
           const ZenSliverAppBar(
@@ -1181,6 +1182,7 @@ class AdBlockSettingsPage extends ConsumerWidget {
     final theme = Theme.of(context);
 
     return ZenScaffold(
+      tvFirstFocus: true,
       body: CustomScrollView(
         slivers: [
           const ZenSliverAppBar(

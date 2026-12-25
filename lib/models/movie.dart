@@ -17,6 +17,16 @@ class DoubanSubject {
     this.description,
   });
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'rate': rate,
+        'cover': cover,
+        'url': url,
+        'year': year,
+        'description': description,
+      };
+
   factory DoubanSubject.fromJson(Map<String, dynamic> json) {
     final picture = json['pic'];
     final rating = json['rating'];

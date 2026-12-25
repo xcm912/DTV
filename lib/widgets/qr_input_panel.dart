@@ -155,3 +155,76 @@ class _QrInputPanelState extends ConsumerState<QrInputPanel> {
     );
   }
 }
+
+/// Whether QR phone-input should be offered on this device (TV remote
+/// or desktop; hidden on phones that already have a keyboard).
+bool qrInputEnabled(BuildContext context, WidgetRef ref) {
+  final platform = Theme.of(context).platform;
+  if (platform == TargetPlatform.windows ||
+      platform == TargetPlatform.macOS ||
+      platform == TargetPlatform.linux) {
+    return true;
+  }
+  return isTvMode(context, ref.read(androidTvProvider).value ?? false);
+}
+
+/// Generic "手机扫码输入" button: opens a dialog with a QR code; the
+/// phone form submission delivers values to [onValues]. Reused by
+/// search, live subscription and every enhanced-source input dialog
+/// so each call site only declares its fields. Hidden off TV/desktop.
+class QrInputButton extends ConsumerWidget {
+  const QrInputButton({
+    super.key,
+    required this.title,
+    required this.fields,
+    required this.onValues,
+    this.label = '手机扫码输入',
+  });
+
+  final String title;
+  final List<QrFormField> fields;
+  final void Function(Map<String, String> values) onValues;
+  final String label;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(androidTvProvider);
+    if (!qrInputEnabled(context, ref)) return const SizedBox.shrink();
+    return OutlinedButton.icon(
+      icon: const Icon(Icons.qr_code_2, size: 18),
+      label: Text(label),
+      onPressed: () => showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              QrInputPanel(
+                title: title,
+                fields: fields,
+                size: 180,
+                onSubmit: (values) async {
+                  onValues(values);
+                  Future<void>.delayed(const Duration(milliseconds: 400), () {
+                    if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  });
+                  return null;
+                },
+                onSuccess: () {},
+              ),
+              const SizedBox(height: 8),
+              const Text('用手机扫码填写，提交后这里自动生效（同一局域网）'),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

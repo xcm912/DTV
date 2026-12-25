@@ -91,7 +91,7 @@ class SourcePageShell extends StatelessWidget {
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxWidth),
-              child: body,
+              child: TvFirstFocus(child: body),
             ),
           ),
         ),
