@@ -213,13 +213,13 @@ class _SourceBrowsePageState extends ConsumerState<SourceBrowsePage> {
   }
 
   void _openVideo(VideoDetail video) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => VideoDetailPage(
-        subject: _subject(video),
-        searchResults: [video],
-        preferredSource: video,
-      ),
-    ));
+    openVideoDetailPage(
+      context,
+      ref,
+      subject: _subject(video),
+      searchResults: [video],
+      preferredSource: video,
+    );
   }
 
   DoubanSubject _subject(VideoDetail video) => DoubanSubject(
