@@ -1,6 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -16,6 +16,7 @@ import '../widgets/zen_ui.dart';
 import '../widgets/enhanced_source_ui.dart';
 import '../providers/android_tv_provider.dart';
 import '../widgets/qr_input_panel.dart';
+import '../widgets/tv_file_import.dart';
 import '../widgets/remote_action.dart';
 import '../services/qr_input_service.dart';
 import 'play.dart';
@@ -100,31 +101,20 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
   }
 
   Future<void> _importFile() => _change((service) async {
-    final file = await openFile(
-      acceptedTypeGroups: const [
-        XTypeGroup(
-          label: '海阔规则',
-          extensions: ['json', 'txt', 'rule', 'hiker'],
-          uniformTypeIdentifiers: [
-            'public.json',
-            'public.plain-text',
-            'public.data',
-          ],
-          mimeTypes: [
-            'application/json',
-            'text/plain',
-            'application/octet-stream',
-          ],
-        ),
-      ],
+    final files = await pickImportFiles(
+      context,
+      ref,
+      extensions: const ['json', 'txt', 'rule', 'hiker'],
+      maxBytes: HikerRuleImport.maxBytes,
+      title: '导入海阔规则',
     );
-    if (file == null) return null;
-    final length = await file.length();
-    if (length == 0 || length > HikerRuleImport.maxBytes) {
+    if (files.isEmpty) return null;
+    final file = files.first;
+    if (file.bytes.isEmpty) {
       throw const FormatException('请选择非空且不超过 8 MB 的规则文件');
     }
     return _imported(
-      await service.importText(await file.readAsString(), local: true),
+      await service.importText(utf8.decode(file.bytes), local: true),
     );
   });
 
