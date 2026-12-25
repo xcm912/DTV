@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.30-blue" alt="Version 1.1.30">
+  <img src="https://img.shields.io/badge/version-1.1.31-blue" alt="Version 1.1.31">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -270,7 +270,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.30**：全站 TV 焦点审计修复（全局焦点蓝框兜底+各子页首焦），搜索/直播订阅/增强源各输入处支持手机扫码输入，关于 DTV 可检查更新并下载覆盖安装（代理优先），豆瓣分类并发竞速+缓存提速。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.31**：TV 焦点框克制化（兜底只补无自身样式控件、2px 细框，+ 号/搜索框不再套粗蓝圈），搜索页进页不弹键盘、确认才编辑、下键直达扫码按钮，遥控可逃出任意文本框、各页首焦不再落文本框。
 
 ---
 
