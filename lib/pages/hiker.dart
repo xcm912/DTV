@@ -14,6 +14,8 @@ import '../widgets/hiker_cover.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/qr_input_panel.dart';
+import '../services/qr_input_service.dart';
 import 'play.dart';
 
 Future<void> _openHiker(BuildContext context, Widget page) =>
@@ -286,7 +288,8 @@ class _HikerImportDialogState extends State<_HikerImportDialog> {
     title: Text(widget.address ? '规则地址' : '口令导入'),
     content: SizedBox(
       width: 440,
-      child: TextField(
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      TextField(
         controller: _controller,
         autofocus: true,
         minLines: widget.address ? 1 : 3,
@@ -297,6 +300,16 @@ class _HikerImportDialogState extends State<_HikerImportDialog> {
           border: const OutlineInputBorder(),
         ),
       ),
+      const SizedBox(height: 12),
+      QrInputButton(
+        title: widget.address ? '扫码填写规则地址' : '扫码填写口令',
+        fields: [QrFormField(key: 'text', label: widget.address ? '规则地址' : '口令/分享文本', required: true, maxLength: 65536)],
+        onValues: (values) {
+          _controller.text = values['text'] ?? '';
+          _submit();
+        },
+      ),
+      ]),
     ),
     actions: [
       TextButton(
