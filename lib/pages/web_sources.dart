@@ -32,11 +32,16 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
   WebSourceService get _service => ref.read(webSourceServiceProvider);
   bool _busy = false;
 
-  Future<void> _change(Future<void> Function() action) async {
+  Future<void> _change(Future<void> Function() action,
+      {String? success}) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
       await action();
+      if (success != null && mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(success)));
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -127,7 +132,7 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
       } else {
         await _service.update(source, title: selection.$1, url: editAddress ? selection.$2 : null);
       }
-    });
+    }, success: source == null ? '网页源已添加' : '网页源已保存');
   }
 
   Future<void> _batch() async {
