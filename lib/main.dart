@@ -16,6 +16,10 @@ import 'pages/live.dart';
 import 'pages/play.dart';
 import 'pages/settings.dart';
 import 'pages/search.dart';
+import 'pages/tvbox.dart';
+import 'pages/catpaw.dart';
+import 'pages/web_sources.dart';
+import 'pages/hiker.dart';
 import 'providers/settings_provider.dart';
 import 'providers/android_tv_provider.dart';
 import 'services/ad_block_service.dart';
@@ -469,6 +473,38 @@ final _router = GoRouter(
           pageBuilder: (context, state) => _buildPageWithPlatformTransition(
             state,
             const LivePage(),
+          ),
+        ),
+        // Enhanced-source entries: the TV sidebar shows each category
+        // under 直播 once the user has added (enabled) sources of that
+        // kind. Tapping an entry opens that category's source list
+        // first (pick which source to enter), never a source directly.
+        GoRoute(
+          path: '/sources/tvbox',
+          pageBuilder: (context, state) => _buildPageWithPlatformTransition(
+            state,
+            const TvBoxSourcesPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/sources/catpaw',
+          pageBuilder: (context, state) => _buildPageWithPlatformTransition(
+            state,
+            const CatPawSourcesPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/sources/web',
+          pageBuilder: (context, state) => _buildPageWithPlatformTransition(
+            state,
+            const WebSourcesPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/sources/hiker',
+          pageBuilder: (context, state) => _buildPageWithPlatformTransition(
+            state,
+            const HikerSourcesPage(),
           ),
         ),
         GoRoute(
