@@ -179,18 +179,21 @@ class QrInputButton extends ConsumerWidget {
     required this.fields,
     required this.onValues,
     this.label = '手机扫码输入',
+    this.focusNode,
   });
 
   final String title;
   final List<QrFormField> fields;
   final void Function(Map<String, String> values) onValues;
   final String label;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(androidTvProvider);
     if (!qrInputEnabled(context, ref)) return const SizedBox.shrink();
     return OutlinedButton.icon(
+      focusNode: focusNode,
       icon: const Icon(Icons.qr_code_2, size: 18),
       label: Text(label),
       onPressed: () => showDialog<void>(
