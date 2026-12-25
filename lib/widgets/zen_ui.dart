@@ -12,6 +12,9 @@ class ZenScaffold extends StatelessWidget {
   final Widget? bottomNavigationBar;
   final bool extendBodyBehindAppBar;
   final Color? backgroundColor;
+  /// Pushed pages claim an explicit TV first focus; shell tabs leave
+  /// focus on the sidebar.
+  final bool tvFirstFocus;
 
   const ZenScaffold({
     super.key,
@@ -20,6 +23,7 @@ class ZenScaffold extends StatelessWidget {
     this.bottomNavigationBar,
     this.extendBodyBehindAppBar = false,
     this.backgroundColor,
+    this.tvFirstFocus = false,
   });
 
   @override
@@ -28,7 +32,7 @@ class ZenScaffold extends StatelessWidget {
     return Scaffold(
       backgroundColor: backgroundColor ?? theme.scaffoldBackgroundColor,
       appBar: appBar,
-      body: body,
+      body: tvFirstFocus ? TvFirstFocus(child: body) : body,
       bottomNavigationBar: bottomNavigationBar,
       extendBodyBehindAppBar: extendBodyBehindAppBar,
     );
