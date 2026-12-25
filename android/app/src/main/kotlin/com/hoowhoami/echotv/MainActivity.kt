@@ -7,7 +7,10 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
+import android.Manifest
 import android.content.pm.PackageManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import android.media.AudioManager
 import android.os.Bundle
 import android.content.res.Configuration
@@ -194,6 +197,28 @@ class MainActivity : FlutterActivity() {
                             }.onSuccess { result.success(true) }
                                 .onFailure { result.error("install_failed", it.message, null) }
                         }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        // TV in-app file browser storage permission (older Android TV).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dtv/file_import")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "requestStoragePermission" -> {
+                        val granted = Build.VERSION.SDK_INT > 32 ||
+                            ContextCompat.checkSelfPermission(
+                                this, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                                PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            runCatching {
+                                ActivityCompat.requestPermissions(
+                                    this,
+                                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+                                    4107)
+                            }
+                        }
+                        result.success(granted)
                     }
                     else -> result.notImplemented()
                 }
