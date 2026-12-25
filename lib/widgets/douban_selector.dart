@@ -40,7 +40,10 @@ class DoubanSelector extends ConsumerWidget {
         screenWidth > 800 ||
         isTvMode(context, ref.watch(androidTvProvider).value ?? false);
 
-    return isPC ? _buildPCLayout(context) : _buildMobileLayout(context);
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    return isPC
+        ? _buildPCLayout(context, isTv: isTv)
+        : _buildMobileLayout(context);
   }
 
   Widget _primaryRow({required double spacing}) {
@@ -67,7 +70,7 @@ class DoubanSelector extends ConsumerWidget {
   }
 
   // --- PC/TV：主分类行 + 四个下拉筛选，始终可见 ---
-  Widget _buildPCLayout(BuildContext context) {
+  Widget _buildPCLayout(BuildContext context, {required bool isTv}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -77,14 +80,18 @@ class DoubanSelector extends ConsumerWidget {
           spacing: 12,
           runSpacing: 12,
           children: _categories()
-              .map((cat) => _buildPCMenuButton(context, cat))
+              .map((cat) => _buildPCMenuButton(context, cat, isTv: isTv))
               .toList(),
         ),
       ],
     );
   }
 
-  Widget _buildPCMenuButton(BuildContext context, _Category cat) {
+  Widget _buildPCMenuButton(
+    BuildContext context,
+    _Category cat, {
+    required bool isTv,
+  }) {
     final currentVal = multiSelections[cat.key] ?? cat.defaultValue;
     final currentLabel = cat.options
         .firstWhere((o) => o.value == currentVal)
@@ -92,82 +99,97 @@ class DoubanSelector extends ConsumerWidget {
     final isDefault = currentVal == cat.defaultValue;
     final theme = Theme.of(context);
 
+    if (isTv) {
+      // TV: PopupMenuItem highlight relies on theme focusColor,
+      // which is transparent on TV, so D-pad movement showed no
+      // visible focus (Jason真机反馈). Use a custom menu whose
+      // items are RemoteActions with the blue focus ring.
+      return _TvFilterMenuButton(
+        label: isDefault ? cat.label : '${cat.label} · $currentLabel',
+        isDefault: isDefault,
+        options: cat.options,
+        currentValue: currentVal,
+        onSelected: (val) =>
+            onMultiLevelChange({...multiSelections, cat.key: val}),
+      );
+    }
+
     return TvFocusBorder(
       borderRadius: 10,
       child: PopupMenuButton<String>(
-      tooltip: '',
-      offset: const Offset(0, 42),
-      surfaceTintColor: Colors.transparent,
-      elevation: 12,
-      constraints: const BoxConstraints(maxHeight: 420),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      onSelected: (val) =>
-          onMultiLevelChange({...multiSelections, cat.key: val}),
-      itemBuilder: (context) => cat.options
-          .map(
-            (opt) => PopupMenuItem(
-              value: opt.value,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      opt.label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: opt.value == currentVal
-                            ? FontWeight.bold
-                            : FontWeight.normal,
+        tooltip: '',
+        offset: const Offset(0, 42),
+        surfaceTintColor: Colors.transparent,
+        elevation: 12,
+        constraints: const BoxConstraints(maxHeight: 420),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        onSelected: (val) =>
+            onMultiLevelChange({...multiSelections, cat.key: val}),
+        itemBuilder: (context) => cat.options
+            .map(
+              (opt) => PopupMenuItem(
+                value: opt.value,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        opt.label,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: opt.value == currentVal
+                              ? FontWeight.bold
+                              : FontWeight.normal,
+                        ),
                       ),
                     ),
-                  ),
-                  if (opt.value == currentVal)
-                    Icon(
-                      LucideIcons.check,
-                      size: 14,
-                      color: theme.colorScheme.primary,
-                    ),
-                ],
+                    if (opt.value == currentVal)
+                      Icon(
+                        LucideIcons.check,
+                        size: 14,
+                        color: theme.colorScheme.primary,
+                      ),
+                  ],
+                ),
               ),
-            ),
-          )
-          .toList(),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: isDefault
-              ? theme.colorScheme.onSurface.withValues(alpha: 0.05)
-              : theme.colorScheme.primary.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
+            )
+            .toList(),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
             color: isDefault
-                ? Colors.transparent
-                : theme.colorScheme.primary.withValues(alpha: 0.2),
+                ? theme.colorScheme.onSurface.withValues(alpha: 0.05)
+                : theme.colorScheme.primary.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isDefault
+                  ? Colors.transparent
+                  : theme.colorScheme.primary.withValues(alpha: 0.2),
+            ),
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              isDefault ? cat.label : '${cat.label} · $currentLabel',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isDefault ? FontWeight.normal : FontWeight.bold,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                isDefault ? cat.label : '${cat.label} · $currentLabel',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: isDefault ? FontWeight.normal : FontWeight.bold,
+                  color: isDefault
+                      ? theme.colorScheme.secondary
+                      : theme.colorScheme.primary,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                LucideIcons.chevronDown,
+                size: 14,
                 color: isDefault
                     ? theme.colorScheme.secondary
                     : theme.colorScheme.primary,
               ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              LucideIcons.chevronDown,
-              size: 14,
-              color: isDefault
-                  ? theme.colorScheme.secondary
-                  : theme.colorScheme.primary,
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -289,6 +311,206 @@ class DoubanSelector extends ConsumerWidget {
         ],
       ),
     ];
+  }
+}
+
+class _TvFilterMenuButton extends StatefulWidget {
+  final String label;
+  final bool isDefault;
+  final List<_Option> options;
+  final String currentValue;
+  final ValueChanged<String> onSelected;
+
+  const _TvFilterMenuButton({
+    required this.label,
+    required this.isDefault,
+    required this.options,
+    required this.currentValue,
+    required this.onSelected,
+  });
+
+  @override
+  State<_TvFilterMenuButton> createState() => _TvFilterMenuButtonState();
+}
+
+class _TvFilterMenuButtonState extends State<_TvFilterMenuButton> {
+  final _focusNode = FocusNode(debugLabel: 'douban-filter-button');
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openMenu() async {
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => _TvFilterMenuDialog(
+        options: widget.options,
+        currentValue: widget.currentValue,
+      ),
+    );
+    if (!mounted) return;
+    if (selected != null) widget.onSelected(selected);
+    // Focus returns to the filter button either way (select/back).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return RemoteAction(
+      focusNode: _focusNode,
+      onActivate: _openMenu,
+      child: GestureDetector(
+        onTap: _openMenu,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: widget.isDefault
+                ? theme.colorScheme.onSurface.withValues(alpha: 0.05)
+                : theme.colorScheme.primary.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: widget.isDefault
+                  ? Colors.transparent
+                  : theme.colorScheme.primary.withValues(alpha: 0.2),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                widget.label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: widget.isDefault
+                      ? FontWeight.normal
+                      : FontWeight.bold,
+                  color: widget.isDefault
+                      ? theme.colorScheme.secondary
+                      : theme.colorScheme.primary,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                LucideIcons.chevronDown,
+                size: 14,
+                color: widget.isDefault
+                    ? theme.colorScheme.secondary
+                    : theme.colorScheme.primary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// TV filter menu: every option is a RemoteAction, so the blue
+/// focus ring visibly follows the D-pad. Opens focused on the
+/// current value; confirm selects, back closes.
+class _TvFilterMenuDialog extends StatefulWidget {
+  final List<_Option> options;
+  final String currentValue;
+
+  const _TvFilterMenuDialog({
+    required this.options,
+    required this.currentValue,
+  });
+
+  @override
+  State<_TvFilterMenuDialog> createState() => _TvFilterMenuDialogState();
+}
+
+class _TvFilterMenuDialogState extends State<_TvFilterMenuDialog> {
+  late final List<FocusNode> _nodes = [
+    for (final opt in widget.options)
+      FocusNode(debugLabel: 'tv-filter-option-${opt.value}'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    // Autofocus alone does not reliably claim focus inside a fresh
+    // dialog route on TV boxes; request it explicitly so the ring
+    // starts on the current value and follows the D-pad from there.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final index = widget.options.indexWhere(
+        (o) => o.value == widget.currentValue,
+      );
+      if (index >= 0) _nodes[index].requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final node in _nodes) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final options = widget.options;
+    final currentValue = widget.currentValue;
+    final theme = Theme.of(context);
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360, maxHeight: 460),
+        child: TvFocusTraversalGroup(
+          child: ListView.builder(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            itemCount: options.length,
+            itemBuilder: (context, index) {
+              final opt = options[index];
+              final isCurrent = opt.value == currentValue;
+              return RemoteAction(
+                key: ValueKey('tv-filter-option-${opt.value}'),
+                focusNode: _nodes[index],
+                onActivate: () => Navigator.of(context).pop(opt.value),
+                child: GestureDetector(
+                  onTap: () => Navigator.of(context).pop(opt.value),
+                  child: Container(
+                    height: 48,
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            opt.label,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: isCurrent
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                        if (isCurrent)
+                          Icon(
+                            LucideIcons.check,
+                            size: 18,
+                            color: theme.colorScheme.primary,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 }
 
