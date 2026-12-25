@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/android_tv_provider.dart';
+import 'remote_action.dart';
 
 /// A shared edit dialog component used for both adding and editing items.
 class EditDialog extends ConsumerStatefulWidget {
@@ -44,9 +45,16 @@ class _EditDialogState extends ConsumerState<EditDialog> {
         if (!isTvMode(context, ref.read(androidTvProvider).value ?? false)) {
           return;
         }
-        final first = _scope.traversalDescendants
-            .where((node) => node is! FocusScopeNode && node.canRequestFocus)
-            .firstOrNull;
+        // Prefer a non-text control (QR input button / actions):
+        // claiming a text field pops the system keyboard on dialog
+        // open and traps D-pad up/down, making the QR button below
+        // the field unreachable.
+        final candidates = _scope.traversalDescendants.where(
+          (node) => node is! FocusScopeNode && node.canRequestFocus,
+        );
+        final first =
+            candidates.where((node) => !isTextInputFocusNode(node)).firstOrNull ??
+            candidates.firstOrNull;
         first?.requestFocus();
       });
     });
