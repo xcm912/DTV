@@ -6,9 +6,9 @@ part of 'video_detail.dart';
 /// existing play / switch-source / favorite callbacks — no business
 /// logic is duplicated here.
 ///
-/// Clean layout after Jason's reference screenshot: big poster on
-/// the left, title/meta/actions on the right, source chips above
-/// episode chips. Focus model: five explicit zones (back / action
+/// Clean layout: title/meta/actions on the left, big ambient
+/// preview on the right (TMDB art until the video starts), source
+/// chips above episode chips. Focus model: five explicit zones (back / action
 /// row / sources / episodes / description) matching the visual
 /// rows. Up/down moves between zones with
 /// per-zone memory, left/right moves inside a zone, left at a
@@ -233,12 +233,14 @@ extension _TvDetailLayout on _VideoDetailPageState {
         : viewport.width >= 1100
         ? 48.0
         : 32.0;
-    final previewWidth = math.min(viewport.width * 0.30, 560.0);
-    // Preview aligns with the top of the info column; the poster
-    // on the left carries the visual weight now.
-    final previewTopInset = 8.0;
-    final posterHeight = (viewport.height * 0.44).clamp(220.0, 460.0);
-    final posterWidth = posterHeight * 2 / 3;
+    // No left poster (Jason真机反馈): the preview goes back to
+    // the bigger size and sits lower, clear of the top edge.
+    final previewWidth = math.min(viewport.width * 0.40, 680.0);
+    final previewTopInset = viewport.height >= 1000
+        ? 96.0
+        : viewport.height >= 700
+        ? 64.0
+        : 40.0;
     final previewHeight = previewWidth * 9 / 16;
     final rate = _fullSubject?.rate ?? widget.subject.rate;
     final group = _selectedLine;
@@ -290,8 +292,6 @@ extension _TvDetailLayout on _VideoDetailPageState {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _buildTvPoster(posterWidth, posterHeight),
-                    const SizedBox(width: 28),
                     Expanded(
                       child: _buildTvInfoColumn(
                         theme,
@@ -340,26 +340,6 @@ extension _TvDetailLayout on _VideoDetailPageState {
         child: CoverImage(
           imageUrl: widget.subject.cover,
           aspectRatio: 16 / 9,
-          errorWidget: const ColoredBox(color: Color(0xFF141A26)),
-          placeholder: const ColoredBox(color: Color(0xFF141A26)),
-        ),
-      ),
-    );
-  }
-
-  /// Big poster on the left, like the reference layout. Ambient:
-  /// never a focus target.
-  Widget _buildTvPoster(double width, double height) {
-    return SizedBox(
-      key: const ValueKey('tv-detail-poster'),
-      width: width,
-      height: height,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: CoverImage(
-          imageUrl: widget.subject.cover,
-          aspectRatio: 2 / 3,
-          fit: BoxFit.cover,
           errorWidget: const ColoredBox(color: Color(0xFF141A26)),
           placeholder: const ColoredBox(color: Color(0xFF141A26)),
         ),
@@ -484,8 +464,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
       child: GestureDetector(
         onTap: onActivate,
         child: Container(
-          height: 60,
-          padding: const EdgeInsets.symmetric(horizontal: 24),
+          height: 52,
+          padding: const EdgeInsets.symmetric(horizontal: 18),
           decoration: BoxDecoration(
             color: selected
                 ? const Color(0xFF24365C)
@@ -500,12 +480,12 @@ extension _TvDetailLayout on _VideoDetailPageState {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 24, color: Colors.white),
+              Icon(icon, size: 20, color: Colors.white),
               const SizedBox(width: 10),
               Text(
                 label,
                 style: const TextStyle(
-                  fontSize: 19,
+                  fontSize: 17,
                   fontWeight: FontWeight.w600,
                   color: Colors.white,
                 ),
@@ -542,6 +522,45 @@ extension _TvDetailLayout on _VideoDetailPageState {
                       tvPreview: true,
                     ),
                   ),
+                  // Until the preview video actually starts, show
+                  // TMDB art in its place (fallback: subject cover)
+                  // instead of a black box.
+                  if (_videoSize == null)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: _tmdbBackdropUrl != null
+                            ? Image.network(
+                                _tmdbBackdropUrl!,
+                                key: const ValueKey(
+                                  'tv-detail-preview-placeholder',
+                                ),
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => CoverImage(
+                                  imageUrl: widget.subject.cover,
+                                  aspectRatio: 16 / 9,
+                                  errorWidget: const ColoredBox(
+                                    color: Color(0xFF141A26),
+                                  ),
+                                  placeholder: const ColoredBox(
+                                    color: Color(0xFF141A26),
+                                  ),
+                                ),
+                              )
+                            : CoverImage(
+                                key: const ValueKey(
+                                  'tv-detail-preview-placeholder',
+                                ),
+                                imageUrl: widget.subject.cover,
+                                aspectRatio: 16 / 9,
+                                errorWidget: const ColoredBox(
+                                  color: Color(0xFF141A26),
+                                ),
+                                placeholder: const ColoredBox(
+                                  color: Color(0xFF141A26),
+                                ),
+                              ),
+                      ),
+                    ),
                   Positioned(
                     left: 10,
                     bottom: 10,
@@ -622,7 +641,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
           )
         else
           SizedBox(
-            height: 44,
+            height: 38,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: group.urls.length + 2,
@@ -654,30 +673,46 @@ extension _TvDetailLayout on _VideoDetailPageState {
                   child: GestureDetector(
                     onTap: () => _tvPlayEpisode(index),
                     child: Container(
-                      height: 44,
-                      constraints: const BoxConstraints(minWidth: 88),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      height: 38,
+                      constraints: const BoxConstraints(minWidth: 72),
+                      padding: const EdgeInsets.symmetric(horizontal: 11),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: isCurrent
-                            ? const Color(0xFF24365C)
-                            : const Color(0xFF1A2130),
-                        borderRadius: BorderRadius.circular(12),
+                        // Light translucent like the 简介/收藏/换源
+                        // buttons: deep-blue fill hid the backdrop.
+                        color: Colors.white.withValues(
+                          alpha: isCurrent ? 0.24 : 0.13,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
                         border: Border.all(
                           color: isCurrent
                               ? RemoteAction.focusBorderColor
-                              : const Color(0xFF2B3548),
+                              : Colors.white.withValues(alpha: 0.28),
+                          width: isCurrent ? 1.6 : 1,
                         ),
                       ),
-                      child: Text(
-                        group.titles[index],
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: isCurrent
-                              ? FontWeight.bold
-                              : FontWeight.normal,
-                          color: Colors.white,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isCurrent) ...[
+                            const Icon(
+                              LucideIcons.check,
+                              size: 15,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          Text(
+                            group.titles[index],
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: isCurrent
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -701,17 +736,35 @@ extension _TvDetailLayout on _VideoDetailPageState {
       child: GestureDetector(
         onTap: onActivate,
         child: Container(
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF24365C) : const Color(0xFF161D2A),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFF28334A)),
+            color: Colors.white.withValues(alpha: selected ? 0.24 : 0.13),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected
+                  ? RemoteAction.focusBorderColor
+                  : Colors.white.withValues(alpha: 0.28),
+              width: selected ? 1.6 : 1,
+            ),
           ),
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 18, color: Color(0xFFC9D1DE)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (selected) ...[
+                const Icon(LucideIcons.check, size: 15, color: Colors.white),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                  color: Colors.white,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -743,7 +796,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
           )
         else
           SizedBox(
-            height: 44,
+            height: 38,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: prefixCount + sources.length,
@@ -803,20 +856,21 @@ extension _TvDetailLayout on _VideoDetailPageState {
                       // episode count on one line (Jason真机反馈),
                       // so more sources fit on screen.
                       constraints: const BoxConstraints(
-                        minWidth: 150,
-                        maxWidth: 260,
+                        minWidth: 120,
+                        maxWidth: 230,
                       ),
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      height: 38,
+                      padding: const EdgeInsets.symmetric(horizontal: 11),
                       decoration: BoxDecoration(
-                        color: isCurrent
-                            ? const Color(0xFF1D2C4A)
-                            : const Color(0xFF161D2A),
-                        borderRadius: BorderRadius.circular(12),
+                        color: Colors.white.withValues(
+                          alpha: isCurrent ? 0.24 : 0.13,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
                         border: Border.all(
                           color: isCurrent
                               ? RemoteAction.focusBorderColor
-                              : const Color(0xFF28334A),
+                              : Colors.white.withValues(alpha: 0.28),
+                          width: isCurrent ? 1.6 : 1,
                         ),
                       ),
                       // Center with widthFactor keeps the card
@@ -831,7 +885,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 17,
+                            fontSize: 15,
                             fontWeight: isCurrent
                                 ? FontWeight.w800
                                 : FontWeight.w600,
