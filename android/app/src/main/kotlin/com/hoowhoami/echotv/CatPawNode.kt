@@ -21,13 +21,14 @@ object CatPawNode {
             synchronized(this) {
                 if (!started) {
                     try {
+                        System.loadLibrary("c++_shared")
                         System.loadLibrary("node")
                         System.loadLibrary("dtv_catpaw_node")
                         started = true
                         Thread(null, { startNode(args.toTypedArray()) }, "DTV-CatPaw-Node", 8L * 1024 * 1024).start()
                     } catch (error: Throwable) {
                         started = false
-                        result.error("runtime", "Node.js 运行库未打包：${error.message}", null)
+                        result.error("runtime", "猫爪 JS 运行库加载失败，请更新 DTV 到最新版后重试", null)
                         return@setMethodCallHandler
                     }
                 }
