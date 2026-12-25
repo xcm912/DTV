@@ -18,6 +18,7 @@ import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/remote_action.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/friendly_error.dart';
 import '../widgets/tv_file_import.dart';
 import 'hiker.dart';
 import 'iduanju.dart';
@@ -561,6 +562,7 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
   String? _category;
   String _search = '';
   String? _error;
+  String? _emptyMessage;
   int _page = 1;
   bool _hasMore = false;
   bool _loading = true;
@@ -614,6 +616,11 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
       }
       if (!mounted || request != _request) return;
       final items = service.videos(source, data);
+      _emptyMessage = items.isEmpty
+          ? (data['msg']?.toString().trim().isNotEmpty == true
+              ? data['msg'].toString().trim()
+              : null)
+          : null;
       final count = int.tryParse(data['pagecount']?.toString() ?? '');
       setState(() {
         _videos = recommended && items.isEmpty && _home != null
@@ -738,12 +745,17 @@ class _TvBoxBrowsePageState extends ConsumerState<TvBoxBrowsePage> {
                 if (!_loading && _error == null && _videos.isEmpty)
                   ListTile(
                     title: Text(
-                      widget.catPaw &&
-                              _category == null &&
-                              _search.isEmpty &&
-                              categories.isNotEmpty
-                          ? '请选择分类或搜索'
-                          : '此页面没有资源',
+                      _emptyMessage ??
+                          (widget.catPaw &&
+                                  _category == null &&
+                                  _search.isEmpty &&
+                                  categories.isNotEmpty
+                              ? '请选择分类或搜索'
+                              : '此页面没有资源，可能是源站暂时无法访问'),
+                    ),
+                    trailing: TextButton(
+                      onPressed: () => _load(_page),
+                      child: const Text('重试'),
                     ),
                   ),
               ],
@@ -959,8 +971,7 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
 List<Map> _rows(Object? value) =>
     value is List ? value.whereType<Map>().toList() : [];
 
-String _message(Object error) =>
-    error is FormatException ? error.message : error.toString();
+String _message(Object error) => friendlyError(error, fallback: '站源操作失败，请稍后重试');
 
 Future<void> openTvBoxPlaybackPage(BuildContext context, Uri url) async {
   try {
