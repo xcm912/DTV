@@ -6,7 +6,6 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:html/parser.dart' as html;
@@ -22,6 +21,7 @@ import '../services/iduanju_device.dart';
 import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../widgets/qr_input_panel.dart';
+import '../widgets/tv_file_import.dart';
 import '../services/qr_input_service.dart';
 import '../widgets/enhanced_source_ui.dart';
 import '../widgets/remote_action.dart';
@@ -176,28 +176,27 @@ class _IduanJuSourcesPageState extends ConsumerState<IduanJuSourcesPage> {
   }
 
   Future<void> _file() => _run(() async {
-    final file = await openFile(acceptedTypeGroups: const [
-      XTypeGroup(label: '插件、频道或书籍',
-        extensions: ['idjplugin', 'json', 'm3u', 'm3u8', 'txt', 'epub'],
-        uniformTypeIdentifiers: ['public.data', 'public.plain-text', 'org.idpf.epub-container'],
-        mimeTypes: ['application/octet-stream','application/json','text/plain',
-          'application/x-mpegurl','application/epub+zip']),
-    ]);
-    if (file == null || !mounted) return;
+    final files = await pickImportFiles(
+      context,
+      ref,
+      extensions: const ['idjplugin', 'json', 'm3u', 'm3u8', 'txt', 'epub'],
+      maxBytes: 16 * 1024 * 1024,
+      title: '导入插件、频道或书籍',
+    );
+    if (files.isEmpty || !mounted) return;
+    final file = files.first;
     final ext = file.name.toLowerCase().split('.').last;
-    final length = await file.length();
-    if (length <= 0 || length > (ext == 'epub' ? 16 : 3)*1024*1024) {
+    final bytes = file.bytes;
+    if (bytes.isEmpty || bytes.length > (ext == 'epub' ? 16 : 3) * 1024 * 1024) {
       throw const FormatException('文件为空或超出导入大小限制');
     }
-    final bytes = await file.readAsBytes();
-    if (!mounted) return;
     if (ext == 'txt' || ext == 'epub') {
       final sections = _bookSections(bytes, epub: ext == 'epub');
       final id = sha256.convert(bytes).toString();
       await (await _bookFile(id)).writeAsString(jsonEncode(sections));
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('iduanju_books_v1',jsonEncode({..._books,id:file.name}));
-      if (mounted) await _openBook(id,file.name,sections:sections);
+      await prefs.setString('iduanju_books_v1', jsonEncode({..._books, id: file.name}));
+      if (mounted) await _openBook(id, file.name, sections: sections);
       return;
     }
     await _import(await _service.parse(utf8.decode(bytes), name: file.name));
