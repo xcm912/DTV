@@ -29,28 +29,40 @@ class CatPawSource extends TvBoxSource {
     super.filename,
     super.enabled, [
     this.config = const {},
+    this.onlineUrl,
   ]);
   final Map<String, dynamic> config;
+
+  /// Set when added from an online interface URL; enables one-tap
+  /// re-download ("更新") from the same address.
+  final String? onlineUrl;
   factory CatPawSource.fromJson(Map<String, dynamic> data) => CatPawSource(
     data['id'] as String,
     data['name'] as String,
     data['filename'] as String,
     data['enabled'] as bool,
     Map<String, dynamic>.from(data['config'] as Map? ?? {}),
+    data['onlineUrl'] as String?,
   );
   @override
-  Map<String, dynamic> toJson() => {...super.toJson(), 'config': config};
+  Map<String, dynamic> toJson() => {
+    ...super.toJson(),
+    'config': config,
+    if (onlineUrl != null) 'onlineUrl': onlineUrl,
+  };
   @override
   CatPawSource copyWith({
     String? name,
     bool? enabled,
     Map<String, dynamic>? config,
+    String? onlineUrl,
   }) => CatPawSource(
     id,
     name ?? this.name,
     filename,
     enabled ?? this.enabled,
     config ?? this.config,
+    onlineUrl ?? this.onlineUrl,
   );
 }
 
@@ -105,7 +117,11 @@ class CatPawService extends TvBoxService {
   }
 
   @override
-  Future<void> add(String filename, Uint8List bytes) async {
+  Future<void> add(
+    String filename,
+    Uint8List bytes, {
+    String? onlineUrl,
+  }) async {
     if (!filename.toLowerCase().endsWith('.js') ||
         bytes.isEmpty ||
         bytes.length > maxScriptSize) {
@@ -126,11 +142,174 @@ class CatPawService extends TvBoxService {
       final name =
           (meta is Map ? meta['name']?.toString() : null) ??
           filename.substring(0, filename.length - 3);
-      await _saveSources([...list, CatPawSource(id, name, filename, true)]);
+      await _saveSources([
+        ...list,
+        CatPawSource(id, name, filename, true, const {}, onlineUrl),
+      ]);
     } catch (_) {
       await _forget(id);
       if (await file.exists()) await file.delete();
       rethrow;
+    }
+  }
+
+  /// Downloads a .js source from an online interface [url] and imports
+  /// it exactly like a local file. The URL is remembered so the source
+  /// can later be refreshed with [updateOnline].
+  @override
+  Future<void> addOnline(String url, {String? name}) async {
+    final existing = (await sources()).map((s) => s.filename).toSet();
+    final downloaded = await downloadOnlineSource(
+      url,
+      name: name,
+      existingFilenames: existing,
+    );
+    await add(downloaded.filename, downloaded.bytes, onlineUrl: url.trim());
+  }
+
+  /// Re-downloads an online source from its remembered URL. Content
+  /// identity is the hash, so a changed script becomes a new entry
+  /// that inherits name/config/enabled state; the old file is removed.
+  Future<void> updateOnline(CatPawSource source) async {
+    final url = source.onlineUrl;
+    if (url == null || url.isEmpty) {
+      throw const FormatException('这个源不是在线添加的，没有可更新的链接');
+    }
+    final downloaded = await downloadOnlineSource(url);
+    final newId = sha256.convert(downloaded.bytes).toString();
+    if (newId == source.id) {
+      throw const FormatException('已经是最新版本');
+    }
+    await add(downloaded.filename, downloaded.bytes, onlineUrl: url);
+    final list = await sources();
+    final fresh = list.where((s) => s.id == newId).firstOrNull;
+    if (fresh != null) {
+      await _saveSources([
+        for (final item in list)
+          if (item.id == newId)
+            CatPawSource(
+              item.id,
+              source.name,
+              item.filename,
+              source.enabled,
+              source.config,
+              url,
+            )
+          else
+            item,
+      ]);
+    }
+    await remove(source);
+  }
+
+  /// Download + validate an online .js source without importing it.
+  /// Mirrors the TVBox online import: http(s) only, no credentials in
+  /// the URL, redirects capped, size capped while streaming, content
+  /// must be UTF-8 text, filename de-duplicated against [existing].
+  static Future<({Uint8List bytes, String filename})> downloadOnlineSource(
+    String url, {
+    String? name,
+    Set<String> existingFilenames = const {},
+  }) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      throw const FormatException('请输入有效的 HTTP 或 HTTPS 在线接口链接');
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..userAgent = 'DTV/1.1 (CatPaw source import)';
+    try {
+      final request = await client
+          .getUrl(uri)
+          .timeout(const Duration(seconds: 15));
+      request.followRedirects = true;
+      request.maxRedirects = 5;
+      final response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
+      if (response.statusCode != HttpStatus.ok) {
+        await response.drain<void>();
+        throw FormatException('下载失败，服务器返回 HTTP ${response.statusCode}');
+      }
+      if (response.contentLength > maxScriptSize) {
+        await response.drain<void>();
+        throw const FormatException('在线源文件超过 4 MB');
+      }
+      final chunks = <int>[];
+      await for (final chunk in response.timeout(const Duration(seconds: 20))) {
+        chunks.addAll(chunk);
+        if (chunks.length > maxScriptSize) {
+          throw const FormatException('在线源文件超过 4 MB');
+        }
+      }
+      final bytes = Uint8List.fromList(chunks);
+      if (bytes.isEmpty) {
+        throw const FormatException('下载到的在线源文件是空的');
+      }
+      try {
+        utf8.decode(bytes);
+      } on FormatException {
+        throw const FormatException('下载到的内容不是 JS 源文件');
+      }
+      return (
+        bytes: bytes,
+        filename: onlineFilename(
+          uri,
+          response.headers,
+          name,
+          existingFilenames,
+        ),
+      );
+    } on FormatException {
+      rethrow;
+    } on TimeoutException {
+      throw const FormatException('下载在线源超时，请检查链接或网络');
+    } on SocketException {
+      throw const FormatException('无法连接在线源服务器，请检查链接或网络');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  @visibleForTesting
+  static String onlineFilename(
+    Uri uri,
+    HttpHeaders? headers,
+    String? name,
+    Set<String> existing,
+  ) {
+    String? candidate = name?.trim();
+    if (candidate == null || candidate.isEmpty) {
+      final disposition = headers?.value('content-disposition');
+      final match = disposition == null
+          ? null
+          : RegExp(
+              r"""filename\*?=(?:UTF-8'')?"?([^";]+)"?""",
+              caseSensitive: false,
+            ).firstMatch(disposition);
+      candidate = match?.group(1);
+    }
+    if (candidate == null || candidate.isEmpty) {
+      final segments = uri.pathSegments.where((s) => s.isNotEmpty);
+      candidate = segments.isEmpty ? uri.host : segments.last;
+    }
+    String decoded;
+    try {
+      decoded = Uri.decodeComponent(candidate);
+    } on ArgumentError {
+      decoded = candidate;
+    }
+    var filename = decoded.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_').trim();
+    if (!filename.toLowerCase().endsWith('.js')) filename = '$filename.js';
+    if (filename == '.js') filename = 'online-source.js';
+    if (!existing.contains(filename)) return filename;
+    final stem = filename.substring(0, filename.length - 3);
+    for (var index = 1; ; index++) {
+      final renamed = '$stem ($index).js';
+      if (!existing.contains(renamed)) return renamed;
     }
   }
 
