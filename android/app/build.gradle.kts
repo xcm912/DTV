@@ -47,6 +47,14 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
+        externalNativeBuild {
+            cmake {
+                // libnode.so (nodejs-mobile) links libc++_shared.so; without
+                // this AGP does not package the STL and CatPaw fails to load
+                // on TV boxes with dlopen "libc++_shared.so not found".
+                arguments("-DANDROID_STL=c++_shared")
+            }
+        }
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
