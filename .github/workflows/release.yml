@@ -141,8 +141,9 @@ jobs:
           grep -Fx "application-label:'DTV'" android-badging.txt
           unzip -Z1 "$apk" > apk-files.txt
           grep -Fx 'assets/app.zip' apk-files.txt
+          python3 scripts/check_apk_libs.py "$apk"
           for abi in armeabi-v7a arm64-v8a x86_64; do
-            for lib in libapp.so libflutter.so libpython3.13.so libdtv_hiker_js.so libdtv_catpaw_node.so libnode.so; do
+            for lib in libapp.so libflutter.so libc++_shared.so libpython3.13.so libdtv_hiker_js.so libdtv_catpaw_node.so libnode.so; do
               grep -Fx "lib/$abi/$lib" apk-files.txt
             done
           done
