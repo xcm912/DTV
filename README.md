@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.26-blue" alt="Version 1.1.26">
+  <img src="https://img.shields.io/badge/version-1.1.27-blue" alt="Version 1.1.27">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -100,6 +100,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 播放器设置 | 设置 → 外观与偏好 → 播放器设置，按平台选内核（见[播放器说明](#播放器说明)） |
 | 广告拦截设置 | 开关、黑/白名单关键字、采集源广告规则管理 |
 | 豆瓣代理 | 豆瓣 API 代理与图片代理可选（官方/镜像 CDN） |
+| TMDB 设置 | 设置 → 数据源管理 → TMDB 设置：Api Key / API 代理 / 图片代理可改可测（内置默认）；TV 详情页按片名自动匹配 TMDB 大图海报作背景，匹配不到回退海报背景 |
 | 配置同步 | 导出完整 JSON 配置 / 从 JSON 导入 / 远程订阅同步 |
 | 分类映射管理 | 采集源分类与本地分类映射 |
 | 主题 | 浅色 / 深色 / 跟随系统 |
@@ -269,7 +270,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.26**：TV 详情页预览加大下移、焦点逐行走、播放源卡单排改窄。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.27**：TV 详情页去侧栏全屏沉浸、选集/播放源改小，新增 TMDB 设置与详情页大图海报背景。
 
 ---
 
