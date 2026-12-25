@@ -397,15 +397,16 @@ void main() {
         'https://images.tmdb.org/t/p/w1280/signal.jpg',
       );
 
-      // Compact episode chips / source cards: 44 high, more per row.
+      // Compact light chips / source cards: 38 high, more per row.
+      expect(find.byKey(const ValueKey('tv-detail-poster')), findsNothing);
       final episodeChip = tester.getRect(find.text('第01集'));
       final chipBox = tester.getRect(
         find
             .ancestor(of: find.text('第01集'), matching: find.byType(Container))
             .first,
       );
-      expect(chipBox.height, 44);
-      expect(episodeChip.height, lessThan(44));
+      expect(chipBox.height, 38);
+      expect(episodeChip.height, lessThan(38));
       // At 1280 wide the first row now shows at least 8 episode chips.
       final visibleEpisodes = [
         for (var e = 1; e <= 16; e++)
@@ -424,8 +425,8 @@ void main() {
             )
             .first,
       );
-      expect(sourceCard.height, 44);
-      expect(sourceCard.width, lessThan(260));
+      expect(sourceCard.height, 38);
+      expect(sourceCard.width, lessThan(230));
 
       // Focus: play first, down enters the source row.
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-detail-play');
