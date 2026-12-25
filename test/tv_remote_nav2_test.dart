@@ -31,7 +31,8 @@ bool _focused(WidgetTester tester, Finder finder) {
   if (primary == null) return false;
   final rect = primary.rect;
   return rect.width <= 420 &&
-      rect.height <= 260 &&
+      // TV poster cards grew in 1.1.32 (148 wide -> ~278 tall).
+      rect.height <= 320 &&
       rect.contains(tester.getCenter(finder.first));
 }
 
@@ -143,8 +144,10 @@ void main() {
     expect(_focused(tester, find.text('记录一')), isTrue);
 
     // Down crosses to the hot row; up returns; up again reaches 清空.
+    // (TV posters grew in 1.1.32, so the nearest hot card below
+    // 记录一 is now 热门一.)
     await _press(tester, LogicalKeyboardKey.arrowDown);
-    expect(_focused(tester, find.text('热门二')), isTrue);
+    expect(_focused(tester, find.text('热门一')), isTrue);
     await _press(tester, LogicalKeyboardKey.arrowUp);
     expect(_focused(tester, find.text('记录一')), isTrue);
     // Up reaches the card's delete button, up again reaches 清空.
