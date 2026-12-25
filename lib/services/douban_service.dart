@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/movie.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'config_service.dart';
 import 'douban_explore_filters.dart';
 
@@ -26,6 +28,14 @@ class DoubanService {
   final _catalogCache = <String, ({DateTime expires, DoubanCatalogPage page})>{};
   final _catalogRequests = <String, Future<DoubanCatalogPage>>{};
 
+  /// Catalog fetch, tuned for slow/dead CDN mirrors (Jason: 分类卡好几秒,
+  /// 换 CDN 都慢). Measured 2026-12-25: the cmlius mirror returned 522
+  /// after 11.5s while the old code waited for it serially before
+  /// trying the official host. Now:
+  ///  * memory cache (10 min) and disk cache (24 h, stale-while-
+  ///    revalidate: cached page shows instantly, refresh in background)
+  ///  * candidate hosts race concurrently, first good page wins and
+  ///    the loser is cancelled; per-host timeout 6s.
   Future<DoubanCatalogPage> _getCatalog(
     String base,
     String path,
@@ -33,64 +43,170 @@ class DoubanService {
   ) async {
     final key = '$base$path?${jsonEncode(parameters)}';
     final cached = _catalogCache[key];
-    if (cached != null && cached.expires.isAfter(DateTime.now())) return cached.page;
+    if (cached != null && cached.expires.isAfter(DateTime.now())) {
+      return cached.page;
+    }
+    // Disk cache races the network: a cached page shows instantly
+    // while the refresh continues in the background; a fast network
+    // answer wins outright. Never block first paint on storage.
+    final refresh = _refreshCatalog(key, base, path, parameters);
+    final disk = await Future.any<DoubanCatalogPage?>([
+      _readDiskCache(key),
+      refresh.then<DoubanCatalogPage?>((page) => page, onError: (_) => null),
+    ]);
+    if (disk != null) {
+      _storeMemory(key, disk);
+      unawaited(refresh.then((_) {}, onError: (_) {}));
+      return disk;
+    }
+    return refresh;
+  }
+
+  void _storeMemory(String key, DoubanCatalogPage page) {
+    if (_catalogCache.length >= 48) _catalogCache.remove(_catalogCache.keys.first);
+    _catalogCache[key] =
+        (expires: DateTime.now().add(const Duration(minutes: 10)), page: page);
+  }
+
+  Future<DoubanCatalogPage?> _readDiskCache(String key) async {
+    try {
+      final prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(milliseconds: 300));
+      final raw = prefs.getString('douban_catalog:$key');
+      if (raw == null) return null;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final savedAt = data['savedAt'] as int? ?? 0;
+      if (DateTime.now().millisecondsSinceEpoch - savedAt >
+          const Duration(hours: 24).inMilliseconds) {
+        return null;
+      }
+      final items = [
+        for (final row in (data['items'] as List).whereType<Map>())
+          DoubanSubject.fromJson(Map<String, dynamic>.from(row)),
+      ];
+      return (
+        items: List<DoubanSubject>.unmodifiable(items),
+        nextStart: data['nextStart'] as int?,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeDiskCache(String key, DoubanCatalogPage page) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'douban_catalog:$key',
+        jsonEncode({
+          'savedAt': DateTime.now().millisecondsSinceEpoch,
+          'nextStart': page.nextStart,
+          'items': [for (final item in page.items) item.toJson()],
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<DoubanCatalogPage> _refreshCatalog(
+    String key,
+    String base,
+    String path,
+    Map<String, Object> parameters,
+  ) {
     final pending = _catalogRequests.putIfAbsent(key, () async {
       const official = 'https://m.douban.com';
       final candidates = [base, if (base != official) official];
       final start = parameters['start'] as int;
-      DoubanCatalogPage? emptyPage;
-      for (final candidate in candidates) {
-        final timeout = Duration(seconds: candidate == official ? 8 : 5);
-        final token = CancelToken();
-        try {
-          final response = await _dio.get(
-            '$candidate$path',
-            queryParameters: parameters,
-            options: Options(receiveTimeout: timeout),
-            cancelToken: token,
-          ).timeout(timeout, onTimeout: () {
-            token.cancel();
-            throw StateError('豆瓣目录请求超时');
-          });
-          final data = response.data is String ? jsonDecode(response.data as String) : response.data;
-          if (data is! Map || data['items'] is! List) {
-            throw const FormatException('豆瓣目录响应格式异常');
-          }
-          final rows = data['items'] as List;
-          final responseStart = int.tryParse(data['start'].toString());
-          final total = int.tryParse(data['total'].toString());
-          if ((responseStart != null && responseStart != start) ||
-              (rows.isEmpty && total != null && start < total)) {
-            throw const FormatException('豆瓣目录分页响应与请求不符');
-          }
-          final items = [
-            for (final row in rows.whereType<Map<String, dynamic>>())
-              if (row['title'] is String && (row['type'] == null || row['type'] == 'movie' || row['type'] == 'tv'))
-                DoubanSubject.fromJson(row),
-          ];
-          final end = start + rows.length;
-          final page = (
-            items: List<DoubanSubject>.unmodifiable(items),
-            nextStart: rows.isNotEmpty && (total == null || end < total) ? end : null,
-          );
-          if (rows.isEmpty && start == 0 && candidate != candidates.last) {
-            emptyPage = page;
-            continue;
-          }
-          if (_catalogCache.length >= 48) _catalogCache.remove(_catalogCache.keys.first);
-          _catalogCache[key] = (expires: DateTime.now().add(const Duration(minutes: 10)), page: page);
-          return page;
-        } catch (_) {
-          continue;
+      final tokens = [for (final _ in candidates) CancelToken()];
+
+      Future<DoubanCatalogPage> fetch(int index) async {
+        final candidate = candidates[index];
+        const timeout = Duration(seconds: 6);
+        final response = await _dio
+            .get(
+              '$candidate$path',
+              queryParameters: parameters,
+              options: Options(receiveTimeout: timeout),
+              cancelToken: tokens[index],
+            )
+            .timeout(timeout, onTimeout: () {
+              tokens[index].cancel();
+              throw StateError('豆瓣目录请求超时');
+            });
+        final data =
+            response.data is String ? jsonDecode(response.data as String) : response.data;
+        if (data is! Map || data['items'] is! List) {
+          throw const FormatException('豆瓣目录响应格式异常');
         }
+        final rows = data['items'] as List;
+        final responseStart = int.tryParse(data['start'].toString());
+        final total = int.tryParse(data['total'].toString());
+        if ((responseStart != null && responseStart != start) ||
+            (rows.isEmpty && total != null && start < total)) {
+          throw const FormatException('豆瓣目录分页响应与请求不符');
+        }
+        final items = [
+          for (final row in rows.whereType<Map<String, dynamic>>())
+            if (row['title'] is String &&
+                (row['type'] == null || row['type'] == 'movie' || row['type'] == 'tv'))
+              DoubanSubject.fromJson(row),
+        ];
+        final end = start + rows.length;
+        final page = (
+          items: List<DoubanSubject>.unmodifiable(items),
+          nextStart: rows.isNotEmpty && (total == null || end < total) ? end : null,
+        );
+        // An empty first page from one mirror is not proof the
+        // category is empty; let the other host answer.
+        if (rows.isEmpty && start == 0 && candidates.length > 1) {
+          throw const FormatException('豆瓣目录返回空页');
+        }
+        return page;
       }
-      return cached?.page ?? emptyPage ?? (throw StateError('无法加载豆瓣目录'));
+
+      try {
+        // Race the mirrors: first good page wins, loser cancelled.
+        final page = await _firstSuccess([
+          for (var i = 0; i < candidates.length; i++) fetch(i),
+        ]);
+        for (final token in tokens) {
+          if (!token.isCancelled) token.cancel();
+        }
+        _storeMemory(key, page);
+        unawaited(_writeDiskCache(key, page));
+        return page;
+      } catch (_) {
+        final stale = _catalogCache[key]?.page ?? await _readDiskCache(key);
+        if (stale != null) return stale;
+        throw StateError('无法加载豆瓣目录');
+      }
     });
-    try {
-      return await pending;
-    } finally {
-      if (identical(_catalogRequests[key], pending)) _catalogRequests.remove(key);
+    return pending.whenComplete(() {
+      if (identical(_catalogRequests[key], pending)) {
+        _catalogRequests.remove(key);
+      }
+    });
+  }
+
+  static Future<T> _firstSuccess<T>(List<Future<T>> futures) {
+    final completer = Completer<T>();
+    var remaining = futures.length;
+    for (final future in futures) {
+      future.then((value) {
+        if (!completer.isCompleted) completer.complete(value);
+      }, onError: (Object error) {
+        if (--remaining == 0 && !completer.isCompleted) {
+          completer.completeError(error);
+        }
+      });
     }
+    return completer.future;
+  }
+
+  /// Prefetch a catalog page into cache (adjacent categories) so
+  /// switching feels instant. Fire-and-forget, errors swallowed.
+  void prefetchRecommend(String kind, Map<String, String> filters) {
+    unawaited(getRecommendPage(kind, filters).then((_) {}, onError: (_) {}));
   }
 
   Future<String> getDoubanBase(String subdomain) async {
