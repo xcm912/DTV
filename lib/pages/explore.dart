@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -36,6 +37,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
 
 
   final ScrollController _scrollController = ScrollController();
+  Timer? _prefetchTimer;
 
   @override
   void initState() {
@@ -48,6 +50,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
 
   @override
   void dispose() {
+    _prefetchTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
@@ -72,6 +75,10 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
     await _loadMoreData();
     if (mounted && generation == _loadGeneration && movies.isNotEmpty && !_loadFailed) {
       _loadMoreData();
+      _prefetchTimer?.cancel();
+      _prefetchTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted && generation == _loadGeneration) _prefetchAdjacent();
+      });
     }
   }
 
@@ -117,6 +124,21 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
           _loadFailed = true;
         });
       }
+    }
+  }
+
+  /// Warm the cache for the other preset tabs so switching
+  /// 热门/最新/高分/冷门 is instant instead of a network wait.
+  void _prefetchAdjacent() {
+    final service = ref.read(doubanServiceProvider);
+    for (final (value, _) in DoubanExploreFilters.primaryOptions(widget.type)) {
+      if (value == primarySelection) continue;
+      final request = DoubanExploreFilters.recommendRequest(
+        type: widget.type,
+        primary: value,
+        multi: {...multiLevelFilters, 'sort': 'T'},
+      );
+      service.prefetchRecommend(request.kind, request.filters);
     }
   }
 
