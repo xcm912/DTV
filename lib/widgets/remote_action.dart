@@ -131,6 +131,21 @@ class RemoteAction extends ConsumerStatefulWidget {
 class _RemoteActionState extends ConsumerState<RemoteAction> {
   bool _highlight = false;
   bool _focused = false;
+  final _boxKey = GlobalKey();
+
+  /// Small icon-like targets (history delete ×, clear ×) get a
+  /// restrained pill highlight instead of the thick card ring and
+  /// scale-up, which looked exaggerated around a tiny icon (Jason).
+  bool _compact = false;
+
+  void _measure() {
+    final box = _boxKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final compact = box.size.width <= 64 && box.size.height <= 48;
+    if (compact != _compact && mounted) {
+      setState(() => _compact = compact);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -174,12 +189,16 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
       // through the whole box and tints the poster blue (Jason's TV
       // screenshot). Non-TV keeps the original ring only.
       child: AnimatedScale(
-        scale: isTv && (_highlight || _focused) ? 1.04 : 1,
+        scale: isTv && !_compact && (_highlight || _focused) ? 1.04 : 1,
         duration: const Duration(milliseconds: 120),
         child: DecoratedBox(
+          key: _boxKey,
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(_compact ? 999 : 12),
+            color: isTv && _compact && _focused
+                ? RemoteAction.focusBorderColor.withValues(alpha: 0.15)
+                : null,
             border: (_highlight || (isTv && _focused))
                 ? Border.all(
                     color: isTv
@@ -187,11 +206,16 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
                         : widget.focusNode == null
                         ? Theme.of(context).colorScheme.primary
                         : Theme.of(context).colorScheme.onSurface,
-                    width: isTv ? 3.5 : 2,
+                    width: isTv ? (_compact ? 2 : 3.5) : 2,
                   )
                 : null,
           ),
-          child: widget.child,
+          child: Builder(
+            builder: (context) {
+              WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+              return widget.child;
+            },
+          ),
         ),
       ),
     );
@@ -240,11 +264,35 @@ class _TvFocusBorderState extends ConsumerState<TvFocusBorder> {
   }
 }
 
-/// Global TV focus ring fallback. Many Material controls (ListTile,
-/// Switch, buttons, text fields, dialog actions) have no visible TV
-/// focus because the TV theme focus fill is transparent by design.
-/// This overlay draws the blue outline around whatever actually holds
-/// focus, unless a RemoteAction/TvFocusBorder already draws one.
+/// Whether [node]'s widget is (inside) a text input. Text fields
+/// must never be a page/dialog first focus on TV: focusing one pops
+/// the system keyboard uninvited and D-pad up/down then does nothing
+/// (Flutter's default directional intent ignores text fields).
+/// Marks a subtree that paints its own TV focus style, so the
+/// overlay fallback must not draw over it (e.g. the search bar,
+/// whose own border turns blue).
+class TvOwnFocusStyle extends StatelessWidget {
+  const TvOwnFocusStyle({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+bool isTextInputFocusNode(FocusNode node) =>
+    node.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+
+/// Global TV focus ring fallback, deliberately restrained. The TV
+/// theme focus fill is transparent by design, so some Material
+/// controls (ListTile/InkWell rows) show no focus at all; this
+/// overlay outlines only those. Anything that already paints its
+/// own focus is left alone: RemoteAction/TvFocusBorder rings,
+/// buttons and icon buttons (theme focused border — drawing the
+/// fallback over the top-right "+" buttons too was the exaggerated
+/// double ring Jason flagged), text fields (own border + cursor;
+/// the fallback turned the search box into a huge blue hoop),
+/// switches/checkboxes/radios/sliders/chips (own state visuals).
+/// The fallback itself is a thin 2px outline following the
+/// control's shape, with a soft fill only on small targets.
 /// TV only; other platforms render the child untouched.
 class TvFocusOverlay extends ConsumerStatefulWidget {
   const TvFocusOverlay({super.key, required this.child});
@@ -255,6 +303,28 @@ class TvFocusOverlay extends ConsumerStatefulWidget {
 
 class _TvFocusOverlayState extends ConsumerState<TvFocusOverlay> {
   Rect? _rect;
+
+  // `is` checks, not exact-type lookup: OutlinedButton etc. are
+  // ButtonStyleButton subclasses, ChoiceChip a RawChip subclass.
+  static bool _hasOwnFocusStyle(BuildContext context) {
+    var own = false;
+    context.visitAncestorElements((element) {
+      final widget = element.widget;
+      own = widget is RemoteAction ||
+          widget is TvFocusBorder ||
+          widget is TvOwnFocusStyle ||
+          widget is EditableText ||
+          widget is ButtonStyleButton ||
+          widget is IconButton ||
+          widget is Switch ||
+          widget is Checkbox ||
+          widget is Radio ||
+          widget is Slider ||
+          widget is RawChip;
+      return !own;
+    });
+    return own;
+  }
 
   @override
   void initState() {
@@ -278,10 +348,7 @@ class _TvFocusOverlayState extends ConsumerState<TvFocusOverlay> {
           focused != null &&
           focused is! FocusScopeNode &&
           focused.context?.findRenderObject()?.attached == true &&
-          focused.context?.findAncestorWidgetOfExactType<RemoteAction>() ==
-              null &&
-          focused.context?.findAncestorWidgetOfExactType<TvFocusBorder>() ==
-              null) {
+          !_hasOwnFocusStyle(focused.context!)) {
         final box = context.findRenderObject() as RenderBox?;
         final target = focused.context!.findRenderObject() as RenderBox?;
         if (box != null && target != null && box.hasSize && target.hasSize) {
@@ -300,10 +367,12 @@ class _TvFocusOverlayState extends ConsumerState<TvFocusOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(androidTvProvider);
+    final isTv =
+        isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     _refresh();
     final rect = _rect;
-    return NotificationListener<ScrollNotification>(
+    final small = rect != null && rect.width <= 64 && rect.height <= 56;
+    Widget content = NotificationListener<ScrollNotification>(
       onNotification: (_) {
         _refresh();
         return false;
@@ -313,14 +382,22 @@ class _TvFocusOverlayState extends ConsumerState<TvFocusOverlay> {
           widget.child,
           if (rect != null)
             Positioned.fromRect(
-              rect: rect.inflate(2),
+              // Wide rows: outline just inside the row instead of a
+              // hoop around it; small targets: pill hugging the icon.
+              rect: small ? rect.inflate(1) : rect.deflate(1),
               child: IgnorePointer(
                 child: DecoratedBox(
+                  key: const ValueKey('tv-focus-overlay-ring'),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(
+                      rect.height <= 56 ? 999 : 12,
+                    ),
+                    color: small
+                        ? RemoteAction.focusBorderColor.withValues(alpha: 0.15)
+                        : null,
                     border: Border.all(
                       color: RemoteAction.focusBorderColor,
-                      width: 3.5,
+                      width: 2,
                     ),
                   ),
                 ),
@@ -329,6 +406,31 @@ class _TvFocusOverlayState extends ConsumerState<TvFocusOverlay> {
         ],
       ),
     );
+    if (isTv) {
+      // D-pad up/down must escape a text field. Flutter's default
+      // directional intent ignores text fields, so after the system
+      // keyboard is dismissed focus was trapped in the field and the
+      // QR-input button below it was unreachable (Jason's search
+      // screenshot). While the keyboard is open the IME consumes
+      // D-pad for its own keys; these shortcuts only see the keys
+      // once it is closed. Trade-off: multiline fields lose
+      // cursor up/down on TV in favour of focus movement.
+      content = Shortcuts(
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.arrowDown):
+              DirectionalFocusIntent(
+                TraversalDirection.down,
+                ignoreTextFields: false,
+              ),
+          SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(
+            TraversalDirection.up,
+            ignoreTextFields: false,
+          ),
+        },
+        child: content,
+      );
+    }
+    return content;
   }
 }
 
@@ -369,12 +471,20 @@ class _TvFirstFocusState extends ConsumerState<TvFirstFocus> {
       _claimed = true;
       return;
     }
-    final target = _scope.traversalDescendants
-        .where((node) =>
-            node is! FocusScopeNode &&
-            node.canRequestFocus &&
-            !node.skipTraversal &&
-            node.context?.findRenderObject()?.attached == true)
+    final candidates = _scope.traversalDescendants.where(
+      (node) =>
+          node is! FocusScopeNode &&
+          node.canRequestFocus &&
+          !node.skipTraversal &&
+          node.context?.findRenderObject()?.attached == true,
+    );
+    // Never claim a text field first: that pops the system keyboard
+    // on page entry (TMDB settings, iDuanJu filter, hiker search)
+    // and traps D-pad up/down. Prefer the first non-text control
+    // (QR button, list row, action button); only if a page has
+    // nothing but text fields do we leave focus where it was.
+    final target = candidates
+        .where((node) => !isTextInputFocusNode(node))
         .firstOrNull;
     if (target != null) {
       _claimed = true;

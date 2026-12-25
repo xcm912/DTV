@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xml/xml.dart';
 
+import '../providers/android_tv_provider.dart';
 import '../providers/settings_provider.dart';
 import '../services/hiker_http.dart';
 import '../services/iduanju_service.dart';
@@ -48,12 +49,14 @@ Future<String?> _input(BuildContext context, String title, {String? seed, bool m
   var text = seed ?? '';
   return showDialog<String>(
     context: context,
-    builder: (context) => AlertDialog(
+    // TV: no field autofocus (keyboard pop + D-pad trap);
+    // TvFirstFocus lands on the QR button instead.
+    builder: (context) => Consumer(builder: (context, ref, _) => TvFirstFocus(child: AlertDialog(
       title: Text(title),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       TextFormField(
         initialValue: seed,
-        autofocus: true,
+        autofocus: !isTvMode(context, ref.watch(androidTvProvider).value ?? false),
         minLines: multiline ? 4 : 1,
         maxLines: multiline ? 8 : 1,
         onChanged: (value) => text = value,
@@ -70,7 +73,7 @@ Future<String?> _input(BuildContext context, String title, {String? seed, bool m
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
         FilledButton(onPressed: () => Navigator.pop(context, text.trim()), child: const Text('继续')),
       ],
-    ),
+    ))),
   );
 }
 

@@ -14,7 +14,9 @@ import '../widgets/hiker_cover.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../providers/android_tv_provider.dart';
 import '../widgets/qr_input_panel.dart';
+import '../widgets/remote_action.dart';
 import '../services/qr_input_service.dart';
 import 'play.dart';
 
@@ -261,15 +263,15 @@ class _HikerSourcesPageState extends ConsumerState<HikerSourcesPage> {
   }
 }
 
-class _HikerImportDialog extends StatefulWidget {
+class _HikerImportDialog extends ConsumerStatefulWidget {
   const _HikerImportDialog({required this.address});
   final bool address;
 
   @override
-  State<_HikerImportDialog> createState() => _HikerImportDialogState();
+  ConsumerState<_HikerImportDialog> createState() => _HikerImportDialogState();
 }
 
-class _HikerImportDialogState extends State<_HikerImportDialog> {
+class _HikerImportDialogState extends ConsumerState<_HikerImportDialog> {
   final _controller = TextEditingController();
 
   @override
@@ -284,14 +286,16 @@ class _HikerImportDialogState extends State<_HikerImportDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  // TV: no autofocus on the field (keyboard pop + D-pad trap);
+  // TvFirstFocus lands on the QR button instead.
+  Widget build(BuildContext context) => TvFirstFocus(child: AlertDialog(
     title: Text(widget.address ? '规则地址' : '口令导入'),
     content: SizedBox(
       width: 440,
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       TextField(
         controller: _controller,
-        autofocus: true,
+        autofocus: !isTvMode(context, ref.watch(androidTvProvider).value ?? false),
         minLines: widget.address ? 1 : 3,
         maxLines: widget.address ? 1 : 7,
         onSubmitted: widget.address ? (_) => _submit() : null,
@@ -318,7 +322,7 @@ class _HikerImportDialogState extends State<_HikerImportDialog> {
       ),
       FilledButton(onPressed: _submit, child: const Text('导入')),
     ],
-  );
+  ));
 }
 
 class HikerBrowsePage extends ConsumerStatefulWidget {

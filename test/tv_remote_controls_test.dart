@@ -335,7 +335,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('edit dialog autofocuses its first focusable child', (
+  testWidgets('edit dialog first focus skips the text field on TV', (
     tester,
   ) async {
     final fieldFocus = FocusNode();
@@ -367,7 +367,10 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(fieldFocus.hasFocus, isTrue);
+    expect(fieldFocus.hasFocus, isFalse,
+        reason: 'field first focus pops keyboard and traps D-pad');
+    expect(Focus.of(tester.element(find.text('确定'))).hasPrimaryFocus,
+        isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

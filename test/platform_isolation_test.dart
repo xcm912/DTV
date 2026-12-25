@@ -120,7 +120,7 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('EditDialog autofocuses first field only on TV',
+  testWidgets('EditDialog first focus: never the field (keyboard pop)',
       (tester) async {
     _tvViewport(tester);
     Widget dialog() => EditDialog(
@@ -152,7 +152,10 @@ void main() {
     await tester.pump();
     await tester.pump();
     editable = tester.state<EditableTextState>(find.byType(EditableText));
-    expect(editable.widget.focusNode.hasFocus, isTrue,
-        reason: 'TV remote needs a starting focus');
+    expect(editable.widget.focusNode.hasFocus, isFalse,
+        reason: 'TV first focus must not pop the keyboard / trap D-pad');
+    expect(
+        Focus.of(tester.element(find.text('取消'))).hasPrimaryFocus, isTrue,
+        reason: 'TV remote starting focus lands on a non-text control');
   });
 }

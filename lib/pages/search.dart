@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,9 +34,17 @@ class SearchPage extends ConsumerStatefulWidget {
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _controller = TextEditingController();
-  final FocusNode _focusNode = FocusNode();
+  final FocusNode _focusNode = FocusNode(debugLabel: 'search text field');
+  // TV: the search bar itself is the focus stop, not the text field.
+  // Focusing the field on page entry popped the system keyboard and
+  // trapped D-pad up/down, so the QR button below was unreachable
+  // (Jason's screenshot). Confirm on the bar enters editing mode.
+  final FocusNode _searchBarFocus = FocusNode(debugLabel: 'search bar');
+  final FocusNode _qrFocus = FocusNode(debugLabel: 'qr search button');
   final FocusNode _firstResultFocus = FocusNode(debugLabel: 'first search result');
   bool _pendingFirstResultFocus = false;
+  bool _editing = false;
+  bool _searchBarFocused = false;
   
   List<VideoDetail> _results = [];
   Map<String, List<VideoDetail>> _aggregatedResults = {};
@@ -54,6 +63,33 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _loadHistory();
     unawaited(ref.read(tvBoxServiceProvider).warmUp());
     unawaited(ref.read(catPawServiceProvider).warmUp());
+    _focusNode.addListener(() {
+      if (!_focusNode.hasFocus && _editing && mounted) {
+        setState(() => _editing = false);
+      }
+    });
+    _focusNode.onKeyEvent = (node, event) {
+      if (event is! KeyDownEvent) return KeyEventResult.ignored;
+      // While the system keyboard is open it consumes D-pad itself;
+      // these only fire once it is dismissed, when focus would
+      // otherwise be trapped in the field.
+      switch (event.logicalKey) {
+        case LogicalKeyboardKey.arrowDown:
+          _qrFocus.requestFocus();
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.arrowUp:
+        case LogicalKeyboardKey.escape:
+        case LogicalKeyboardKey.goBack:
+          _searchBarFocus.requestFocus();
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.select:
+          // Keyboard dismissed but still editing: confirm reopens it.
+          SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+          return KeyEventResult.handled;
+        default:
+          return KeyEventResult.ignored;
+      }
+    };
     _controller.addListener(() {
       if (_controller.text.isEmpty && _isSearching) {
         _searchRequest++;
@@ -76,6 +112,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     unawaited(_searchSubscription?.cancel());
     _controller.dispose();
     _focusNode.dispose();
+    _searchBarFocus.dispose();
+    _qrFocus.dispose();
     _firstResultFocus.dispose();
     super.dispose();
   }
@@ -204,9 +242,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _searchSubscription = null;
       if (_isLoading) setState(() => _isLoading = false);
       if (_pendingFirstResultFocus) {
-        // No results: put focus back in the search field.
+        // No results: put focus back on the search bar (not the text
+        // field, which would pop the keyboard again).
         _pendingFirstResultFocus = false;
-        _focusNode.requestFocus();
+        _searchBarFocus.requestFocus();
       }
     });
   }
@@ -274,7 +313,26 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 children: [
                   _buildSearchBar(theme),
                   const SizedBox(height: 8),
-                  QrInputButton(
+                  Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: (node, event) {
+                      // Explicit up: geometric traversal from the
+                      // far-right QR button would not reliably land
+                      // back on the search bar.
+                      if (event is KeyDownEvent &&
+                          event.logicalKey == LogicalKeyboardKey.arrowUp &&
+                          isTvMode(
+                            context,
+                            ref.read(androidTvProvider).value ?? false,
+                          )) {
+                        _searchBarFocus.requestFocus();
+                        return KeyEventResult.handled;
+                      }
+                      return KeyEventResult.ignored;
+                    },
+                    child: QrInputButton(
+                    focusNode: _qrFocus,
                     title: '扫码搜索',
                     label: '手机扫码输入关键词',
                     fields: const [QrFormField(key: 'q', label: '搜索关键词', required: true)],
@@ -284,6 +342,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       _controller.text = q;
                       _handleSearch(q);
                     },
+                    ),
                   ),
                 ],
               ),
@@ -449,13 +508,30 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return widgets;
   }
 
+  void _startEditing() {
+    setState(() => _editing = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focusNode.requestFocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    });
+  }
+
   Widget _buildSearchBar(ThemeData theme) {
-    return Container(
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    final bar = Container(
       height: 48,
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.dividerColor),
+        // TV focus on the bar is just its own border turning blue —
+        // no extra hoop around the whole bar.
+        border: Border.all(
+          color: isTv && (_searchBarFocused || _editing)
+              ? RemoteAction.focusBorderColor
+              : theme.dividerColor,
+          width: isTv && (_searchBarFocused || _editing) ? 2 : 1,
+        ),
         boxShadow: [
           BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10, offset: const Offset(0, 4)),
         ],
@@ -467,27 +543,52 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           Icon(LucideIcons.search, size: 18, color: theme.colorScheme.secondary.withValues(alpha: 0.7)),
           const SizedBox(width: 10),
           Expanded(
-            child: TextField(
-              controller: _controller,
-              focusNode: _focusNode,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (val) => _handleSearch(),
-              style: const TextStyle(fontSize: 15, decoration: TextDecoration.none),
-              decoration: InputDecoration(
-                hintText: '搜索电影、剧集、综艺...',
-                hintStyle: TextStyle(color: theme.colorScheme.secondary.withValues(alpha: 0.5), fontSize: 14),
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
+            // TV: until confirm is pressed the bar shows plain text,
+            // so entering the page never focuses a text field (no
+            // keyboard pop, D-pad stays free). Non-TV keeps the
+            // always-live field for mouse/touch.
+            child: isTv && !_editing
+                ? GestureDetector(
+                    onTap: _startEditing,
+                    child: Text(
+                      _controller.text.isEmpty
+                          ? '搜索电影、剧集、综艺...'
+                          : _controller.text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: _controller.text.isEmpty ? 14 : 15,
+                        color: _controller.text.isEmpty
+                            ? theme.colorScheme.secondary.withValues(alpha: 0.5)
+                            : null,
+                      ),
+                    ),
+                  )
+                : TextField(
+                    controller: _controller,
+                    focusNode: _focusNode,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (val) => _handleSearch(),
+                    style: const TextStyle(fontSize: 15, decoration: TextDecoration.none),
+                    decoration: InputDecoration(
+                      hintText: '搜索电影、剧集、综艺...',
+                      hintStyle: TextStyle(color: theme.colorScheme.secondary.withValues(alpha: 0.5), fontSize: 14),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
           ),
           if (_controller.text.isNotEmpty)
             RemoteAction(
               onActivate: () {
                 _controller.clear();
                 setState(() => _isSearching = false);
-                _focusNode.requestFocus();
+                if (isTv) {
+                  _searchBarFocus.requestFocus();
+                } else {
+                  _focusNode.requestFocus();
+                }
               },
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
@@ -506,6 +607,33 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           else
             const SizedBox(width: 12),
         ],
+      ),
+    );
+    if (!isTv) return bar;
+    return TvOwnFocusStyle(
+      child: Focus(
+      focusNode: _searchBarFocus,
+      onFocusChange: (focused) {
+        if (focused != _searchBarFocused && mounted) {
+          setState(() => _searchBarFocused = focused);
+        }
+      },
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        switch (event.logicalKey) {
+          case LogicalKeyboardKey.select:
+          case LogicalKeyboardKey.enter:
+          case LogicalKeyboardKey.space:
+            _startEditing();
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowDown:
+            _qrFocus.requestFocus();
+            return KeyEventResult.handled;
+          default:
+            return KeyEventResult.ignored;
+        }
+      },
+        child: bar,
       ),
     );
   }
