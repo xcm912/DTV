@@ -15,7 +15,7 @@ import sys
 import threading
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from base.spider import Spider
+from base.spider import NetCompat, Spider
 
 
 METHODS = {
@@ -164,6 +164,8 @@ class SpiderHost:
         try:
             spec.loader.exec_module(module)
             spider = module.Spider()
+            if getattr(spider, 'net', None) is None:
+                spider.net = NetCompat()
             if callable(getattr(spider, 'localProxy', None)):
                 if getattr(type(spider), 'getProxyUrl', None) in (None, Spider.getProxyUrl):
                     spider.getProxyUrl = lambda *args, **kwargs: self.proxy_url(identity)

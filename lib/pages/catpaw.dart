@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/catpaw_service.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/friendly_error.dart';
 import '../widgets/qr_input_panel.dart';
 import '../widgets/tv_file_import.dart';
 import '../services/qr_input_service.dart';
@@ -28,9 +29,7 @@ class _CatPawSourcesPageState extends ConsumerState<CatPawSourcesPage> {
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error = error is FormatException
-              ? error.message
-              : error.toString(),
+          () => _error = friendlyError(error, fallback: '猫爪源操作失败，请稍后重试'),
         );
       }
     } finally {
@@ -56,7 +55,7 @@ class _CatPawSourcesPageState extends ConsumerState<CatPawSourcesPage> {
         await ref.read(catPawServiceProvider).add(file.name, file.bytes);
       } catch (error) {
         errors.add(
-          '${file.name}：${error is FormatException ? error.message : error}',
+          '${file.name}：${friendlyError(error, fallback: '导入失败')}',
         );
       }
     }
@@ -344,7 +343,7 @@ class _CatPawSourcesPageState extends ConsumerState<CatPawSourcesPage> {
             ),
           ...sources.when(
             loading: () => [const Center(child: CircularProgressIndicator())],
-            error: (error, _) => [Text(error.toString())],
+            error: (error, _) => [Text(friendlyError(error, fallback: '无法读取猫爪源'))],
             data: (items) => items.isEmpty
                 ? [const ListTile(title: Text('还没有猫爪 JS 源'))]
                 : [
