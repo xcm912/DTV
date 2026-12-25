@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.33-blue" alt="Version 1.1.33">
+  <img src="https://img.shields.io/badge/version-1.1.34-blue" alt="Version 1.1.34">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -270,7 +270,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.33**：猫爪 JS 源支持在线接口添加与一键更新；TV 导入文件改应用内文件浏览器（扫下载文件夹/U 盘）修复无文件管理器盒子闪退；添加增强源后 TV 侧栏「直播」下方出现对应入口（先列源列表选定后进入）；详情自动播放等测速完成选最快可用源。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.34**：猫爪 JS 运行库 libc++_shared 打包修复并加 CI 原生库自检；TVBox py 源宿主注入标准库网络层（南瓜影视等 TV 无数据修复）；扫码添加弹窗顺序修复（网页源扫码没反应）；错误提示人话化。
 
 ---
 
