@@ -2,7 +2,7 @@ name: echotv
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.1.30+60
+version: 1.1.31+61
 
 environment:
   sdk: ^3.8.1
