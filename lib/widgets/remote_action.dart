@@ -138,6 +138,20 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
   /// scale-up, which looked exaggerated around a tiny icon (Jason).
   bool _compact = false;
 
+  @override
+  void didUpdateWidget(RemoteAction oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // List items get reused for a different row when data reorders
+    // (source chips re-sort as speed probes land, poster grids
+    // refilter). Without resyncing, the old row's ring stays lit on
+    // the new row and several bright rings show at once, so nobody
+    // can tell where the remote focus is (Jason's screenshot).
+    if (oldWidget.focusNode != widget.focusNode) {
+      _focused = widget.focusNode?.hasFocus ?? false;
+      _highlight = false;
+    }
+  }
+
   void _measure() {
     final box = _boxKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
