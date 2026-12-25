@@ -2,6 +2,11 @@ package com.hoowhoami.echotv
 
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Bundle
@@ -149,6 +154,46 @@ class MainActivity : FlutterActivity() {
                             AudioManager.STREAM_MUSIC,
                             (fraction * max).toInt().coerceIn(0, max), 0)
                         result.success(volumeState())
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        // In-app update: hand a downloaded APK to the system installer
+        // (overlay install; fixed signing keeps data). Android 8+ needs
+        // the per-app "install unknown apps" grant first.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dtv/update")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "canInstall" -> result.success(
+                        Build.VERSION.SDK_INT < 26 ||
+                            packageManager.canRequestPackageInstalls())
+                    "openInstallSettings" -> {
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            runCatching {
+                                startActivity(Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName")))
+                            }
+                        }
+                        result.success(null)
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrEmpty()) {
+                            result.error("no_path", "missing apk path", null)
+                        } else {
+                            runCatching {
+                                val uri = FileProvider.getUriForFile(
+                                    this, "$packageName.fileprovider", File(path))
+                                startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri,
+                                        "application/vnd.android.package-archive")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                            }.onSuccess { result.success(true) }
+                                .onFailure { result.error("install_failed", it.message, null) }
+                        }
                     }
                     else -> result.notImplemented()
                 }
