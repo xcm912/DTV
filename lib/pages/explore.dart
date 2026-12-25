@@ -164,8 +164,8 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
 
   @override
   Widget build(BuildContext context) {
-    final isPC = MediaQuery.sizeOf(context).width > 800 ||
-        isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    final isPC = MediaQuery.sizeOf(context).width > 800 || isTv;
     const horizontalPadding = 24.0;
 
     return ZenScaffold(
@@ -217,7 +217,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
           ),
 
           if (isLoading || movies.isNotEmpty)
-            _buildPosterGrid(context, horizontalPadding)
+            _buildPosterGrid(context, horizontalPadding, isTv: isTv)
           else if (!_loadFailed)
             SliverToBoxAdapter(
               child: Center(
@@ -271,9 +271,12 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
     );
   }
 
-  Widget _buildPosterGrid(BuildContext context, double horizontalPadding) {
-    final targetWidth = MovieCard.posterWidth(context);
-    final captionHeight = MovieCard.captionHeight * MediaQuery.textScalerOf(context).scale(1);
+  Widget _buildPosterGrid(BuildContext context, double horizontalPadding,
+      {bool isTv = false}) {
+    final targetWidth = MovieCard.posterWidth(context, isTv: isTv);
+    final captionHeight =
+        MovieCard.captionHeightFor(isTv: isTv) *
+        MediaQuery.textScalerOf(context).scale(1);
     final placeholderColor = Theme.of(context).colorScheme.surfaceContainerHighest;
     const spacing = MovieCard.posterSpacing;
 
@@ -285,10 +288,18 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
 
         final count = ((contentWidth + spacing) / (targetWidth + spacing)).floor();
         final columns = count < 1 ? 1 : count;
-        final width = contentWidth < targetWidth ? contentWidth : targetWidth;
+        // TV: stretch each column so the row fills the pane exactly
+        // (Jason: empty strip on the right). Non-TV keeps the fixed
+        // poster width and trailing slack, as before.
+        final width = contentWidth < targetWidth
+            ? contentWidth
+            : isTv
+            ? (contentWidth - (columns - 1) * spacing) / columns
+            : targetWidth;
         final unused = contentWidth - columns * width - (columns - 1) * spacing;
         return SliverPadding(
-          padding: EdgeInsetsDirectional.fromSTEB(gutter, 16, gutter + unused, 16),
+          padding: EdgeInsetsDirectional.fromSTEB(
+              gutter, 16, gutter + (unused > 0 ? unused : 0), 16),
           sliver: SliverGrid.builder(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
