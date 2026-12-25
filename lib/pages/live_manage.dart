@@ -5,6 +5,8 @@ import '../services/config_service.dart';
 import '../models/live.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/edit_dialog.dart';
+import '../widgets/qr_input_panel.dart';
+import '../services/qr_input_service.dart';
 
 class LiveManagePage extends ConsumerStatefulWidget {
   const LiveManagePage({super.key});
@@ -93,6 +95,37 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
                       borderSide: BorderSide.none,
                     ),
                   ),
+                ),
+                const SizedBox(height: 12),
+                QrInputButton(
+                  title: '扫码添加直播源',
+                  fields: const [
+                    QrFormField(key: 'name', label: '源名称'),
+                    QrFormField(key: 'url', label: 'M3U 链接', required: true),
+                    QrFormField(key: 'ua', label: 'User-Agent（可选）'),
+                    QrFormField(key: 'referer', label: 'Referer（可选）'),
+                    QrFormField(key: 'epg', label: 'EPG 地址（可选）'),
+                  ],
+                  onValues: (values) {
+                    name = values['name'] ?? name;
+                    url = values['url'] ?? url;
+                    ua = values['ua'] ?? ua;
+                    referer = values['referer'] ?? referer;
+                    epg = values['epg'] ?? epg;
+                    if (checkUrl(url, required: true) == null && checkUrl(epg) == null) {
+                      Navigator.pop(context, LiveSource(
+                        key: source?.key ?? DateTime.now().millisecondsSinceEpoch.toString(),
+                        name: name.trim().isEmpty ? '新直播源' : name.trim(),
+                        url: url.trim(),
+                        ua: ua.trim().isEmpty ? null : ua.trim(),
+                        referer: referer.trim().isEmpty ? null : referer.trim(),
+                        epg: epg.trim().isEmpty ? null : epg.trim(),
+                        from: source?.from ?? 'custom',
+                        disabled: source?.disabled ?? false,
+                        subscriptionId: source?.subscriptionId,
+                      ));
+                    }
+                  },
                 ),
                 const SizedBox(height: 12),
                 ExpansionTile(
@@ -184,6 +217,7 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
     final horizontalPadding = isPC ? 48.0 : 24.0;
 
     return ZenScaffold(
+      tvFirstFocus: true,
       body: CustomScrollView(
         slivers: [
           ZenSliverAppBar(
