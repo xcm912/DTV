@@ -137,9 +137,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
   }
 
   void _handleMovieTap(BuildContext context, DoubanSubject movie) {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (context) => VideoDetailPage(subject: movie),
-    ));
+    openVideoDetailPage(context, ref, subject: movie);
   }
 
   @override
