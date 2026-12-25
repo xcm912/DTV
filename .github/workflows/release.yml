@@ -323,6 +323,26 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - name: Prepare release notes
+        run: |
+          set -euo pipefail
+          version="${{ needs.source.outputs.tag }}"
+          version="${version#v}"
+          if [ -f "CHANGELOG-${version}.md" ]; then
+            cp "CHANGELOG-${version}.md" release-notes.md
+          else
+            echo "DTV ${{ needs.source.outputs.tag }}" > release-notes.md
+          fi
+          {
+            echo ""
+            echo "---"
+            echo "- Android APK 使用固定签名，可直接覆盖安装保留数据。"
+            echo "- iOS IPA 需要签名后才能安装到设备。"
+            echo "- Windows ZIP 解压后运行 DTV.exe。"
+          } >> release-notes.md
       - uses: actions/download-artifact@v4
         with:
           pattern: DTV-*
@@ -344,10 +364,4 @@ jobs:
           files: release/*
           fail_on_unmatched_files: true
           prerelease: ${{ contains(needs.source.outputs.tag, '-') }}
-          body: |
-            - 修复 TVBox `.py` 站源导入超时。在站源页可导入、查看启用数量并进入站源。
-            - Windows 右上角新增最小化、全屏和关闭按钮。
-
-            - Android APK 使用测试签名。
-            - iOS IPA 需要签名后才能安装到设备。
-            - Windows ZIP 解压后运行 DTV.exe。
+          body_path: release-notes.md
