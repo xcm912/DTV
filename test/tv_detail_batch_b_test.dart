@@ -125,7 +125,8 @@ void main() {
     // Approved mockup elements.
     expect(find.text('预览'), findsOneWidget);
     expect(find.textContaining('⭐ 8.8'), findsOneWidget);
-    expect(find.byKey(const ValueKey('tv-detail-poster')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tv-detail-poster')), findsNothing,
+        reason: '左长方形海报已去掉');
     expect(find.text('简介'), findsWidgets);
     expect(find.textContaining('站源：源站1'), findsOneWidget);
     expect(find.text('选集'), findsWidgets);
@@ -138,8 +139,18 @@ void main() {
     final previewRect = tester.getRect(
       find.byKey(const ValueKey('tv-detail-preview')),
     );
-    expect(previewRect.width, greaterThanOrEqualTo(1280 * 0.29));
-    expect(previewRect.top, lessThan(110));
+    expect(previewRect.width, greaterThanOrEqualTo(1280 * 0.39));
+    expect(previewRect.top, greaterThanOrEqualTo(60),
+        reason: '预览下移不贴顶');
+    // Chips are compact light-translucent, not deep-blue blocks.
+    final epChip = tester.widget<Container>(
+      find
+          .ancestor(of: find.text('第1集'), matching: find.byType(Container))
+          .first,
+    );
+    expect((epChip.constraints?.minHeight ?? 0), lessThanOrEqualTo(38));
+    final epDeco = epChip.decoration! as BoxDecoration;
+    expect(epDeco.color!.a, lessThan(0.3), reason: '选集 chip 浅色半透明');
     expect(find.textContaining('源站2  12 集'), findsOneWidget);
 
     // Action row right reaches 简介; down lands on the source row,
