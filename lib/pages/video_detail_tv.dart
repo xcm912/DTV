@@ -6,10 +6,11 @@ part of 'video_detail.dart';
 /// existing play / switch-source / favorite callbacks — no business
 /// logic is duplicated here.
 ///
-/// Focus model: six explicit zones (back / play / secondary
-/// actions / episodes / sources / description), matching the
-/// visual rows so down from play lands on 选集/换源/收藏 before
-/// the episode row (Jason真机反馈). Up/down moves between zones with
+/// Clean layout after Jason's reference screenshot: big poster on
+/// the left, title/meta/actions on the right, source chips above
+/// episode chips. Focus model: five explicit zones (back / action
+/// row / sources / episodes / description) matching the visual
+/// rows. Up/down moves between zones with
 /// per-zone memory, left/right moves inside a zone, left at a
 /// zone's left edge returns to the big play button, and the media
 /// key goes fullscreen from anywhere (batch A). The preview player
@@ -109,21 +110,22 @@ extension _TvDetailLayout on _VideoDetailPageState {
     final source = _currentSource;
     return [
       [_backFocus],
-      [_tvPlayFocus],
-      [_tvEpisodesBtnFocus, _tvSourcesBtnFocus, _tvFavoriteFocus],
-      [
-        if (group != null) ...[
-          _tvAutoplayFocus,
-          _tvSortFocus,
-          for (final i in _tvEpisodeOrder()) _episodeNode(i),
-        ],
-      ],
+      // One action row like the reference layout: play first
+      // (initial focus), then 简介 / 收藏 / 换源.
+      [_tvPlayFocus, _tvDescBtnFocus, _tvFavoriteFocus, _tvSourcesBtnFocus],
       [
         if (source != null && source.playGroups.length > 1)
           for (var i = 0; i < source.playGroups.length; i++) _tvLineNode(i),
         if (source != null && _tvVersionsOf(source).length > 1)
           for (final v in _tvVersionsOf(source)) _tvVersionNode(v),
         for (final s in _tvOrderedSources()) _sourceNode(s),
+      ],
+      [
+        if (group != null) ...[
+          _tvAutoplayFocus,
+          _tvSortFocus,
+          for (final i in _tvEpisodeOrder()) _episodeNode(i),
+        ],
       ],
       [_tvDescFocus],
     ];
@@ -136,7 +138,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
     return switch (zone) {
       1 => _tvPlayFocus,
       3 => _episodeNode(_currentEpisodeIndex),
-      4 => _currentSource == null ? nodes.first : _sourceNode(_currentSource!),
+      2 => _currentSource == null ? nodes.first : _sourceNode(_currentSource!),
       _ => nodes.first,
     };
   }
@@ -200,8 +202,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
           if (zone == 1) _backFocus.requestFocus();
           return true;
         }
-        // Up walks the visual rows one at a time (episodes ->
-        // secondary actions -> play), never skipping a row.
+        // Up walks the visual rows one at a time (description ->
+        // episodes -> sources -> action row), never skipping a row.
         for (var z = zone - 1; z >= 1; z--) {
           if (zones[z].isNotEmpty) {
             _tvFocusZone(z);
@@ -231,14 +233,12 @@ extension _TvDetailLayout on _VideoDetailPageState {
         : viewport.width >= 1100
         ? 48.0
         : 32.0;
-    final previewWidth = math.min(viewport.width * 0.40, 680.0);
-    // Preview sits lower, roughly aligned with the title block,
-    // instead of hugging the top edge (Jason真机反馈).
-    final previewTopInset = viewport.width >= 1600
-        ? 110.0
-        : viewport.width >= 1100
-        ? 96.0
-        : 64.0;
+    final previewWidth = math.min(viewport.width * 0.30, 560.0);
+    // Preview aligns with the top of the info column; the poster
+    // on the left carries the visual weight now.
+    final previewTopInset = 8.0;
+    final posterHeight = (viewport.height * 0.44).clamp(220.0, 460.0);
+    final posterWidth = posterHeight * 2 / 3;
     final previewHeight = previewWidth * 9 / 16;
     final rate = _fullSubject?.rate ?? widget.subject.rate;
     final group = _selectedLine;
@@ -255,7 +255,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                 // and more cinematic than the blurred poster. Load
                 // failure falls back to the poster backdrop below.
                 ? Opacity(
-                    opacity: 0.55,
+                    opacity: 0.35,
                     child: Image.network(
                       _tmdbBackdropUrl!,
                       key: const ValueKey('tv-detail-tmdb-backdrop'),
@@ -273,7 +273,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                 gradient: LinearGradient(
                   begin: Alignment.centerLeft,
                   end: Alignment.centerRight,
-                  colors: [Color(0xE60B0E14), Color(0x800B0E14)],
+                  colors: [Color(0xF20B0E14), Color(0xB30B0E14)],
                 ),
               ),
             ),
@@ -290,6 +290,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    _buildTvPoster(posterWidth, posterHeight),
+                    const SizedBox(width: 28),
                     Expanded(
                       child: _buildTvInfoColumn(
                         theme,
@@ -315,15 +317,14 @@ extension _TvDetailLayout on _VideoDetailPageState {
                 child: ListView(
                   padding: EdgeInsets.fromLTRB(pad, 0, pad, 16),
                   children: [
-                    _buildTvEpisodeRow(theme),
-                    const SizedBox(height: 16),
                     _buildTvSourceRow(theme),
+                    const SizedBox(height: 16),
+                    _buildTvEpisodeRow(theme),
                     const SizedBox(height: 16),
                     _buildTvDescription(theme),
                   ],
                 ),
               ),
-              _buildTvHintBar(theme),
             ],
           ),
         ),
@@ -346,18 +347,40 @@ extension _TvDetailLayout on _VideoDetailPageState {
     );
   }
 
+  /// Big poster on the left, like the reference layout. Ambient:
+  /// never a focus target.
+  Widget _buildTvPoster(double width, double height) {
+    return SizedBox(
+      key: const ValueKey('tv-detail-poster'),
+      width: width,
+      height: height,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: CoverImage(
+          imageUrl: widget.subject.cover,
+          aspectRatio: 2 / 3,
+          fit: BoxFit.cover,
+          errorWidget: const ColoredBox(color: Color(0xFF141A26)),
+          placeholder: const ColoredBox(color: Color(0xFF141A26)),
+        ),
+      ),
+    );
+  }
+
   Widget _buildTvInfoColumn(
     ThemeData theme,
     Size viewport, {
     required String rate,
     required int? episodeCount,
   }) {
+    final source = _currentSource;
     final meta = <String>[
-      if (rate.isNotEmpty && rate != '0.0') '⭐ $rate',
+      if (source != null) '站源：${source.sourceName}',
       if (widget.subject.year != null && widget.subject.year!.isNotEmpty)
-        widget.subject.year!,
-      if (episodeCount != null) '$episodeCount 集',
-      if (_currentSource != null) '当前源：${_currentSource!.sourceName}',
+        '年份：${widget.subject.year}',
+      if (source?.typeName != null && source!.typeName!.isNotEmpty)
+        '类型：${source.typeName}',
+      if (rate.isNotEmpty && rate != '0.0') '⭐ $rate',
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -370,69 +393,60 @@ extension _TvDetailLayout on _VideoDetailPageState {
               color: Colors.white,
               onPressed: _leaveDetails,
             ),
-            if (widget.subject.year != null && widget.subject.year!.isNotEmpty)
+            if (episodeCount != null && episodeCount > 1)
               Text(
-                widget.subject.year!,
-                style: const TextStyle(
-                  fontSize: 18,
-                  letterSpacing: 3,
-                  color: Color(0xFFFFD166),
-                ),
+                '更新至第$episodeCount集',
+                style: const TextStyle(fontSize: 17, color: Color(0xFFD7DCE6)),
               ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         Text(
           widget.subject.title,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: viewport.width < 1100 ? 34 : 44,
+            fontSize: viewport.width < 1100 ? 32 : 42,
             fontWeight: FontWeight.w800,
             color: Colors.white,
             height: 1.15,
           ),
         ),
-        const SizedBox(height: 10),
-        Text(
-          meta.join('  ·  '),
-          style: const TextStyle(fontSize: 18, color: Color(0xFFD7DCE6)),
-        ),
+        if (meta.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            meta.join('   '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 17, color: Color(0xFFD7DCE6)),
+          ),
+        ],
         if (_tvDescription.isNotEmpty) ...[
           const SizedBox(height: 10),
           Text(
-            _tvDescription,
+            '简介：$_tvDescription',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 18,
+              fontSize: 17,
               height: 1.55,
               color: Color(0xFFC9D1DE),
             ),
           ),
         ],
-        const SizedBox(height: 20),
-        // Play on its own row, secondary actions on the next, so
-        // D-pad down walks the rows exactly as they look.
-        _buildTvPlayButton(theme),
-        const SizedBox(height: 12),
+        const SizedBox(height: 18),
+        // One clean action row: play (initial focus) + 简介/收藏/换源.
         Wrap(
           spacing: 14,
           runSpacing: 12,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            _buildTvPlayButton(theme),
             _buildTvSecondaryButton(
               theme,
-              focusNode: _tvEpisodesBtnFocus,
-              icon: LucideIcons.listVideo,
-              label: '选集',
-              onActivate: () => _tvFocusZone(3),
-            ),
-            _buildTvSecondaryButton(
-              theme,
-              focusNode: _tvSourcesBtnFocus,
-              icon: LucideIcons.layers,
-              label: '换源',
+              focusNode: _tvDescBtnFocus,
+              icon: LucideIcons.fileText,
+              label: '简介',
               onActivate: () => _tvFocusZone(4),
             ),
             _buildTvSecondaryButton(
@@ -442,6 +456,13 @@ extension _TvDetailLayout on _VideoDetailPageState {
               label: _isFavorite ? '已收藏' : '收藏',
               selected: _isFavorite,
               onActivate: () => unawaited(_toggleTvFavorite()),
+            ),
+            _buildTvSecondaryButton(
+              theme,
+              focusNode: _tvSourcesBtnFocus,
+              icon: LucideIcons.layers,
+              label: '换源',
+              onActivate: () => _tvFocusZone(2),
             ),
           ],
         ),
@@ -889,61 +910,6 @@ extension _TvDetailLayout on _VideoDetailPageState {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildTvHintBar(ThemeData theme) {
-    const style = TextStyle(fontSize: 16, color: Color(0xFF9AA7BA));
-    const bold = TextStyle(
-      fontSize: 16,
-      fontWeight: FontWeight.bold,
-      color: Colors.white,
-    );
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      decoration: const BoxDecoration(
-        color: Color(0xFF070A10),
-        border: Border(top: BorderSide(color: Color(0xFF1C2536))),
-      ),
-      child: const Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 28,
-        children: [
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: '确认 ', style: bold),
-                TextSpan(text: '播放/全屏', style: style),
-              ],
-            ),
-          ),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: '方向键 ', style: bold),
-                TextSpan(text: '移动', style: style),
-              ],
-            ),
-          ),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: '返回 ', style: bold),
-                TextSpan(text: '上一级', style: style),
-              ],
-            ),
-          ),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: '播放键 ', style: bold),
-                TextSpan(text: '任意位置全屏', style: style),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

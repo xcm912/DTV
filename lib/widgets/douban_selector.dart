@@ -92,7 +92,9 @@ class DoubanSelector extends ConsumerWidget {
     final isDefault = currentVal == cat.defaultValue;
     final theme = Theme.of(context);
 
-    return PopupMenuButton<String>(
+    return TvFocusBorder(
+      borderRadius: 10,
+      child: PopupMenuButton<String>(
       tooltip: '',
       offset: const Offset(0, 42),
       surfaceTintColor: Colors.transparent,
@@ -165,6 +167,7 @@ class DoubanSelector extends ConsumerWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

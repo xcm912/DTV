@@ -143,7 +143,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   final _backFocus = FocusNode(debugLabel: 'tv-detail-back');
   // TV batch B: zone focus nodes for the TV-only layout
   // (video_detail_tv.dart). All uses are isTvMode-gated.
-  final _tvEpisodesBtnFocus = FocusNode(debugLabel: 'tv-detail-episodes-btn');
+  final _tvDescBtnFocus = FocusNode(debugLabel: 'tv-detail-desc-btn');
   final _tvSourcesBtnFocus = FocusNode(debugLabel: 'tv-detail-sources-btn');
   final _tvFavoriteFocus = FocusNode(debugLabel: 'tv-detail-favorite');
   final _tvAutoplayFocus = FocusNode(debugLabel: 'tv-detail-autoplay');
@@ -1112,7 +1112,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     _tvPlayFocus.dispose();
     _collapseFocus.dispose();
     _backFocus.dispose();
-    _tvEpisodesBtnFocus.dispose();
+    _tvDescBtnFocus.dispose();
     _tvSourcesBtnFocus.dispose();
     _tvFavoriteFocus.dispose();
     _tvAutoplayFocus.dispose();

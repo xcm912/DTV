@@ -24,6 +24,12 @@ class _TmdbSettingsPageState extends ConsumerState<TmdbSettingsPage> {
   final _apiBase = TextEditingController();
   final _imageBase = TextEditingController();
   bool _loaded = false;
+  // The built-in default key is never shown in plain text: the
+  // field displays a star mask, read-only and not selectable, so
+  // it cannot be copied from the settings UI. A key the user
+  // typed themselves stays visible as entered.
+  bool _builtinKey = false;
+  static const _keyMask = '****************';
   bool _testingApi = false;
   bool _testingImage = false;
 
@@ -45,7 +51,10 @@ class _TmdbSettingsPageState extends ConsumerState<TmdbSettingsPage> {
     final settings = await ref.read(configServiceProvider).getTmdbSettings();
     if (!mounted) return;
     setState(() {
-      _apiKey.text = settings.apiKey;
+      _builtinKey =
+          settings.apiKey.isNotEmpty &&
+          settings.apiKey == TmdbSettings.defaults.apiKey;
+      _apiKey.text = _builtinKey ? _keyMask : settings.apiKey;
       _apiBase.text = settings.apiBase;
       _imageBase.text = settings.imageBase;
       _loaded = true;
@@ -53,7 +62,9 @@ class _TmdbSettingsPageState extends ConsumerState<TmdbSettingsPage> {
   }
 
   TmdbSettings get _current => TmdbSettings(
-    apiKey: _apiKey.text.trim(),
+    apiKey: _builtinKey
+        ? TmdbSettings.defaults.apiKey
+        : _apiKey.text.trim(),
     apiBase: _apiBase.text.trim(),
     imageBase: _imageBase.text.trim(),
   );
@@ -84,7 +95,8 @@ class _TmdbSettingsPageState extends ConsumerState<TmdbSettingsPage> {
     await ref.read(configServiceProvider).clearTmdbSettings();
     if (!mounted) return;
     setState(() {
-      _apiKey.text = TmdbSettings.defaults.apiKey;
+      _builtinKey = true;
+      _apiKey.text = _keyMask;
       _apiBase.text = TmdbSettings.defaults.apiBase;
       _imageBase.text = TmdbSettings.defaults.imageBase;
     });
@@ -102,6 +114,8 @@ class _TmdbSettingsPageState extends ConsumerState<TmdbSettingsPage> {
     required TextEditingController controller,
     String? hint,
     bool obscure = false,
+    bool readOnly = false,
+    Widget? suffix,
     VoidCallback? onTest,
     bool testing = false,
   }) {
@@ -111,6 +125,8 @@ class _TmdbSettingsPageState extends ConsumerState<TmdbSettingsPage> {
       child: TextField(
         controller: controller,
         obscureText: obscure,
+        readOnly: readOnly,
+        enableInteractiveSelection: !readOnly,
         autocorrect: false,
         enableSuggestions: false,
         decoration: InputDecoration(
@@ -119,12 +135,13 @@ class _TmdbSettingsPageState extends ConsumerState<TmdbSettingsPage> {
           filled: true,
           fillColor: theme.colorScheme.onSurface.withValues(alpha: 0.04),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-          suffixIcon: onTest == null
-              ? null
-              : TextButton(
-                  onPressed: testing ? null : onTest,
-                  child: Text(testing ? '测试中…' : '测试'),
-                ),
+          suffixIcon: suffix ??
+              (onTest == null
+                  ? null
+                  : TextButton(
+                    onPressed: testing ? null : onTest,
+                    child: Text(testing ? '测试中…' : '测试'),
+                  )),
         ),
       ),
     );
@@ -189,9 +206,21 @@ class _TmdbSettingsPageState extends ConsumerState<TmdbSettingsPage> {
                         )
                       else ...[
                         _field(
-                          label: 'TMDB Api Key',
+                          label: _builtinKey
+                              ? 'TMDB Api Key（内置）'
+                              : 'TMDB Api Key',
                           controller: _apiKey,
                           hint: '留空关闭 TMDB 背景大图',
+                          readOnly: _builtinKey,
+                          suffix: _builtinKey
+                              ? TextButton(
+                                  onPressed: () => setState(() {
+                                    _builtinKey = false;
+                                    _apiKey.clear();
+                                  }),
+                                  child: const Text('更换'),
+                                )
+                              : null,
                         ),
                         _field(
                           label: 'API 代理地址',
