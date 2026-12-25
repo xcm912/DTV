@@ -208,9 +208,15 @@ class QrInputButton extends ConsumerWidget {
                 fields: fields,
                 size: 180,
                 onSubmit: (values) async {
-                  onValues(values);
-                  Future<void>.delayed(const Duration(milliseconds: 400), () {
-                    if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  // Close the QR dialog first, then deliver values: many
+                  // call sites pop their own parent dialog in onValues,
+                  // and Navigator.pop always pops the topmost route, so
+                  // delivering first popped the QR dialog with the
+                  // values and the delayed pop discarded the parent
+                  // dialog as cancelled (web-source QR add did nothing).
+                  if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    onValues(values);
                   });
                   return null;
                 },
