@@ -239,3 +239,156 @@ class _TvFocusBorderState extends ConsumerState<TvFocusBorder> {
     );
   }
 }
+
+/// Global TV focus ring fallback. Many Material controls (ListTile,
+/// Switch, buttons, text fields, dialog actions) have no visible TV
+/// focus because the TV theme focus fill is transparent by design.
+/// This overlay draws the blue outline around whatever actually holds
+/// focus, unless a RemoteAction/TvFocusBorder already draws one.
+/// TV only; other platforms render the child untouched.
+class TvFocusOverlay extends ConsumerStatefulWidget {
+  const TvFocusOverlay({super.key, required this.child});
+  final Widget child;
+  @override
+  ConsumerState<TvFocusOverlay> createState() => _TvFocusOverlayState();
+}
+
+class _TvFocusOverlayState extends ConsumerState<TvFocusOverlay> {
+  Rect? _rect;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final isTv = isTvMode(context, ref.read(androidTvProvider).value ?? false);
+      final focused = FocusManager.instance.primaryFocus;
+      Rect? rect;
+      if (isTv &&
+          focused != null &&
+          focused is! FocusScopeNode &&
+          focused.context?.findRenderObject()?.attached == true &&
+          focused.context?.findAncestorWidgetOfExactType<RemoteAction>() ==
+              null &&
+          focused.context?.findAncestorWidgetOfExactType<TvFocusBorder>() ==
+              null) {
+        final box = context.findRenderObject() as RenderBox?;
+        final target = focused.context!.findRenderObject() as RenderBox?;
+        if (box != null && target != null && box.hasSize && target.hasSize) {
+          final offset = target.localToGlobal(Offset.zero, ancestor: box);
+          rect = offset & target.size;
+          // Skip full-screen focus nodes (player surface etc.).
+          if (rect.width > box.size.width * .92 &&
+              rect.height > box.size.height * .92) {
+            rect = null;
+          }
+        }
+      }
+      if (rect != _rect) setState(() => _rect = rect);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(androidTvProvider);
+    _refresh();
+    final rect = _rect;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (_) {
+        _refresh();
+        return false;
+      },
+      child: Stack(
+        children: [
+          widget.child,
+          if (rect != null)
+            Positioned.fromRect(
+              rect: rect.inflate(2),
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: RemoteAction.focusBorderColor,
+                      width: 3.5,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Claims an explicit first focus for a pushed TV page: when the page
+/// appears and focus is still on the previous page (or nowhere), focus
+/// moves to the first focusable element in reading order. Retries for
+/// a short window so async lists get a first focus too, but never
+/// steals focus once the user is inside the page. No-op off TV.
+class TvFirstFocus extends ConsumerStatefulWidget {
+  const TvFirstFocus({super.key, required this.child});
+  final Widget child;
+  @override
+  ConsumerState<TvFirstFocus> createState() => _TvFirstFocusState();
+}
+
+class _TvFirstFocusState extends ConsumerState<TvFirstFocus> {
+  final _scope = FocusScopeNode(debugLabel: 'TV page first focus');
+  bool _claimed = false;
+  int _attempts = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tryClaim());
+  }
+
+  @override
+  void dispose() {
+    _scope.dispose();
+    super.dispose();
+  }
+
+  void _tryClaim() {
+    if (!mounted || _claimed) return;
+    final isTv = isTvMode(context, ref.read(androidTvProvider).value ?? false);
+    if (!isTv) return;
+    if (_scope.focusedChild != null) {
+      _claimed = true;
+      return;
+    }
+    final target = _scope.traversalDescendants
+        .where((node) =>
+            node is! FocusScopeNode &&
+            node.canRequestFocus &&
+            !node.skipTraversal &&
+            node.context?.findRenderObject()?.attached == true)
+        .firstOrNull;
+    if (target != null) {
+      _claimed = true;
+      target.requestFocus();
+      return;
+    }
+    if (++_attempts < 20) {
+      Future<void>.delayed(const Duration(milliseconds: 150), _tryClaim);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(androidTvProvider);
+    return FocusScope(node: _scope, child: widget.child);
+  }
+}
