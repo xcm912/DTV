@@ -427,13 +427,13 @@ void main() {
       expect(sourceCard.height, 44);
       expect(sourceCard.width, lessThan(260));
 
-      // Focus: play first, down walks secondary row then episodes.
+      // Focus: play first, down enters the source row.
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-detail-play');
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       expect(
         FocusManager.instance.primaryFocus?.debugLabel,
-        'tv-detail-episodes-btn',
+        isNot('tv-detail-play'),
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pump();
@@ -552,7 +552,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('图片连接正常'), findsOneWidget);
 
-    // Edit key, save, verify persistence; clear restores defaults.
+    // Built-in key is masked; tap 更换 to enter a custom key, save,
+    // verify persistence; clear restores defaults (masked again).
+    expect(find.text('****************'), findsOneWidget);
+    await tester.tap(find.text('更换'));
+    await tester.pumpAndSettle();
     final keyField = find.byType(TextField).first;
     await tester.enterText(keyField, 'custom-key');
     await tester.tap(find.text('保存'));

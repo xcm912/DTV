@@ -143,23 +143,25 @@ void main() {
     await pumpDetail(tester);
     expect(_playFocused(), isTrue);
 
-    // Down from play lands on the secondary row first (选集),
-    // right walks 换源/收藏, up returns to play.
-    await _press(tester, LogicalKeyboardKey.arrowDown);
+    // Right walks the action row 简介/收藏/换源, left returns to play.
+    await _press(tester, LogicalKeyboardKey.arrowRight);
     expect(
       FocusManager.instance.primaryFocus?.debugLabel,
-      'tv-detail-episodes-btn',
+      'tv-detail-desc-btn',
     );
+    await _press(tester, LogicalKeyboardKey.arrowRight);
     await _press(tester, LogicalKeyboardKey.arrowRight);
     expect(
       FocusManager.instance.primaryFocus?.debugLabel,
       'tv-detail-sources-btn',
     );
-    await _press(tester, LogicalKeyboardKey.arrowUp);
-    expect(_playFocused(), isTrue, reason: '次级行上键应回大按钮');
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_playFocused(), isTrue, reason: '操作排左键应回大按钮');
 
-    // Down twice enters the episode row at the current episode;
-    // left walks sort/autoplay chips, then home to play.
+    // Down to sources, down again enters episodes at the current
+    // episode; left walks sort/autoplay chips, then home to play.
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(_playFocused(), isFalse);
@@ -168,9 +170,7 @@ void main() {
     await _press(tester, LogicalKeyboardKey.arrowLeft);
     expect(_playFocused(), isTrue, reason: '选集行左边缘应回大按钮');
 
-    // Down three times reaches the source row; left edge home.
-    await _press(tester, LogicalKeyboardKey.arrowDown);
-    await _press(tester, LogicalKeyboardKey.arrowDown);
+    // Down reaches the source row; left edge home.
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(_playFocused(), isFalse);
     await _press(tester, LogicalKeyboardKey.arrowLeft);
@@ -178,8 +178,6 @@ void main() {
 
     // Media play key from inside the source row: straight to
     // fullscreen without hunting for the player focus.
-    await _press(tester, LogicalKeyboardKey.arrowDown);
-    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.mediaPlayPause);
     await tester.pumpAndSettle();
@@ -194,8 +192,6 @@ void main() {
     tester,
   ) async {
     await pumpDetail(tester);
-    await _press(tester, LogicalKeyboardKey.arrowDown); // secondary row
-    await _press(tester, LogicalKeyboardKey.arrowDown); // episode row
     await _press(tester, LogicalKeyboardKey.arrowDown); // source row
     await _press(tester, LogicalKeyboardKey.arrowRight); // 源站2
     await _press(tester, LogicalKeyboardKey.select);
@@ -204,7 +200,7 @@ void main() {
     if (video.events.length > 1) video.ready(1);
     await tester.pumpAndSettle();
     expect(_playFocused(), isTrue, reason: '换源后焦点回大按钮');
-    expect(find.textContaining('当前源：源站2'), findsOneWidget);
+    expect(find.textContaining('站源：源站2'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

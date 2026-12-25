@@ -130,6 +130,7 @@ class RemoteAction extends ConsumerStatefulWidget {
 
 class _RemoteActionState extends ConsumerState<RemoteAction> {
   bool _highlight = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -141,6 +142,11 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
       autofocus: widget.autofocus,
       onShowFocusHighlight: (value) => setState(() => _highlight = value),
       onFocusChange: (focused) {
+        // Some TV boxes stay in touch highlight mode, so
+        // onShowFocusHighlight never fires and the ring never
+        // shows (Jason: 继续观看/筛选焦点靠猜). On TV the ring
+        // follows actual focus instead.
+        if (focused != _focused) setState(() => _focused = focused);
         widget.onFocusChange?.call(focused);
         if (!focused) return;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -168,13 +174,13 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
       // through the whole box and tints the poster blue (Jason's TV
       // screenshot). Non-TV keeps the original ring only.
       child: AnimatedScale(
-        scale: isTv && _highlight ? 1.04 : 1,
+        scale: isTv && (_highlight || _focused) ? 1.04 : 1,
         duration: const Duration(milliseconds: 120),
         child: DecoratedBox(
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: _highlight
+            border: (_highlight || (isTv && _focused))
                 ? Border.all(
                     color: isTv
                         ? RemoteAction.focusBorderColor
@@ -199,11 +205,7 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
 /// phone it renders the child untouched (their focus fill comes from
 /// the default theme, as before).
 class TvFocusBorder extends ConsumerStatefulWidget {
-  const TvFocusBorder({
-    super.key,
-    required this.child,
-    this.borderRadius = 12,
-  });
+  const TvFocusBorder({super.key, required this.child, this.borderRadius = 12});
 
   final Widget child;
   final double borderRadius;

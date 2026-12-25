@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.27-blue" alt="Version 1.1.27">
+  <img src="https://img.shields.io/badge/version-1.1.28-blue" alt="Version 1.1.28">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -270,7 +270,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.27**：TV 详情页去侧栏全屏沉浸、选集/播放源改小，新增 TMDB 设置与详情页大图海报背景。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.28**：TV 详情页改清爽格局（左大海报+右信息+源/选集 chips）、去底部按键提示、继续观看与筛选焦点蓝框补齐、TMDB 内置 Key 星号掩码。
 
 ---
 

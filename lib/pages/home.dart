@@ -527,7 +527,9 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                 );
                 openVideoDetailPage(context, ref, subject: subject);
               },
-              child: ZenGlassContainer(
+              child: TvFocusBorder(
+                borderRadius: 18,
+                child: ZenGlassContainer(
                 borderRadius: 18,
                 blur: 30,
                 child: Stack(
@@ -631,6 +633,7 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                       ],
                     ),
                   ],
+                ),
                 ),
               ),
             ),
