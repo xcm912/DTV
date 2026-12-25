@@ -43,6 +43,21 @@ class ZenTheme {
   static ButtonStyle? _tvButtonStyle(bool tvFocus, Color resting) =>
       tvFocus ? ButtonStyle(side: _tvFocusedSide(resting)) : null;
 
+  /// TV only: a selected chip is a quiet neutral fill. The bright
+  /// blue ring is reserved for remote focus alone, so selected and
+  /// focused never look alike from across the room (Jason).
+  static ChipThemeData? _tvChipTheme(bool tvFocus, Brightness brightness) =>
+      tvFocus
+      ? ChipThemeData(
+          selectedColor: brightness == Brightness.dark
+              ? const Color(0xFF3A3A3C)
+              : const Color(0xFFD1D1D6),
+          checkmarkColor: brightness == Brightness.dark
+              ? Colors.white
+              : Colors.black,
+        )
+      : null;
+
   // --- 字体设置 ---
 
   static TextTheme _buildTextTheme(Color primaryColor, Color secondaryColor) {
@@ -162,6 +177,7 @@ class ZenTheme {
           style: _tvButtonStyle(tvFocus, const Color(0xFFD1D1D6))),
       iconButtonTheme: IconButtonThemeData(
           style: _tvButtonStyle(tvFocus, Colors.transparent)),
+      chipTheme: _tvChipTheme(tvFocus, Brightness.light),
       colorScheme: const ColorScheme.light(
         primary: lightAccent,
         onPrimary: Colors.white,
@@ -222,6 +238,7 @@ class ZenTheme {
           style: _tvButtonStyle(tvFocus, const Color(0xFF38383A))),
       iconButtonTheme: IconButtonThemeData(
           style: _tvButtonStyle(tvFocus, Colors.transparent)),
+      chipTheme: _tvChipTheme(tvFocus, Brightness.dark),
       colorScheme: const ColorScheme.dark(
         primary: darkAccent,
         onPrimary: Colors.black,
