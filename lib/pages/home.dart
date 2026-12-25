@@ -101,7 +101,8 @@ class _HomePageState extends ConsumerState<HomePage> {
     String key,
     AsyncValue<List<DoubanSubject>> data,
   ) {
-    final posterWidth = MovieCard.posterWidth(context);
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    final posterWidth = MovieCard.posterWidth(context, isTv: isTv);
     final scrollController = _getScrollController(key);
     final showLeft = _showLeftArrow[key] ?? false;
     final showRight = _showRightArrow[key] ?? true;
@@ -143,7 +144,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         SizedBox(
           height:
               posterWidth / MovieCard.posterAspectRatio +
-              MovieCard.captionHeight,
+              MovieCard.captionHeightFor(isTv: isTv),
           child: data.maybeWhen(
             skipLoadingOnReload: true,
             skipLoadingOnRefresh: true,
