@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector/file_selector.dart' show getSaveLocation;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +16,7 @@ import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
 import '../widgets/enhanced_source_ui.dart';
 import '../widgets/qr_input_panel.dart';
+import '../widgets/tv_file_import.dart';
 import '../services/qr_input_service.dart';
 import 'play.dart';
 
@@ -48,20 +49,24 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
   }
 
   Future<void> _import() => _change(() async {
-    final file = await openFile(acceptedTypeGroups: const [
-      XTypeGroup(label: 'HTML / JSON', extensions: ['html', 'htm', 'json'],
-        uniformTypeIdentifiers: ['public.html', 'public.json'], mimeTypes: ['text/html', 'application/json']),
-    ]);
-    if (file == null) return;
+    final files = await pickImportFiles(
+      context,
+      ref,
+      extensions: const ['html', 'htm', 'json'],
+      maxBytes: WebSourceService.maxBundleBytes,
+      title: '导入网页源',
+    );
+    if (files.isEmpty) return;
+    final file = files.first;
     final isBundle = file.name.toLowerCase().endsWith('.json');
-    if (await file.length() > (isBundle ? WebSourceService.maxBundleBytes : WebSourceService.maxBytes)) {
+    if (file.bytes.length >
+        (isBundle ? WebSourceService.maxBundleBytes : WebSourceService.maxBytes)) {
       throw FormatException(isBundle ? '网页源清单不能超过 16 MB' : '请选择不超过 2 MB 的 HTML 文件');
     }
-    final bytes = await file.readAsBytes();
     if (isBundle) {
-      await _importBundle(utf8.decode(bytes));
+      await _importBundle(utf8.decode(file.bytes));
     } else {
-      await _service.add(bytes);
+      await _service.add(file.bytes);
     }
   });
 
