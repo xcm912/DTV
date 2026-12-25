@@ -6,6 +6,7 @@ import '../models/site.dart';
 import '../models/live.dart';
 import '../models/subscription.dart';
 import 'hls_ad_rules.dart';
+import 'tmdb_service.dart';
 
 final configServiceProvider = Provider((ref) => ConfigService());
 final hlsAdRulesProvider = FutureProvider(
@@ -39,6 +40,9 @@ class ConfigService {
   static const String keyAdBlockKeywords = 'ad_block_keywords';
   static const String keyAdBlockWhitelist = 'ad_block_whitelist';
   static const String keyHlsAdRules = 'hls_ad_rules';
+  static const String keyTmdbApiKey = 'tmdb_api_key';
+  static const String keyTmdbApiBase = 'tmdb_api_base';
+  static const String keyTmdbImageBase = 'tmdb_image_base';
 
   static const List<String> defaultAdKeywords = [
     'ads', 'union', 'click', 'p6p', 'pop', 'short.mp4', 'advert', 'adv.', 
@@ -300,6 +304,34 @@ class ConfigService {
   Future<void> setDoubanImageProxyType(String type) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(keyDoubanImageProxy, type);
+  }
+
+  /// TMDB connection settings; unset fields fall back to the
+  /// built-in defaults, an explicitly saved empty key disables TMDB.
+  Future<TmdbSettings> getTmdbSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    return TmdbSettings(
+      apiKey: prefs.getString(keyTmdbApiKey) ?? TmdbSettings.defaults.apiKey,
+      apiBase:
+          prefs.getString(keyTmdbApiBase) ?? TmdbSettings.defaults.apiBase,
+      imageBase:
+          prefs.getString(keyTmdbImageBase) ?? TmdbSettings.defaults.imageBase,
+    );
+  }
+
+  Future<void> saveTmdbSettings(TmdbSettings settings) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(keyTmdbApiKey, settings.apiKey.trim());
+    await prefs.setString(keyTmdbApiBase, settings.apiBase.trim());
+    await prefs.setString(keyTmdbImageBase, settings.imageBase.trim());
+  }
+
+  /// Drop saved TMDB settings so the built-in defaults apply again.
+  Future<void> clearTmdbSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(keyTmdbApiKey);
+    await prefs.remove(keyTmdbApiBase);
+    await prefs.remove(keyTmdbImageBase);
   }
 
   Future<bool> getTeenageMode() async {

@@ -592,13 +592,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       final candidates = (group ?? [item]).toList();
       final preferred = VideoResultGrouping.bySource(candidates).length == 1
           ? item : null;
-      await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => VideoDetailPage(
-          subject: subject,
-          searchResults: candidates,
-          preferredSource: preferred,
-        ),
-      ));
+      await openVideoDetailPage(
+        context,
+        ref,
+        subject: subject,
+        searchResults: candidates,
+        preferredSource: preferred,
+      );
     }
   }
 

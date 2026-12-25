@@ -16,6 +16,7 @@ import '../providers/history_provider.dart';
 import '../services/video_quality_service.dart';
 import '../services/source_optimizer_service.dart';
 import '../services/tvbox_service.dart';
+import '../services/tmdb_service.dart';
 import '../services/catpaw_service.dart';
 import '../services/hiker_service.dart';
 import '../services/web_source_discovery.dart';
@@ -29,6 +30,30 @@ import '../widgets/remote_action.dart';
 import '../providers/android_tv_provider.dart';
 
 part 'video_detail_tv.dart';
+
+/// Open the detail page. On TV it is pushed on the root navigator
+/// so the shell sidebar disappears and the detail page is fully
+/// immersive (Jason真机反馈：侧栏留在详情页很难看）; back returns to
+/// the shell with its sidebar and focus memory intact. Other
+/// platforms keep the in-shell push exactly as before.
+Future<void> openVideoDetailPage(
+  BuildContext context,
+  WidgetRef ref, {
+  required DoubanSubject subject,
+  List<VideoDetail> searchResults = const [],
+  VideoDetail? preferredSource,
+}) {
+  final tv = isTvMode(context, ref.read(androidTvProvider).value ?? false);
+  return Navigator.of(context, rootNavigator: tv).push(
+    MaterialPageRoute<void>(
+      builder: (_) => VideoDetailPage(
+        subject: subject,
+        searchResults: searchResults,
+        preferredSource: preferredSource,
+      ),
+    ),
+  );
+}
 
 class VideoDetailPage extends ConsumerStatefulWidget {
   final DoubanSubject subject;
@@ -129,6 +154,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   final _tvZoneMemory = <int, FocusNode>{};
   bool _tvDescExpanded = false;
   bool _isFavorite = false;
+  // TMDB backdrop art for the TV detail background; null keeps the
+  // blurred poster backdrop (no match / offline / TMDB disabled).
+  String? _tmdbBackdropUrl;
   bool _tvPlayInitialClaimed = false;
   bool _tvPlayReadyClaimed = false;
   bool _tvFullscreen = false;
@@ -157,6 +185,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     _doubanId = widget.subject.id;
     _checkHistoryAndLoadData();
     unawaited(_loadTvFavorite());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isTv) unawaited(_loadTmdbBackdrop());
+    });
   }
 
   @override
@@ -1237,6 +1268,37 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
 
   bool get _isTv =>
       isTvMode(context, ref.read(androidTvProvider).value ?? false);
+
+  /// TV-only: match this title on TMDB and use its backdrop art as
+  /// the detail background. Any miss/failure leaves the poster
+  /// backdrop in place, silently.
+  Future<void> _loadTmdbBackdrop() async {
+    try {
+      final settings = await ref.read(configServiceProvider).getTmdbSettings();
+      if (!mounted || !settings.isUsable) return;
+      final episodeHint = [
+        if (widget.preferredSource != null) widget.preferredSource!,
+        ...widget.searchResults,
+      ].fold<int>(
+        0,
+        (max, source) => source.playGroups.fold<int>(
+          max,
+          (m, group) => group.urls.length > m ? group.urls.length : m,
+        ),
+      );
+      final url = await ref
+          .read(tmdbServiceProvider)
+          .findBackdropUrl(
+            settings: settings,
+            title: widget.subject.title,
+            year: widget.subject.year,
+            isTvHint: episodeHint > 1,
+          );
+      if (mounted && url != null && url != _tmdbBackdropUrl) {
+        setState(() => _tmdbBackdropUrl = url);
+      }
+    } catch (_) {}
+  }
 
   /// Park remote focus on the TV big play button (next frame, once
   /// the button is in the tree and this page is the current route).

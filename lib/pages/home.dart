@@ -91,9 +91,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 
   void _handleMovieTap(BuildContext context, DoubanSubject movie) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (context) => VideoDetailPage(subject: movie)),
-    );
+    openVideoDetailPage(context, ref, subject: movie);
   }
 
   Widget _buildSection(
@@ -527,11 +525,7 @@ class _ContinueWatchingCardState extends ConsumerState<_ContinueWatchingCard> {
                   cover: record.cover,
                   year: record.year,
                 );
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                  builder: (context) => VideoDetailPage(subject: subject),
-                  ),
-                );
+                openVideoDetailPage(context, ref, subject: subject);
               },
               child: ZenGlassContainer(
                 borderRadius: 18,

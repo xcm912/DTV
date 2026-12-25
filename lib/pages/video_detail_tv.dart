@@ -250,18 +250,20 @@ extension _TvDetailLayout on _VideoDetailPageState {
         const Positioned.fill(child: ColoredBox(color: Color(0xFF0B0E14))),
         Positioned.fill(
           child: IgnorePointer(
-            child: Opacity(
-              opacity: 0.32,
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: CoverImage(
-                  imageUrl: widget.subject.cover,
-                  aspectRatio: 16 / 9,
-                  errorWidget: const ColoredBox(color: Color(0xFF141A26)),
-                  placeholder: const ColoredBox(color: Color(0xFF141A26)),
-                ),
-              ),
-            ),
+            child: _tmdbBackdropUrl != null
+                // TMDB backdrop art matched by title: sharp, wider
+                // and more cinematic than the blurred poster. Load
+                // failure falls back to the poster backdrop below.
+                ? Opacity(
+                    opacity: 0.55,
+                    child: Image.network(
+                      _tmdbBackdropUrl!,
+                      key: const ValueKey('tv-detail-tmdb-backdrop'),
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => _posterBackdrop(),
+                    ),
+                  )
+                : _posterBackdrop(),
           ),
         ),
         const Positioned.fill(
@@ -314,9 +316,9 @@ extension _TvDetailLayout on _VideoDetailPageState {
                   padding: EdgeInsets.fromLTRB(pad, 0, pad, 16),
                   children: [
                     _buildTvEpisodeRow(theme),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 16),
                     _buildTvSourceRow(theme),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 16),
                     _buildTvDescription(theme),
                   ],
                 ),
@@ -326,6 +328,21 @@ extension _TvDetailLayout on _VideoDetailPageState {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _posterBackdrop() {
+    return Opacity(
+      opacity: 0.32,
+      child: ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: CoverImage(
+          imageUrl: widget.subject.cover,
+          aspectRatio: 16 / 9,
+          errorWidget: const ColoredBox(color: Color(0xFF141A26)),
+          placeholder: const ColoredBox(color: Color(0xFF141A26)),
+        ),
+      ),
     );
   }
 
@@ -535,13 +552,13 @@ extension _TvDetailLayout on _VideoDetailPageState {
 
   Widget _buildTvRowHeading(String title, {String? status}) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
           Text(
             title,
             style: const TextStyle(
-              fontSize: 20,
+              fontSize: 18,
               fontWeight: FontWeight.bold,
               color: Color(0xFFAEB8C8),
             ),
@@ -571,7 +588,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
         _buildTvRowHeading('选集', status: status),
         if (group == null)
           Container(
-            height: 64,
+            height: 48,
             alignment: Alignment.centerLeft,
             child: Text(
               _noSitesConfigured
@@ -579,16 +596,16 @@ extension _TvDetailLayout on _VideoDetailPageState {
                   : _isSearching || _isOptimizing || _pendingSource != null
                   ? '正在加载资源…'
                   : '暂无资源',
-              style: const TextStyle(fontSize: 18, color: Color(0xFFC9D1DE)),
+              style: const TextStyle(fontSize: 16, color: Color(0xFFC9D1DE)),
             ),
           )
         else
           SizedBox(
-            height: 64,
+            height: 44,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: group.urls.length + 2,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (context, i) {
                 if (i == 0) {
                   return _buildTvControlChip(
@@ -616,9 +633,9 @@ extension _TvDetailLayout on _VideoDetailPageState {
                   child: GestureDetector(
                     onTap: () => _tvPlayEpisode(index),
                     child: Container(
-                      height: 56,
-                      constraints: const BoxConstraints(minWidth: 112),
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      height: 44,
+                      constraints: const BoxConstraints(minWidth: 88),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: isCurrent
@@ -634,7 +651,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                       child: Text(
                         group.titles[index],
                         style: TextStyle(
-                          fontSize: 19,
+                          fontSize: 17,
                           fontWeight: isCurrent
                               ? FontWeight.bold
                               : FontWeight.normal,
@@ -663,8 +680,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
       child: GestureDetector(
         onTap: onActivate,
         child: Container(
-          height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 18),
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: selected ? const Color(0xFF24365C) : const Color(0xFF161D2A),
@@ -696,7 +713,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
         _buildTvRowHeading('播放源', status: _isSearching ? '正在全网搜索源站…' : null),
         if (sources.isEmpty)
           Container(
-            height: 64,
+            height: 48,
             alignment: Alignment.centerLeft,
             child: Text(
               _noSitesConfigured ? '未配置有效视频源' : '未搜到资源',
@@ -705,11 +722,11 @@ extension _TvDetailLayout on _VideoDetailPageState {
           )
         else
           SizedBox(
-            height: 64,
+            height: 44,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: prefixCount + sources.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (context, i) {
                 if (lines.length > 1 && i < lines.length) {
                   return _buildTvControlChip(
@@ -765,12 +782,11 @@ extension _TvDetailLayout on _VideoDetailPageState {
                       // episode count on one line (Jason真机反馈),
                       // so more sources fit on screen.
                       constraints: const BoxConstraints(
-                        minWidth: 180,
-                        maxWidth: 300,
+                        minWidth: 150,
+                        maxWidth: 260,
                       ),
-                      height: 56,
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      alignment: Alignment.centerLeft,
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
                       decoration: BoxDecoration(
                         color: isCurrent
                             ? const Color(0xFF1D2C4A)
@@ -782,18 +798,24 @@ extension _TvDetailLayout on _VideoDetailPageState {
                               : const Color(0xFF28334A),
                         ),
                       ),
-                      child: Text(
-                        sub.isEmpty
-                            ? res.sourceName
-                            : '${res.sourceName}  $sub',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: isCurrent
-                              ? FontWeight.w800
-                              : FontWeight.w600,
-                          color: Colors.white,
+                      // Center with widthFactor keeps the card
+                      // content-width instead of stretching to
+                      // maxWidth, so more sources fit per row.
+                      child: Center(
+                        widthFactor: 1,
+                        child: Text(
+                          sub.isEmpty
+                              ? res.sourceName
+                              : '${res.sourceName}  $sub',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: isCurrent
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
