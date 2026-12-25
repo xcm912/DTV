@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -19,6 +18,7 @@ import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/remote_action.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/tv_file_import.dart';
 import 'hiker.dart';
 import 'iduanju.dart';
 import 'play.dart';
@@ -159,27 +159,20 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
         ));
       }
     } else {
-      final files = await openFiles(
-        acceptedTypeGroups: const [
-          XTypeGroup(
-            label: 'TVBox Python',
-            extensions: ['py'],
-            uniformTypeIdentifiers: [
-              'public.python-script',
-              'public.source-code',
-              'public.plain-text',
-            ],
-            mimeTypes: [
-              'text/x-python',
-              'text/plain',
-              'application/octet-stream',
-            ],
-          ),
-        ],
+      // TV: in-app file browser — the system document picker crashes
+      // boxes without a file manager. Other platforms keep the system
+      // picker with readable failures.
+      final files = await pickImportFiles(
+        context,
+        ref,
+        extensions: const ['py'],
+        maxBytes: TvBoxService.maxScriptSize,
+        multiple: true,
+        title: '导入 TVBox Python 站源',
       );
       if (files.isEmpty || !mounted) return;
       for (final file in files) {
-        picked.add((filename: file.name, bytes: await file.readAsBytes()));
+        picked.add((filename: file.name, bytes: file.bytes));
       }
     }
     if (!mounted || picked.isEmpty) return;

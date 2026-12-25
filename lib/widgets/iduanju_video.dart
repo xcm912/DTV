@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:file_selector/file_selector.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart' show NativePlayer;
@@ -12,6 +12,7 @@ import 'package:video_player/video_player.dart';
 import 'package:xml/xml.dart';
 
 import '../services/iduanju_device.dart';
+import 'tv_file_import.dart';
 import 'video_presentation.dart';
 
 typedef Danmaku = ({Duration time, String text, Color color});
@@ -260,28 +261,33 @@ class _DanmakuPainter extends CustomPainter {
       opacity != old.opacity || fontSize != old.fontSize;
 }
 
-Future<List<Danmaku>?> pickDanmaku() async {
-  final file = await openFile(acceptedTypeGroups: const [
-    XTypeGroup(label: '弹幕', extensions: ['xml', 'json'],
-      uniformTypeIdentifiers: ['public.xml', 'public.json'],
-      mimeTypes: ['application/xml', 'text/xml', 'application/json']),
-  ]);
-  if (file == null) return null;
-  if (await file.length() > 3 * 1024 * 1024) throw const FormatException('弹幕文件超过 3 MB');
-  final rows = parseDanmaku(await file.readAsString());
+Future<List<Danmaku>?> pickDanmaku(BuildContext context, WidgetRef ref) async {
+  final files = await pickImportFiles(
+    context,
+    ref,
+    extensions: const ['xml', 'json'],
+    maxBytes: 3 * 1024 * 1024,
+    title: '导入弹幕文件',
+  );
+  if (files.isEmpty) return null;
+  final rows = parseDanmaku(utf8.decode(files.first.bytes));
   if (rows.isEmpty) throw const FormatException('文件中没有可显示的弹幕');
   return rows;
 }
 
-Future<ClosedCaptionFile?> pickCaptions() async {
-  final file = await openFile(acceptedTypeGroups: const [
-    XTypeGroup(label: '字幕', extensions: ['srt', 'vtt'],
-      uniformTypeIdentifiers: ['public.text'], mimeTypes: ['text/*', 'application/x-subrip']),
-  ]);
-  if (file == null) return null;
-  if (await file.length() > 2 * 1024 * 1024) throw const FormatException('字幕文件超过 2 MB');
-  final text = await file.readAsString();
-  return parseCaptions(text);
+Future<ClosedCaptionFile?> pickCaptions(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final files = await pickImportFiles(
+    context,
+    ref,
+    extensions: const ['srt', 'vtt'],
+    maxBytes: 2 * 1024 * 1024,
+    title: '导入字幕文件',
+  );
+  if (files.isEmpty) return null;
+  return parseCaptions(utf8.decode(files.first.bytes));
 }
 
 ClosedCaptionFile parseCaptions(String text) {

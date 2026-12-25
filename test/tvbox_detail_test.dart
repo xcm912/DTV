@@ -199,7 +199,7 @@ void main() {
     });
   }
 
-  testWidgets('CMS with a ready playable URL starts while another measurement is pending', (tester) async {
+  testWidgets('automatic playback waits for probes and picks the fastest measured source', (tester) async {
     final gate = Completer<void>();
     final quality = _FixtureQuality(waitForTvBox: gate.future);
     await tester.pumpWidget(ProviderScope(
@@ -218,13 +218,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pump(const Duration(seconds: 1));
     await tester.pump();
-    expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
-      'https://fixture.test/cms.mp4');
+    // CMS is ready and measured (120 KB/s) but the TVBox probe is
+    // still pending: automatic playback must wait for the speed
+    // result instead of starting the merely-ready source.
+    expect(find.byType(EchoVideoPlayer), findsNothing);
     expect(gate.isCompleted, isFalse);
-    expect(quality.tokens.any((token) => token.isCancelled), isTrue);
     gate.complete();
     await tester.pumpAndSettle();
-    expect(quality.measured.where((url) => url.contains('/tvbox.mp4')), hasLength(1));
+    // TVBox measured faster (900 KB/s), so it wins.
+    expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
+      contains('/tvbox.mp4'));
+    expect(quality.measured.where((url) => url.contains('/tvbox.mp4')), isNotEmpty);
   });
 
   testWidgets('manual source selection wins while automatic probes are pending', (tester) async {

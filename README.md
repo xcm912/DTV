@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.32-blue" alt="Version 1.1.32">
+  <img src="https://img.shields.io/badge/version-1.1.33-blue" alt="Version 1.1.33">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -73,7 +73,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | AppleCMS 采集源 | 订阅链接 / 手动添加 | JSON 接口多源聚合，测速优选，详情页多线路切换 |
 | 配置订阅 | 订阅 URL，支持自动更新 | 一份订阅批量导入源与配置；TV/桌面可手机扫码填链接 |
 | TVBox Python 源 | 导入 `.py` 文件（支持多选批量）/ 在线添加 URL / 手机扫码 | 内嵌 CPython 运行 Spider 源；导入做大小与 Spider 类校验；只加信任的源 |
-| 猫爪 JS 源 | 导入 `.js` 单文件 | 设置 → 增强功能 → 猫爪js源；接入全局搜索与详情，支持分类/筛选/分页/多线路；内置 Node 运行时 |
+| 猫爪 JS 源 | 导入 `.js` 单文件 / 在线接口添加 | 设置 → 增强功能 → 猫爪js源；接入全局搜索与详情，支持分类/筛选/分页/多线路；内置 Node 运行时 |
 | 海阔规则 | 规则导入 | 小程序规则运行（分类、搜索、详情、播放），含口令与云地址处理 |
 | 网页源 | 站点发现/添加 | 网页解析类源，独立 SDK 与发现脚本 |
 | iDuanJu 增强源 | 插件导入与编辑 | 可编辑域名/UA/Cookie/私有存储，网页登录验证页保存会话，网络日志排查 |
@@ -166,7 +166,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 
 ### 添加猫爪 JS / 海阔 / iDuanJu 源
 
-- 猫爪：「设置 → 增强功能 → 猫爪js源」导入 `.js` 单文件，启用后接入全局搜索，也可点「进入」浏览分类。
+- 猫爪：「设置 → 增强功能 → 猫爪js源」导入 `.js` 单文件，或「在线添加」粘贴/扫码 JS 接口链接下载导入（记住链接可一键更新）；启用后接入全局搜索，也可点「进入」浏览分类。TV 上添加启用增强源后，侧栏「直播」下方会出现对应入口，先列源列表选定后进入；TV 文件导入走应用内文件浏览器（下载文件夹/U 盘），不依赖系统文件管理器。
 - 海阔 / 网页源 / iDuanJu：在对应增强功能页导入规则/插件；iDuanJu 支持编辑域名、Cookie 与网页登录验证（403 时进编辑页完成验证后保存会话）。
 
 ### 添加直播源
@@ -270,7 +270,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.32**：TV 详情页去蓝罩（中性黑遮罩，背景大图恢复正常颜色），焦点唯一醒目（亮蓝粗框只给遥控焦点，当前源/当前集改低调白边+小勾，修多框同亮），首页与分类海报墙加大铺满右侧。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.33**：猫爪 JS 源支持在线接口添加与一键更新；TV 导入文件改应用内文件浏览器（扫下载文件夹/U 盘）修复无文件管理器盒子闪退；添加增强源后 TV 侧栏「直播」下方出现对应入口（先列源列表选定后进入）；详情自动播放等测速完成选最快可用源。
 
 ---
 

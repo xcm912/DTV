@@ -4,6 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/android_tv_provider.dart';
+import '../services/catpaw_service.dart';
+import '../services/hiker_service.dart';
+import '../services/tvbox_service.dart';
+import '../services/web_source_discovery.dart';
 import 'remote_action.dart';
 import 'dtv_brandmark.dart';
 
@@ -93,9 +97,17 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
         key != LogicalKeyboardKey.arrowUp) {
       return KeyEventResult.ignored;
     }
+    // Sort by visual position: enhanced-source entries join the map
+    // only once sources exist, so insertion order is not screen order.
     final items = _navItems.values
-        .where((item) => item.context != null && item.canRequestFocus)
-        .toList();
+        .where(
+          (item) =>
+              item.context != null &&
+              item.canRequestFocus &&
+              item.context!.findRenderObject()?.attached == true,
+        )
+        .toList()
+      ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
     final index = items.indexWhere((item) => item.hasFocus);
     final target = index + (key == LogicalKeyboardKey.arrowDown ? 1 : -1);
     if (index < 0) {
@@ -248,6 +260,45 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           {'path': '/live', 'label': '直播', 'icon': LucideIcons.tv},
         ];
 
+        // TV: once the user has added (enabled) enhanced sources, the
+        // category appears under 直播; tapping it opens that
+        // category's source list to pick which source to enter.
+        // No sources, no entry. Windows/iOS keep their sidebar.
+        final enhancedNavItems = <Map<String, Object>>[];
+        if (isTv) {
+          bool hasEnabled<T>(
+            AsyncValue<List<T>> value,
+            bool Function(T) enabled,
+          ) => value.value?.any(enabled) ?? false;
+          if (hasEnabled(ref.watch(tvBoxSourcesProvider), (s) => s.enabled)) {
+            enhancedNavItems.add({
+              'path': '/sources/tvbox',
+              'label': 'TVBox源',
+              'icon': LucideIcons.fileCode,
+            });
+          }
+          if (hasEnabled(ref.watch(catPawSourcesProvider), (s) => s.enabled)) {
+            enhancedNavItems.add({
+              'path': '/sources/catpaw',
+              'label': '猫爪JS源',
+              'icon': LucideIcons.fileCode2,
+            });
+          }
+          if (hasEnabled(ref.watch(webSourcesProvider), (s) => s.enabled)) {
+            enhancedNavItems.add({
+              'path': '/sources/web',
+              'label': '网页源',
+              'icon': LucideIcons.globe,
+            });
+          }
+          if (hasEnabled(ref.watch(hikerSourcesProvider), (s) => s.enabled)) {
+            enhancedNavItems.add({
+              'path': '/sources/hiker',
+              'label': '海阔小程序',
+              'icon': LucideIcons.layers,
+            });
+          }
+        }
         final pcNavItems = [
           {'path': '/', 'label': '首页', 'icon': LucideIcons.home},
           {'path': '/search', 'label': '搜索', 'icon': LucideIcons.search},
@@ -256,6 +307,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           {'path': '/anime', 'label': '动漫', 'icon': LucideIcons.ghost},
           {'path': '/variety', 'label': '综艺', 'icon': LucideIcons.sparkles},
           {'path': '/live', 'label': '直播', 'icon': LucideIcons.tv},
+          ...enhancedNavItems,
         ];
         if (isPC) {
           for (final item in pcNavItems) {
