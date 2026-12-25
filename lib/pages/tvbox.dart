@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/site.dart';
 import '../models/movie.dart';
 import '../services/tvbox_service.dart';
+import '../providers/android_tv_provider.dart';
 import '../services/catpaw_service.dart';
 import '../services/qr_input_service.dart';
 import '../services/windows_file_picker.dart';
@@ -365,12 +366,14 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
     var name = source.name;
     final edited = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      // TV: no field autofocus (keyboard pop + D-pad trap);
+      // TvFirstFocus lands on the QR button instead.
+      builder: (context) => TvFirstFocus(child: AlertDialog(
         title: const Text('重命名站源'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           TextFormField(
             initialValue: name,
-            autofocus: true,
+            autofocus: !isTvMode(context, ref.read(androidTvProvider).value ?? false),
             maxLength: 80,
             onChanged: (value) => name = value,
           ),
@@ -391,7 +394,7 @@ class _TvBoxSourcesPageState extends ConsumerState<TvBoxSourcesPage> {
             child: const Text('保存'),
           ),
         ],
-      ),
+      )),
     );
     if (edited != null && mounted) {
       await _change(
