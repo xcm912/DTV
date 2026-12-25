@@ -29,6 +29,7 @@ import 'widgets/main_layout.dart';
 import 'widgets/windows_fullscreen.dart';
 import 'widgets/edit_dialog.dart';
 import 'widgets/zen_ui.dart';
+import 'widgets/remote_action.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -254,7 +255,7 @@ class _EchoTVAppState extends ConsumerState<EchoTVApp> with WindowListener, Tray
       themeMode: themeMode,
       routerConfig: _router,
       builder: (context, child) {
-        final content = TermsGate(child: child!);
+        final content = TvFocusOverlay(child: TermsGate(child: child!));
         if (Platform.isAndroid) {
           return Shortcuts(
             shortcuts: const {SingleActivator(LogicalKeyboardKey.select): ActivateIntent()},
