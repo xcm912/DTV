@@ -107,7 +107,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   bool _isOptimizing = false;
   bool _autoSelecting = false;
   Timer? _autoSelectionTimer;
-  Timer? _readySourceTimer;
   bool _descending = false;
   bool _isEpisodeSelectorCollapsed = false;
   bool get _hasSelectedResults =>
@@ -498,16 +497,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       return;
     }
     if (_isSearching || _isOptimizing) {
-      if (_availableSources.any(
-        (source) =>
-            !_autoAttempted.contains(source) &&
-            !_needsPlaybackResolution(source) &&
-            source.playGroups.isNotEmpty,
-      )) {
-        _readySourceTimer ??= Timer(const Duration(milliseconds: 850), () {
-          unawaited(_startAutomaticPlayback());
-        });
-      }
+      // Wait for speed probes so automatic playback picks the fastest
+      // measured source, not merely the first ready one. The 5s cap
+      // keeps a slow probe from delaying playback indefinitely; when
+      // probes finish sooner _queueProbes re-enters here and starts.
       _autoSelectionTimer ??= Timer(const Duration(seconds: 5), () {
         unawaited(_startAutomaticPlayback());
       });
@@ -527,8 +520,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   }
 
   Future<void> _startAutomaticPlayback() async {
-    _readySourceTimer?.cancel();
-    _readySourceTimer = null;
     _autoSelectionTimer?.cancel();
     _autoSelectionTimer = null;
     if (!_canAutoSelect || _autoSelecting) return;
@@ -538,6 +529,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
             .where((entry) => !_autoAttempted.contains(entry.$2))
             .toList()
           ..sort((a, b) {
+            // Fastest measured source first (speed, then latency);
+            // unmeasured/errored sources fall back to readiness order.
+            // A manual pick sets _currentSource/_sourceRequest, which
+            // disables auto-selection entirely, so it always wins.
+            final speed = _compareSpeed(a.$2, b.$2);
+            if (speed != 0) return speed;
             int readiness(VideoDetail source) {
               if (_samples.containsKey(source)) return 2;
               return !_needsPlaybackResolution(source) &&
@@ -548,8 +545,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
 
             final available = readiness(b.$2).compareTo(readiness(a.$2));
             if (available != 0) return available;
-            final speed = _compareSpeed(a.$2, b.$2);
-            if (speed != 0) return speed;
             final ready = (b.$2.playGroups.isNotEmpty ? 1 : 0).compareTo(
               a.$2.playGroups.isNotEmpty ? 1 : 0,
             );
@@ -873,8 +868,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   }) async {
     final request = automatic ? _sourceRequest : ++_sourceRequest;
     if (!automatic) {
-      _readySourceTimer?.cancel();
-      _readySourceTimer = null;
       _autoSelectionTimer?.cancel();
       _autoSelectionTimer = null;
       _tabController.animateTo(0);
@@ -1107,7 +1100,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   void dispose() {
     _stopProbes();
     _autoSelectionTimer?.cancel();
-    _readySourceTimer?.cancel();
     _tvFullscreenRetryTimer?.cancel();
     _tvPlayFocus.dispose();
     _collapseFocus.dispose();
