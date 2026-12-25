@@ -99,17 +99,32 @@ void main() {
         await press(LogicalKeyboardKey.select);
         expect(find.byType(SearchPage), findsOneWidget);
         await press(LogicalKeyboardKey.arrowRight);
+        // Entry focus is the search bar shell, not the text field:
+        // no keyboard pop, D-pad stays free.
+        expect(find.byType(TextField), findsNothing);
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'search bar');
+        await press(LogicalKeyboardKey.arrowDown);
+        expect(FocusManager.instance.primaryFocus?.debugLabel,
+            'qr search button');
+        await press(LogicalKeyboardKey.arrowUp);
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'search bar');
+        await press(LogicalKeyboardKey.select);
         final field = tester.widget<TextField>(find.byType(TextField));
         expect(field.focusNode!.hasFocus, isTrue);
-        await press(LogicalKeyboardKey.select);
         expect(tester.testTextInput.isVisible, isTrue);
         await tester.enterText(find.byType(TextField), '斗罗大陆');
         await press(LogicalKeyboardKey.arrowLeft);
         expect(field.focusNode!.hasFocus, isTrue);
         expect(field.controller!.selection.baseOffset, 3);
-        // Closing the input connection must still allow the remote to leave search.
-        await tester.testTextInput.receiveAction(TextInputAction.done);
+        // Keyboard dismissed: D-pad down escapes the field to the QR
+        // button, up returns to the bar, left leaves to the sidebar.
+        tester.testTextInput.hide();
         await tester.pumpAndSettle();
+        await press(LogicalKeyboardKey.arrowDown);
+        expect(FocusManager.instance.primaryFocus?.debugLabel,
+            'qr search button');
+        await press(LogicalKeyboardKey.arrowUp);
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'search bar');
         await press(LogicalKeyboardKey.arrowLeft);
         expect(focused('搜索'), isTrue);
         for (var i = 0; i < 6; i++) {
