@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../models/movie.dart';
 import 'cover_image.dart';
+import '../providers/android_tv_provider.dart';
 import 'remote_action.dart';
 
 class ZenScaffold extends StatelessWidget {
@@ -317,8 +318,22 @@ class MovieCard extends ConsumerWidget {
   static const double posterAspectRatio = 2 / 3;
   static const double captionHeight = 48;
 
-  static double posterWidth(BuildContext context) =>
-      MediaQuery.sizeOf(context).width > 800 ? 118 : 104;
+  /// TV posters are bigger (Jason: the wall left empty space on the
+  /// right and posters were small from across the room). Sized by
+  /// logical viewport so 720p/1080p/4K boxes all land near the same
+  /// on-screen size; the category grid then stretches each column
+  /// to fill the row exactly. Non-TV sizes are unchanged.
+  static double posterWidth(BuildContext context, {bool isTv = false}) {
+    final width = MediaQuery.sizeOf(context).width;
+    if (!isTv) return width > 800 ? 118 : 104;
+    if (width >= 2400) return 210;
+    if (width >= 1600) return 168;
+    if (width >= 1100) return 148;
+    return 132;
+  }
+
+  static double captionHeightFor({bool isTv = false}) =>
+      isTv ? 56 : captionHeight;
 
   final DoubanSubject movie;
   final VoidCallback onTap;
@@ -343,7 +358,12 @@ class MovieCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return RemoteAction(onActivate: onTap, focusNode: focusNode, autofocus: autofocus, child: MouseRegion(
+    final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    return RemoteAction(
+        // Keyed by movie so a refiltered/reordered grid never leaves
+        // the focus ring lit on the wrong poster.
+        key: ValueKey('movie-card-${movie.id}-${movie.title}'),
+        onActivate: onTap, focusNode: focusNode, autofocus: autofocus, child: MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: onTap,
@@ -381,7 +401,7 @@ class MovieCard extends ConsumerWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontWeight: FontWeight.bold,
-              fontSize: 13,
+              fontSize: isTv ? 15 : 13,
               color: Theme.of(context).colorScheme.primary,
             ),
           ),
@@ -391,7 +411,7 @@ class MovieCard extends ConsumerWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: Theme.of(context).colorScheme.secondary,
-              fontSize: 11,
+              fontSize: isTv ? 12.5 : 11,
               fontWeight: FontWeight.bold
             ),
           ),

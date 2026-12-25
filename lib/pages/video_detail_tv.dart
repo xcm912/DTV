@@ -249,7 +249,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
       children: [
         // Poster backdrop with a solid fallback color underneath,
         // so a failed cover load never leaves a broken background.
-        const Positioned.fill(child: ColoredBox(color: Color(0xFF0B0E14))),
+        const Positioned.fill(child: ColoredBox(color: Color(0xFF0A0A0A))),
         Positioned.fill(
           child: IgnorePointer(
             child: _tmdbBackdropUrl != null
@@ -257,7 +257,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                 // and more cinematic than the blurred poster. Load
                 // failure falls back to the poster backdrop below.
                 ? Opacity(
-                    opacity: 0.35,
+                    opacity: 0.55,
                     child: Image.network(
                       _tmdbBackdropUrl!,
                       key: const ValueKey('tv-detail-tmdb-backdrop'),
@@ -268,14 +268,32 @@ extension _TvDetailLayout on _VideoDetailPageState {
                 : _posterBackdrop(),
           ),
         ),
+        // Neutral black scrims only (Jason: the old navy gradient
+        // tinted the whole screen blue). Left/bottom stay dark
+        // enough for white text; the art keeps its real colors.
+        const Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              key: ValueKey('tv-detail-neutral-scrim'),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [Color(0xD9000000), Color(0x33000000)],
+                ),
+              ),
+            ),
+          ),
+        ),
         const Positioned.fill(
           child: IgnorePointer(
             child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [Color(0xF20B0E14), Color(0xB30B0E14)],
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x00000000), Color(0xB3000000)],
+                  stops: [0.45, 1.0],
                 ),
               ),
             ),
@@ -334,14 +352,14 @@ extension _TvDetailLayout on _VideoDetailPageState {
 
   Widget _posterBackdrop() {
     return Opacity(
-      opacity: 0.32,
+      opacity: 0.5,
       child: ImageFiltered(
         imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
         child: CoverImage(
           imageUrl: widget.subject.cover,
           aspectRatio: 16 / 9,
-          errorWidget: const ColoredBox(color: Color(0xFF141A26)),
-          placeholder: const ColoredBox(color: Color(0xFF141A26)),
+          errorWidget: const ColoredBox(color: Color(0xFF1C1C1E)),
+          placeholder: const ColoredBox(color: Color(0xFF1C1C1E)),
         ),
       ),
     );
@@ -376,7 +394,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
             if (episodeCount != null && episodeCount > 1)
               Text(
                 '更新至第$episodeCount集',
-                style: const TextStyle(fontSize: 17, color: Color(0xFFD7DCE6)),
+                style: const TextStyle(fontSize: 17, color: Color(0xFFE5E5EA)),
               ),
           ],
         ),
@@ -398,7 +416,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
             meta.join('   '),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 17, color: Color(0xFFD7DCE6)),
+            style: const TextStyle(fontSize: 17, color: Color(0xFFE5E5EA)),
           ),
         ],
         if (_tvDescription.isNotEmpty) ...[
@@ -410,7 +428,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
             style: const TextStyle(
               fontSize: 17,
               height: 1.55,
-              color: Color(0xFFC9D1DE),
+              color: Color(0xFFD1D1D6),
             ),
           ),
         ],
@@ -467,14 +485,13 @@ extension _TvDetailLayout on _VideoDetailPageState {
           height: 52,
           padding: const EdgeInsets.symmetric(horizontal: 18),
           decoration: BoxDecoration(
-            color: selected
-                ? const Color(0xFF24365C)
-                : Colors.white.withValues(alpha: 0.14),
+            color: Colors.white.withValues(alpha: selected ? 0.26 : 0.14),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: selected
-                  ? RemoteAction.focusBorderColor
-                  : Colors.white.withValues(alpha: 0.28),
+              // Selected is a quiet white edge + check; the bright
+              // blue ring belongs to remote focus alone, so older
+              // viewers can tell where the remote is (Jason).
+              color: Colors.white.withValues(alpha: selected ? 0.6 : 0.28),
             ),
           ),
           child: Row(
@@ -539,10 +556,10 @@ extension _TvDetailLayout on _VideoDetailPageState {
                                   imageUrl: widget.subject.cover,
                                   aspectRatio: 16 / 9,
                                   errorWidget: const ColoredBox(
-                                    color: Color(0xFF141A26),
+                                    color: Color(0xFF1C1C1E),
                                   ),
                                   placeholder: const ColoredBox(
-                                    color: Color(0xFF141A26),
+                                    color: Color(0xFF1C1C1E),
                                   ),
                                 ),
                               )
@@ -553,10 +570,10 @@ extension _TvDetailLayout on _VideoDetailPageState {
                                 imageUrl: widget.subject.cover,
                                 aspectRatio: 16 / 9,
                                 errorWidget: const ColoredBox(
-                                  color: Color(0xFF141A26),
+                                  color: Color(0xFF1C1C1E),
                                 ),
                                 placeholder: const ColoredBox(
-                                  color: Color(0xFF141A26),
+                                  color: Color(0xFF1C1C1E),
                                 ),
                               ),
                       ),
@@ -600,14 +617,14 @@ extension _TvDetailLayout on _VideoDetailPageState {
             style: const TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.bold,
-              color: Color(0xFFAEB8C8),
+              color: Color(0xFFC7C7CC),
             ),
           ),
           if (status != null) ...[
             const SizedBox(width: 16),
             Text(
               status,
-              style: const TextStyle(fontSize: 18, color: Color(0xFF8B96A9)),
+              style: const TextStyle(fontSize: 18, color: Color(0xFFAEAEB2)),
             ),
           ],
         ],
@@ -636,7 +653,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                   : _isSearching || _isOptimizing || _pendingSource != null
                   ? '正在加载资源…'
                   : '暂无资源',
-              style: const TextStyle(fontSize: 16, color: Color(0xFFC9D1DE)),
+              style: const TextStyle(fontSize: 16, color: Color(0xFFD1D1D6)),
             ),
           )
         else
@@ -668,6 +685,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                 final index = _tvEpisodeOrder()[i - 2];
                 final isCurrent = _currentEpisodeIndex == index;
                 return RemoteAction(
+                  key: ValueKey('tv-episode-$index'),
                   focusNode: _episodeNode(index),
                   onActivate: () => _tvPlayEpisode(index),
                   child: GestureDetector(
@@ -685,10 +703,10 @@ extension _TvDetailLayout on _VideoDetailPageState {
                         ),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: isCurrent
-                              ? RemoteAction.focusBorderColor
-                              : Colors.white.withValues(alpha: 0.28),
-                          width: isCurrent ? 1.6 : 1,
+                          color: Colors.white.withValues(
+                            alpha: isCurrent ? 0.6 : 0.28,
+                          ),
+                          width: isCurrent ? 1.2 : 1,
                         ),
                       ),
                       child: Row(
@@ -743,10 +761,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
             color: Colors.white.withValues(alpha: selected ? 0.24 : 0.13),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: selected
-                  ? RemoteAction.focusBorderColor
-                  : Colors.white.withValues(alpha: 0.28),
-              width: selected ? 1.6 : 1,
+              color: Colors.white.withValues(alpha: selected ? 0.6 : 0.28),
+              width: selected ? 1.2 : 1,
             ),
           ),
           child: Row(
@@ -791,7 +807,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
             alignment: Alignment.centerLeft,
             child: Text(
               _noSitesConfigured ? '未配置有效视频源' : '未搜到资源',
-              style: const TextStyle(fontSize: 18, color: Color(0xFFC9D1DE)),
+              style: const TextStyle(fontSize: 18, color: Color(0xFFD1D1D6)),
             ),
           )
         else
@@ -847,6 +863,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                   if (quality != null && !quality.hasError) quality.quality,
                 ].join(' · ');
                 return RemoteAction(
+                  key: ValueKey('tv-source-${identityHashCode(res)}'),
                   focusNode: _sourceNode(res),
                   onActivate: () => unawaited(_switchSource(res)),
                   child: GestureDetector(
@@ -867,10 +884,10 @@ extension _TvDetailLayout on _VideoDetailPageState {
                         ),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: isCurrent
-                              ? RemoteAction.focusBorderColor
-                              : Colors.white.withValues(alpha: 0.28),
-                          width: isCurrent ? 1.6 : 1,
+                          color: Colors.white.withValues(
+                            alpha: isCurrent ? 0.6 : 0.28,
+                          ),
+                          width: isCurrent ? 1.2 : 1,
                         ),
                       ),
                       // Center with widthFactor keeps the card
@@ -878,19 +895,34 @@ extension _TvDetailLayout on _VideoDetailPageState {
                       // maxWidth, so more sources fit per row.
                       child: Center(
                         widthFactor: 1,
-                        child: Text(
-                          sub.isEmpty
-                              ? res.sourceName
-                              : '${res.sourceName}  $sub',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: isCurrent
-                                ? FontWeight.w800
-                                : FontWeight.w600,
-                            color: Colors.white,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isCurrent) ...[
+                              const Icon(
+                                LucideIcons.check,
+                                size: 15,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            Flexible(
+                              child: Text(
+                                sub.isEmpty
+                                    ? res.sourceName
+                                    : '${res.sourceName}  $sub',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: isCurrent
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -920,7 +952,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.06),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFF28334A)),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -934,7 +966,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                     style: const TextStyle(
                       fontSize: 18,
                       height: 1.6,
-                      color: Color(0xFFD7DCE6),
+                      color: Color(0xFFE5E5EA),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -946,14 +978,14 @@ extension _TvDetailLayout on _VideoDetailPageState {
                             ? LucideIcons.chevronUp
                             : LucideIcons.chevronDown,
                         size: 20,
-                        color: const Color(0xFF8FC1FF),
+                        color: Colors.white,
                       ),
                       const SizedBox(width: 6),
                       Text(
                         _tvDescExpanded ? '收起简介' : '展开简介',
                         style: const TextStyle(
                           fontSize: 18,
-                          color: Color(0xFF8FC1FF),
+                          color: Colors.white,
                         ),
                       ),
                     ],
