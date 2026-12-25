@@ -1408,10 +1408,15 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       );
       if (!mounted || choice == null) return;
       if (choice == 'import' || choice.startsWith('external:')) {
-        final captions = choice == 'import'
-            ? await pickCaptions()
-            : await widget.externalSubtitles[int.parse(choice.split(':').last)]
-                  .load();
+        final ClosedCaptionFile? captions;
+        if (choice == 'import') {
+          if (!mounted) return;
+          captions = await pickCaptions(context, ref);
+        } else {
+          captions = await widget
+              .externalSubtitles[int.parse(choice.split(':').last)]
+              .load();
+        }
         if (!mounted || captions == null) return;
         await widget.onTrackSelected?.call(kind, 'off');
         if (mounted) await video.setClosedCaptionFile(Future.value(captions));
@@ -1474,7 +1479,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     );
     if (!mounted || import != true) return;
     try {
-      final rows = await pickDanmaku();
+      final rows = await pickDanmaku(context, ref);
       if (mounted && rows != null) {
         widget.onDanmakuLoaded?.call(rows);
         settings.setDanmaku(enabled: true);
