@@ -21,6 +21,7 @@ import 'category_manage.dart';
 import 'live_manage.dart';
 import 'subscription_manage.dart';
 import 'tvbox.dart';
+import 'tmdb_settings.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -150,8 +151,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   _buildNavigationItem(
                     icon: LucideIcons.layers,
                     title: '增强功能',
-                    showDivider: false,
                     onTap: () => _pushPage(const EnhancedSourcesPage()),
+                  ),
+                  _buildNavigationItem(
+                    icon: LucideIcons.image,
+                    title: 'TMDB 设置',
+                    showDivider: false,
+                    onTap: () => _pushPage(const TmdbSettingsPage()),
                   ),
                 ]),
 
