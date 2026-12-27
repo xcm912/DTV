@@ -220,4 +220,97 @@ void main() {
       );
     });
   });
+
+  group('split form fields', () {
+    test('buildBaseUrl assembles scheme/port/path', () {
+      expect(
+        MediaServer.buildBaseUrl(host: '192.168.1.10', useHttps: false, port: 5005, path: '/dav/'),
+        'http://192.168.1.10:5005/dav',
+      );
+      expect(
+        MediaServer.buildBaseUrl(host: 'nas.example.com', useHttps: true),
+        'https://nas.example.com',
+      );
+      expect(
+        MediaServer.buildBaseUrl(host: 'nas.example.com', useHttps: true, port: 443, path: 'emby'),
+        'https://nas.example.com/emby',
+      );
+      expect(
+        MediaServer.buildBaseUrl(host: '192.168.1.10', useHttps: false, port: 8096),
+        'http://192.168.1.10:8096',
+      );
+    });
+
+    test('pasted full URL splits into fields and rebuilds', () {
+      final parts = MediaServer.splitUrl('https://nas.example.com:8920/emby/');
+      expect(parts.host, 'nas.example.com');
+      expect(parts.useHttps, isTrue);
+      expect(parts.port, 8920);
+      expect(parts.path, '/emby/');
+      expect(
+        MediaServer.buildBaseUrl(host: 'https://nas.example.com:8920/emby/', useHttps: false),
+        'https://nas.example.com:8920/emby',
+      );
+      final bare = MediaServer.splitUrl('192.168.1.10:5005/dav');
+      expect(bare.host, '192.168.1.10');
+      expect(bare.port, 5005);
+      expect(bare.path, '/dav');
+    });
+
+    test('old saved server derives form fields; json round trip', () {
+      final old = _server.copyWith(baseUrl: 'https://nas.example.com:8920/emby');
+      expect(old.formFields.host, 'nas.example.com');
+      expect(old.formFields.useHttps, isTrue);
+      expect(old.formFields.port, 8920);
+      final restored = MediaServer.fromJson(
+        old.copyWith(host: 'nas.example.com', useHttps: true, port: 8920, path: '/emby', userAgent: 'DTV-Test').toJson(),
+      );
+      expect(restored.userAgent, 'DTV-Test');
+      expect(restored.formFields.port, 8920);
+    });
+
+    test('user agent header sent for webdav and emby playback', () async {
+      final dav = WebDavClient(_server.copyWith(userAgent: 'MyUA/1.0'));
+      expect(dav.authHeaders['User-Agent'], 'MyUA/1.0');
+      final adapter = _MockAdapter((options) {
+        if (options.uri.path.endsWith('AuthenticateByName')) {
+          expect(options.headers['User-Agent'], 'MyUA/1.0');
+          return _json({'AccessToken': 'tok', 'User': {'Id': 'u'}});
+        }
+        return _json({'Items': []});
+      });
+      final emby = EmbyClient(
+        _server.copyWith(userAgent: 'MyUA/1.0'),
+        dio: Dio()..httpClientAdapter = adapter,
+      );
+      await emby.views();
+      expect(emby.playbackHeaders['User-Agent'], 'MyUA/1.0');
+    });
+
+    test('emby reverse proxy sub-path kept in transcode url', () async {
+      final adapter = _MockAdapter((options) {
+        if (options.uri.path.endsWith('AuthenticateByName')) {
+          expect(options.uri.path, '/emby/Users/AuthenticateByName');
+          return _json({'AccessToken': 'tok', 'User': {'Id': 'u'}});
+        }
+        return _json({
+          'MediaSources': [
+            {
+              'Id': 'ms',
+              'SupportsDirectPlay': false,
+              'TranscodingUrl': '/videos/ep9/master.m3u8?api_key=tok',
+            },
+          ],
+        });
+      });
+      final client = EmbyClient(
+        _server.copyWith(baseUrl: 'https://nas.example.com/emby'),
+        dio: Dio()..httpClientAdapter = adapter,
+      );
+      final url = await client.playbackUrl(
+        const EmbyItem(id: 'ep9', name: 'x', type: 'Movie'),
+      );
+      expect(url, 'https://nas.example.com/emby/videos/ep9/master.m3u8?api_key=tok');
+    });
+  });
 }
