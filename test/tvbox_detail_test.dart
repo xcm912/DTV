@@ -47,12 +47,9 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pump();
-    await tester.tap(find.text('源站'));
-    await tester.pumpAndSettle();
+    // Default test viewport is tablet landscape: episodes and
+    // sources sit side by side (1.1.37), both visible at once.
     expect(find.text('测试 TVBox 站'), findsOneWidget);
-    await tester.tap(find.text('选集'));
-    await tester.pumpAndSettle();
-    expect(find.text('测试 TVBox 站'), findsNothing);
     expect(find.text('自建线路'), findsOneWidget);
     expect(find.text('备用线路'), findsOneWidget);
     expect(find.text('自建第 1 集'), findsOneWidget);
@@ -97,7 +94,9 @@ void main() {
     expect(first, findsOneWidget);
     expect(last, findsOneWidget);
     expect(tester.getTopLeft(last).dy, greaterThan(tester.getTopLeft(first).dy));
-    expect(find.text('测试 TVBox 站'), findsNothing);
+    // Phone split layout: source column sits next to episodes, so
+    // the station name is visible without any tab switch.
+    expect(find.text('测试 TVBox 站'), findsOneWidget);
     expect(find.textContaining(' · 测试影片'), findsNothing);
     await Scrollable.ensureVisible(tester.element(last));
     await tester.pumpAndSettle();
@@ -256,18 +255,19 @@ void main() {
     ]));
     expect(find.byType(EchoVideoPlayer), findsNothing);
 
-    final tab = find.text('源站');
-    await Scrollable.ensureVisible(tester.element(tab));
-    await tester.pump();
-    await tester.tap(tab);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+    // Tablet landscape split layout: source column is already
+    // visible next to episodes, no tab switch needed.
     final cms = find.text('测试 CMS');
     await Scrollable.ensureVisible(tester.element(cms));
     await tester.tap(cms);
     await tester.pump(const Duration(milliseconds: 350));
     gate.complete();
-    await tester.pumpAndSettle();
+    // Fixed pumps instead of pumpAndSettle: with both split columns
+    // built, nested scrollables keep scheduling frames in fake time
+    // even though playback has settled on the manual source.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(seconds: 2));
     expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
       'https://fixture.test/cms.mp4');
   });

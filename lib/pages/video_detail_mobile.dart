@@ -2,9 +2,9 @@ part of 'video_detail.dart';
 
 /// Mobile (iOS / Android phone & tablet, non-TV) detail layout.
 ///
-/// Jason真机要求（1.1.36 修订）：左边影视名称+简介，右边播放
-/// 窗口，再下面选集和源站横着排放，最下面演职人员；手机竖版
-/// 同一顺序竖排。播放器进页即挂载、选源就绪自动播放（恢复
+/// Jason真机要求（1.1.37 修订）：平板横版左边影视名称+简介，
+/// 右边播放窗口，下面一排演职人员，再下面选集和源站左右一分为二
+/// 并排显示；手机竖版选集/源站同样左右并排（紧凑列），演职在下方。播放器进页即挂载、选源就绪自动播放（恢复
 /// 1.1.34 已验证路径——1.1.35 改成点播放才挂载后，自动选源
 /// 拿到的播放地址闲置过期，iPad 上播什么都超时）。TV 与
 /// Windows 不走这里（build 里平台门控），业务状态/选源/测速/
@@ -122,7 +122,11 @@ extension _MobileDetail on _VideoDetailPageState {
                 _buildMobileActionRow(theme),
                 _buildMobileDescription(theme),
                 const SizedBox(height: 20),
-                _buildMobileSourceSection(theme),
+                _buildMobileSourceSection(
+                  theme,
+                  split: true,
+                  compact: !isTablet,
+                ),
                 _buildMobileCastSection(theme),
                 const SizedBox(height: 48),
               ],
@@ -391,9 +395,14 @@ extension _MobileDetail on _VideoDetailPageState {
     );
   }
 
-  /// Source + episode section. Reuses the existing episode/source
-  /// tabs (换源/选集/测速/版本/线路 all stay), restyled dark.
-  Widget _buildMobileSourceSection(ThemeData theme) {
+  /// Source + episode section, episodes and sources side by side
+  /// on phone and tablet alike (换源/选集/测速/版本/线路 all stay),
+  /// restyled dark. [compact] trims paddings/labels for phone width.
+  Widget _buildMobileSourceSection(
+    ThemeData theme, {
+    bool split = false,
+    bool compact = false,
+  }) {
     final darkTheme = theme.copyWith(
       brightness: Brightness.dark,
       colorScheme: theme.colorScheme.copyWith(
@@ -434,7 +443,78 @@ extension _MobileDetail on _VideoDetailPageState {
           ],
         ),
         const SizedBox(height: 12),
-        Theme(data: darkTheme, child: _buildEpisodePanel(darkTheme, 340)),
+        Theme(
+          data: darkTheme,
+          child: split
+              ? _buildMobileSplitPanel(darkTheme, compact: compact)
+              : _buildEpisodePanel(darkTheme, 340),
+        ),
+      ],
+    );
+  }
+
+  /// Episodes left, sources right, each with its own header and
+  /// independently scrolling content instead of a tab switch. Both
+  /// reuse the existing tab bodies, so current episode/source
+  /// marks, speed info and re-probe stay.
+  Widget _buildMobileSplitPanel(ThemeData theme, {bool compact = false}) {
+    Widget column({
+      required Key key,
+      required String title,
+      required Widget child,
+    }) {
+      return Container(
+        key: key,
+        height: 340,
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: theme.dividerColor),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: theme.dividerColor)),
+              ),
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+            Expanded(child: child),
+          ],
+        ),
+      );
+    }
+
+    return Row(
+      key: const ValueKey('mobile-detail-split'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: column(
+            key: const ValueKey('mobile-detail-episodes'),
+            title: '选集',
+            child: _buildEpisodeTab(theme, compact: compact),
+          ),
+        ),
+        SizedBox(width: compact ? 10 : 16),
+        Expanded(
+          child: column(
+            key: const ValueKey('mobile-detail-source-column'),
+            title: '源站',
+            child: _buildSourceTab(theme, compact: compact),
+          ),
+        ),
       ],
     );
   }
@@ -522,8 +602,8 @@ extension _MobileDetail on _VideoDetailPageState {
         _tmdbDetails?.backdropUrl ??
         _tmdbDetails?.posterUrl ??
         widget.subject.cover;
-    // Jason布局：左边名称+简介，右边播放窗口，再下面选集/源站
-    // 横着排放，最下面演职人员。整页滚动，侧栏已由根导航去掉。
+    // Jason布局：左边名称+简介，右边播放窗口，下面演职人员一排，
+    // 再下面选集/源站左右一分为二。整页滚动，侧栏已由根导航去掉。
     return Stack(
       children: [
         Positioned.fill(
@@ -617,9 +697,9 @@ extension _MobileDetail on _VideoDetailPageState {
                     ),
                   ],
                 ),
-                const SizedBox(height: 28),
-                _buildMobileSourceSection(theme),
                 _buildMobileCastSection(theme),
+                const SizedBox(height: 28),
+                _buildMobileSourceSection(theme, split: true),
               ],
             ),
           ),

@@ -299,6 +299,21 @@ void main() {
       expect(find.textContaining('165 分钟'), findsOneWidget);
       // Play button shows current source underneath.
       expect(find.textContaining('源站1'), findsWidgets);
+      // Phone also splits episodes/sources side by side (Jason
+      // 1.1.37 supplement), no tab switch; cast stays below.
+      expect(find.byType(TabBarView), findsNothing);
+      final phoneEpisodes = tester.getRect(
+        find.byKey(const ValueKey('mobile-detail-episodes')),
+      );
+      final phoneSources = tester.getRect(
+        find.byKey(const ValueKey('mobile-detail-source-column')),
+      );
+      expect(phoneEpisodes.right, lessThanOrEqualTo(phoneSources.left + 1));
+      expect(phoneEpisodes.top, closeTo(phoneSources.top, 1));
+      expect(find.text('选集'), findsOneWidget);
+      expect(find.text('源站'), findsOneWidget);
+      expect(find.text('重新测速'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       // Cast is below the source section; scroll it into view.
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('mobile-detail-cast')),
@@ -326,7 +341,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('tablet landscape: left info column, right source column', (
+  testWidgets('tablet landscape: cast above split episodes/sources, no tabs', (
     tester,
   ) async {
     await _pumpDetail(
@@ -364,6 +379,30 @@ void main() {
     );
     expect(sources.top, greaterThan(player.bottom - 1));
     expect(sources.width, greaterThan(player.width));
+    // Jason 1.1.37: cast row sits above the source section (visible
+    // without scrolling to the bottom), and episodes/sources are
+    // side by side instead of tab-switched.
+    final cast = tester.getRect(
+      find.byKey(const ValueKey('mobile-detail-cast')),
+    );
+    expect(cast.top, greaterThan(player.bottom - 1));
+    expect(cast.bottom, lessThanOrEqualTo(sources.top + 1));
+    expect(find.text('演职人员'), findsOneWidget);
+    expect(find.byType(TabBarView), findsNothing);
+    final episodes = tester.getRect(
+      find.byKey(const ValueKey('mobile-detail-episodes')),
+    );
+    final sourceColumn = tester.getRect(
+      find.byKey(const ValueKey('mobile-detail-source-column')),
+    );
+    expect(episodes.right, lessThanOrEqualTo(sourceColumn.left + 1));
+    expect(episodes.top, closeTo(sourceColumn.top, 1));
+    expect(find.text('选集'), findsOneWidget);
+    expect(find.text('源站'), findsOneWidget);
+    // Both contents are live at once: episode title and source cards
+    // with speed info / re-probe.
+    expect(find.text('TC中字'), findsWidgets);
+    expect(find.text('重新测速'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
