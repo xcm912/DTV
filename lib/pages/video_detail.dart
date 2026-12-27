@@ -2253,7 +2253,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     );
   }
 
-  Widget _buildEpisodeTab(ThemeData theme) {
+  Widget _buildEpisodeTab(ThemeData theme, {bool compact = false}) {
     if (_isSearching && _availableSources.isEmpty) {
       return Center(
         child: Column(
@@ -2297,12 +2297,22 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       children: [
         if (versions.length > 1)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            padding: EdgeInsets.fromLTRB(
+              compact ? 10 : 16,
+              10,
+              compact ? 10 : 16,
+              0,
+            ),
             child: _buildVersionPicker(source, versions),
           ),
         if (source.playGroups.length > 1)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            padding: EdgeInsets.fromLTRB(
+              compact ? 10 : 16,
+              10,
+              compact ? 10 : 16,
+              0,
+            ),
             child: PlaybackLinePicker(
               lines: source.playGroups,
               selected: _lineIndex,
@@ -2320,7 +2330,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
           ),
         // 操控栏：自动播放 & 排序
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          padding: EdgeInsets.fromLTRB(
+            compact ? 10 : 16,
+            8,
+            compact ? 10 : 16,
+            0,
+          ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -2359,7 +2374,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '自动连播: ${_autoPlayNext ? "开" : "关"}',
+                            compact
+                                ? '连播:${_autoPlayNext ? "开" : "关"}'
+                                : '自动连播: ${_autoPlayNext ? "开" : "关"}',
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.bold,
@@ -2405,12 +2422,16 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
             ],
           ),
         ),
-        const Divider(height: 16, indent: 16, endIndent: 16),
+        Divider(
+          height: 16,
+          indent: compact ? 10 : 16,
+          endIndent: compact ? 10 : 16,
+        ),
         Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(compact ? 10 : 16),
           child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
+            spacing: compact ? 8 : 10,
+            runSpacing: compact ? 8 : 10,
             children: List.generate(group.urls.length, (i) {
               final index = _descending ? (group.urls.length - 1 - i) : i;
               final isCurrent = _currentEpisodeIndex == index;
@@ -2425,11 +2446,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                     cursor: SystemMouseCursors.click,
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 200),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compact ? 10 : 16,
                         vertical: 8,
                       ),
-                      constraints: const BoxConstraints(minWidth: 60),
+                      constraints: BoxConstraints(minWidth: compact ? 52 : 60),
                       decoration: BoxDecoration(
                         color: isCurrent
                             ? theme.colorScheme.primary
@@ -2514,7 +2535,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     );
   }
 
-  Widget _buildSourceTab(ThemeData theme) {
+  Widget _buildSourceTab(ThemeData theme, {bool compact = false}) {
     if (_availableSources.isEmpty && _isSearching) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -2544,15 +2565,24 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          padding: EdgeInsets.fromLTRB(
+            compact ? 10 : 16,
+            8,
+            compact ? 10 : 16,
+            0,
+          ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                statusText,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: theme.colorScheme.secondary.withValues(alpha: 0.6),
+              Flexible(
+                child: Text(
+                  statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: theme.colorScheme.secondary.withValues(alpha: 0.6),
+                  ),
                 ),
               ),
               RemoteAction(
@@ -2596,10 +2626,15 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         Expanded(
           child: ListView(
             cacheExtent: 800,
-            padding: const EdgeInsets.all(12),
+            padding: EdgeInsets.all(compact ? 8 : 12),
             children: [
               if (currentSource != null) ...[
-                _buildSourceCard(theme, currentSource, isSelected: true),
+                _buildSourceCard(
+                  theme,
+                  currentSource,
+                  isSelected: true,
+                  compact: compact,
+                ),
                 if (otherSources.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(
@@ -2628,7 +2663,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
               ...otherSources.map(
                 (res) => Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: _buildSourceCard(theme, res, isSelected: false),
+                  child: _buildSourceCard(
+                    theme,
+                    res,
+                    isSelected: false,
+                    compact: compact,
+                  ),
                 ),
               ),
             ],
@@ -2642,6 +2682,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     ThemeData theme,
     VideoDetail res, {
     required bool isSelected,
+    bool compact = false,
   }) {
     final quality = _qualityInfoMap[res];
     final score = _scoreMap[res];
@@ -2653,7 +2694,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         onTap: () => _switchSource(res),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 300),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 10 : 14,
+            vertical: 12,
+          ),
           decoration: BoxDecoration(
             color: isSelected
                 ? theme.colorScheme.primary.withValues(alpha: 0.08)
@@ -2725,7 +2769,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                 ],
               ),
               const SizedBox(height: 8),
-              Row(
+              // Wrap so phone-width source column stats wrap instead
+              // of overflowing; spacing matches the old Row elsewhere.
+              Wrap(
+                spacing: compact ? 8 : 16,
+                runSpacing: 4,
                 children: [
                   Text(
                     (VideoResultGrouping.bySource(
@@ -2743,14 +2791,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                       fontWeight: FontWeight.w500,
                     ),
                   ),
-                  const SizedBox(width: 16),
                   if (quality != null && !quality.hasError) ...[
                     _buildStatItem(
                       LucideIcons.gauge,
                       quality.loadSpeed,
                       Colors.green,
                     ),
-                    const SizedBox(width: 16),
                     _buildStatItem(
                       LucideIcons.activity,
                       '${quality.pingTime}ms',
