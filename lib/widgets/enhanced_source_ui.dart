@@ -7,7 +7,9 @@ enum SourcePalette {
   tvBox(Color(0xFF2458D3), Color(0xFF087E9D)),
   hiker(Color(0xFF9236BE), Color(0xFFBA2F73)),
   web(Color(0xFF006B61), Color(0xFF087A9D)),
-  iduanju(Color(0xFF805D28), Color(0xFF9B7240));
+  iduanju(Color(0xFF805D28), Color(0xFF9B7240)),
+  webdav(Color(0xFF0E7490), Color(0xFF155E75)),
+  emby(Color(0xFF52B54B), Color(0xFF1F7A4D));
 
   const SourcePalette(this.seed, this.end);
 
