@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.35-blue" alt="Version 1.1.35">
+  <img src="https://img.shields.io/badge/version-1.1.36-blue" alt="Version 1.1.36">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -270,7 +270,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.35**：iOS/安卓手机与平板详情页改版——TMDB 大海报顶部全幅、元信息、白色大播放按钮、图标操作行、简介、播放源/选集、演职人员横滑，干净大气深色底；平板横屏左信息右源站；TV/Windows 详情不变。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.36**：修复移动端详情改版后播放超时回归——播放器进页即挂载自动播放、失败重试换新鲜播放地址；平板横屏详情去侧栏沉浸，左名称+简介、右播放窗口、下选集/源站横排、底演职人员，手机竖版同顺序；TV/Windows 布局不变。
 
 ---
 
