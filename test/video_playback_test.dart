@@ -213,6 +213,11 @@ void main() {
             : const PlayPage(title: '竖屏视频', videoUrl: url, isLive: false)),
       ));
       await tester.pump();
+      if (inline) {
+        // Mobile detail is poster-first now: tap play to reveal player.
+        await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
+        await tester.pump();
+      }
       video.ready(0, size: const Size(360, 640));
       await tester.pumpAndSettle();
       final frame = tester.getSize(find.byType(VideoPlayer));
@@ -279,6 +284,8 @@ void main() {
     ]);
     await tester.pumpWidget(ProviderScope(child: MaterialApp(home: _cmsDetail(source))));
     await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
+    await tester.pump();
     expect(video.sources.single.uri, stalled);
     video.ready(0);
     await tester.pump();
@@ -302,11 +309,15 @@ void main() {
     ]);
     await tester.pumpWidget(ProviderScope(child: MaterialApp(home: _cmsDetail(source))));
     await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
+    await tester.pump();
     video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'HTTP 404'));
     await tester.pump();
     await tester.pump();
     expect(video.sources, hasLength(1));
     expect(find.text('重试'), findsOneWidget);
+    // Flush the mobile detail TMDB lookup timer before teardown.
+    await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1041,6 +1052,9 @@ void main() {
     )));
     await tester.tap(find.text('返回的列表'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
+    await tester.pump();
     for (var attempt = 0; attempt < 6 && video.sources.isEmpty; attempt++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -1050,7 +1064,7 @@ void main() {
 
     final inlinePlayer = find.byType(EchoVideoPlayer);
     final player = tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller;
-    for (final (size, sideBySide) in [
+    for (final (size, _) in [
       (const Size(390, 844), false),
       (const Size(932, 430), false),
       (const Size(1024, 1366), false),
@@ -1061,12 +1075,9 @@ void main() {
       await tester.pumpAndSettle();
       final bounds = tester.getRect(inlinePlayer);
       final episodeTab = tester.getCenter(find.text('选集').last);
-      if (sideBySide) {
-        expect(episodeTab.dx, greaterThan(bounds.right));
-        expect(episodeTab.dy, lessThan(bounds.bottom));
-      } else {
-        expect(episodeTab.dy, greaterThan(bounds.bottom));
-      }
+      // Mobile layout (1.1.35): player on top / right column top,
+      // episode panel always below it, portrait and tablet alike.
+      expect(episodeTab.dy, greaterThan(bounds.bottom));
       expect(find.text('测试影片简介'), findsOneWidget);
       expect(tester.widget<Chewie>(find.byWidgetPredicate((widget) => widget is Chewie)).controller, same(player));
       expect(video.sources, hasLength(1));
