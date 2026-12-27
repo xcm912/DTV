@@ -14,6 +14,11 @@ BOOL DtvInputGuardShouldRelease(BOOL own_capture, BOOL force,
   return own_capture && (force || (!button_down && !native_loop));
 }
 
+BOOL DtvInputGuardIsMinimizeCommand(UINT message, WPARAM wparam) {
+  return message == WM_SYSCOMMAND &&
+         (wparam & 0xfff0) == SC_MINIMIZE;
+}
+
 static void Release(DtvWindowsInputGuard* guard, BOOL force) {
   HWND capture;
   DWORD process = 0;
