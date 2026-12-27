@@ -1,6 +1,8 @@
 part of 'video_detail.dart';
 
-/// Mobile + Windows detail layout (Jason 1.1.38: Win 统一平板格局).
+/// Mobile (iOS / Android phone & tablet, non-TV) detail layout.
+/// Windows 恢复旧详情格局（Jason 1.1.40 真机反馈平板格局字太小
+/// 眼睛花，暂时不改），不走这里。
 ///
 /// Jason真机要求（1.1.37 修订）：平板横版左边影视名称+简介，
 /// 右边播放窗口，下面选集和源站左右一分为二，再下面演职人员
@@ -16,8 +18,7 @@ extension _MobileDetail on _VideoDetailPageState {
   bool get _isMobileDetail {
     final platform = Theme.of(context).platform;
     if (platform != TargetPlatform.iOS &&
-        platform != TargetPlatform.android &&
-        platform != TargetPlatform.windows) {
+        platform != TargetPlatform.android) {
       return false;
     }
     return !isTvMode(context, ref.read(androidTvProvider).value ?? false);
