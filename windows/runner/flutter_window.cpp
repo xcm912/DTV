@@ -60,6 +60,24 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Minimize and hide can be consumed by plugins. Clean up before delegation.
   if (DtvInputGuardHandleMessage(&input_guard_, message, wparam)) return 0;
 
+  // Jason真机：最小化后屏幕左 2/3（窗口原矩形）不能右键/点其他
+  // 应用。透明合成的无标题栏窗口若最小化消息被插件委托层消费、
+  // 没落到 DefWindowProc，窗口视觉消失但矩形仍拦截桌面点击。
+  // 在 runner 层确定性最小化：强制 iconic 并沉底，不依赖委托链。
+  if (DtvInputGuardIsMinimizeCommand(message, wparam)) {
+    ::ShowWindow(hwnd, SW_FORCEMINIMIZE);
+    if (!::IsIconic(hwnd)) {
+      ::ShowWindow(hwnd, SW_MINIMIZE);
+    }
+    ::SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    return 0;
+  }
+  if (message == WM_SIZE && wparam == SIZE_MINIMIZED &&
+      !::IsIconic(hwnd)) {
+    ::ShowWindow(hwnd, SW_FORCEMINIMIZE);
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
