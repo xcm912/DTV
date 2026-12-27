@@ -271,6 +271,36 @@ void main() {
     expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
       'https://fixture.test/cms.mp4');
   });
+  testWidgets('background probes never re-probe the playing source', (tester) async {
+    final quality = _FixtureQuality();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, onResolve: () => 1)),
+        configServiceProvider.overrideWithValue(_FixtureConfig()),
+        cmsServiceProvider.overrideWith(_FixtureCms.new),
+        doubanServiceProvider.overrideWith(_FixtureDouban.new),
+        videoQualityServiceProvider.overrideWithValue(quality),
+      ],
+      child: MaterialApp(home: VideoDetailPage(
+        subject: DoubanSubject(id: '', title: '测试影片', rate: '', cover: ''),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    // Fastest (TVBox) is playing; both sources were measured once
+    // before playback.
+    expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
+      contains('/tvbox.mp4'));
+    final measuredAtStart = quality.measured.length;
+    // Background probe timer fires after the stream establishes:
+    // the playing source must not be probed again (1.1.38 probed
+    // everything concurrently and collection playback broke).
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pump();
+    expect(quality.measured.length, measuredAtStart);
+    expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
+      contains('/tvbox.mp4'));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 const _source = TvBoxSource('local', '测试 TVBox 站', 'fixture.py', true);
