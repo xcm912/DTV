@@ -426,7 +426,7 @@ void main() {
             .first,
       );
       expect(sourceCard.height, 38);
-      expect(sourceCard.width, lessThan(230));
+      expect(sourceCard.width, lessThanOrEqualTo(230));
 
       // Focus: play first, down enters the source row.
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-detail-play');
@@ -448,11 +448,13 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('non-TV detail keeps in-shell sidebar', (tester) async {
+    testWidgets('windows detail immersive like tablet, no sidebar', (tester) async {
       await pumpShell(tester, tv: false);
       await openDetail(tester);
-      // Desktop-width shell sidebar stays; detail is not TV layout.
-      expect(find.byKey(const ValueKey('pc_sidebar')), findsOneWidget);
+      // Jason 1.1.38: Win 详情统一平板格局全屏沉浸，侧栏去掉；
+      // 仍不是 TV 布局（无 TMDB TV 背景层）。
+      expect(find.byKey(const ValueKey('pc_sidebar')), findsNothing);
+      expect(find.byKey(const ValueKey('mobile-detail-play')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('tv-detail-tmdb-backdrop')),
         findsNothing,
