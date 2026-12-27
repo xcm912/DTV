@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:go_router/go_router.dart';
 import 'package:dio/dio.dart';
 import '../models/movie.dart';
 import '../models/site.dart';
@@ -30,6 +31,7 @@ import '../widgets/remote_action.dart';
 import '../providers/android_tv_provider.dart';
 
 part 'video_detail_tv.dart';
+part 'video_detail_mobile.dart';
 
 /// Open the detail page. On TV it is pushed on the root navigator
 /// so the shell sidebar disappears and the detail page is fully
@@ -156,6 +158,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   // TMDB backdrop art for the TV detail background; null keeps the
   // blurred poster backdrop (no match / offline / TMDB disabled).
   String? _tmdbBackdropUrl;
+  // Mobile detail (phone/tablet): TMDB rich details, poster-first
+  // layout until the user taps play / an episode.
+  TmdbDetails? _tmdbDetails;
+  bool _mobileTmdbRequested = false;
+  bool _mobilePlayerStarted = false;
+  bool _mobileDescExpanded = false;
+  final _mobileScrollController = ScrollController();
   bool _tvPlayInitialClaimed = false;
   bool _tvPlayReadyClaimed = false;
   bool _tvFullscreen = false;
@@ -850,6 +859,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       }
       _currentEpisodeIndex = episode;
       _prepareTvBoxPlayback();
+      if (_isMobileDetail) _mobilePlayerStarted = true;
     });
   }
 
@@ -864,6 +874,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   Future<bool> _switchSource(
     VideoDetail source, {
     bool automatic = false,
+    bool startMobilePlayback = false,
     double? resumePosition,
   }) async {
     final request = automatic ? _sourceRequest : ++_sourceRequest;
@@ -922,6 +933,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       // inside fullscreen.
       if (!automatic && _isTv && !_tvFullscreen) {
         _focusTvPlayButton();
+      }
+      // Only a user-tapped source starts mobile playback; the
+      // initial preferred/auto selection keeps the poster layout.
+      if (startMobilePlayback && _isMobileDetail) {
+        setState(() => _mobilePlayerStarted = true);
       }
       _loadSkipConfig();
       return true;
@@ -1101,6 +1117,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     _stopProbes();
     _autoSelectionTimer?.cancel();
     _tvFullscreenRetryTimer?.cancel();
+    _mobileScrollController.dispose();
     _tvPlayFocus.dispose();
     _collapseFocus.dispose();
     _backFocus.dispose();
@@ -1171,6 +1188,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
           child: Scaffold(body: _buildTvDetailPage(theme, viewport)),
         ),
       );
+    }
+    // Phone/tablet (iOS + Android non-TV): poster-first mobile
+    // layout. TV returned above; Windows/desktop keep the layout
+    // below untouched.
+    if (_isMobileDetail) {
+      return _buildMobileDetailPage(theme, viewport);
     }
     return TvFocusTraversalGroup(
       child: Focus(
@@ -1704,7 +1727,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
           final target = _availableSources[index];
           if (target == _currentSource) return;
           final resume = _playerKey.currentState?.position.inSeconds.toDouble();
-          unawaited(_switchSource(target, resumePosition: resume));
+          unawaited(_switchSource(target, resumePosition: resume, startMobilePlayback: true));
         },
         onEpisodeSelected: (index) {
           if (_currentSource == source &&
@@ -2382,11 +2405,15 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         for (final (index, version) in versions.indexed)
           RemoteAction(
             onActivate: () {
-              if (version != selected) _switchSource(version);
+              if (version != selected) {
+                _switchSource(version, startMobilePlayback: true);
+              }
             },
             child: GestureDetector(
               onTap: () {
-                if (version != selected) _switchSource(version);
+                if (version != selected) {
+                _switchSource(version, startMobilePlayback: true);
+              }
               },
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
@@ -2555,9 +2582,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     final testing = _probes.contains(res) || _probeQueue.contains(res);
     return RemoteAction(
       focusNode: _sourceNode(res),
-      onActivate: () => _switchSource(res),
+      onActivate: () => _switchSource(res, startMobilePlayback: true),
       child: GestureDetector(
-        onTap: () => _switchSource(res),
+        onTap: () => _switchSource(res, startMobilePlayback: true),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 300),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
