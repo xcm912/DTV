@@ -26,80 +26,215 @@ Future<MediaServer?> _editServerDialog(
   required String title,
   MediaServer? existing,
 }) {
+  final fields = existing?.formFields;
   final name = TextEditingController(text: existing?.name ?? '');
-  final url = TextEditingController(text: existing?.baseUrl ?? '');
+  final host = TextEditingController(text: fields?.host ?? '');
   final username = TextEditingController(text: existing?.username ?? '');
   final password = TextEditingController(text: existing?.password ?? '');
+  final port = TextEditingController(text: fields?.port?.toString() ?? '');
+  final path = TextEditingController(text: fields?.path ?? '/');
+  final userAgent = TextEditingController(text: existing?.userAgent ?? '');
+  var useHttps = fields?.useHttps ?? false;
+  String? error;
+
+  // Pasting a full URL into the address field splits it back into
+  // the form fields (protocol/port/path), like the reference app.
+  void splitPastedUrl(void Function(void Function()) setState) {
+    final text = host.text.trim();
+    if (!text.contains('://') && !text.contains('/')) return;
+    final parts = MediaServer.splitUrl(text);
+    if (parts.host.isEmpty || parts.host == text) return;
+    setState(() {
+      host.text = parts.host;
+      useHttps = parts.useHttps;
+      if (parts.port != null) port.text = '${parts.port}';
+      if (parts.path != '/') path.text = parts.path;
+    });
+  }
+
   return showDialog<MediaServer>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(title),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: name,
-              decoration: const InputDecoration(labelText: '名称（可选）'),
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setState) {
+        Widget field(
+          TextEditingController controller,
+          String label, {
+          String? hint,
+          String? helper,
+          bool obscure = false,
+          TextInputType? keyboard,
+          ValueChanged<String>? onChanged,
+        }) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: TextField(
+            controller: controller,
+            obscureText: obscure,
+            keyboardType: keyboard,
+            onChanged: onChanged,
+            decoration: InputDecoration(
+              labelText: label,
+              hintText: hint,
+              helperText: helper,
+              border: const OutlineInputBorder(),
             ),
-            TextField(
-              controller: url,
-              decoration: const InputDecoration(
-                labelText: '服务器地址',
-                hintText: 'http://192.168.1.10:8096',
+          ),
+        );
+        return AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  field(name, '名称', hint: '如：家里的媒体库'),
+                  field(
+                    host,
+                    '地址',
+                    hint: 'nas.example.com 或 192.168.1.10',
+                    helper: '域名或 IP，端口和目录请填写在下面。',
+                    onChanged: (_) => splitPastedUrl(setState),
+                  ),
+                  field(username, '用户名', hint: '匿名访问时可留空'),
+                  field(password, '密码', hint: '服务器密码', obscure: true),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('HTTPS'),
+                    subtitle: Text(
+                      useHttps ? '已开启 · 使用 HTTPS' : '已关闭 · 使用 HTTP',
+                    ),
+                    value: useHttps,
+                    onChanged: (value) => setState(() => useHttps = value),
+                  ),
+                  field(
+                    port,
+                    '端口',
+                    hint: useHttps ? '443' : '80',
+                    helper: '留空使用默认端口。',
+                    keyboard: TextInputType.number,
+                  ),
+                  field(path, '路径', hint: '/', helper: '只浏览此路径及其子文件夹。'),
+                  field(userAgent, 'User-Agent（可选）', hint: '留空使用默认请求标识'),
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  QrInputButton(
+                    title: '扫码填写服务器信息',
+                    fields: [
+                      const QrFormField(key: 'name', label: '名称'),
+                      QrFormField(
+                        key: 'host',
+                        label: '地址（域名或 IP）',
+                        required: true,
+                        initialValue: host.text,
+                      ),
+                      QrFormField(
+                        key: 'username',
+                        label: '用户名',
+                        initialValue: username.text,
+                      ),
+                      const QrFormField(key: 'password', label: '密码'),
+                      QrFormField(
+                        key: 'https',
+                        label: 'HTTPS',
+                        isSwitch: true,
+                        initialSwitch: useHttps,
+                      ),
+                      QrFormField(
+                        key: 'port',
+                        label: '端口（留空默认）',
+                        initialValue: port.text,
+                      ),
+                      QrFormField(
+                        key: 'path',
+                        label: '路径',
+                        initialValue: path.text,
+                      ),
+                      QrFormField(
+                        key: 'userAgent',
+                        label: 'User-Agent（可选）',
+                        initialValue: userAgent.text,
+                      ),
+                    ],
+                    onValues: (values) {
+                      setState(() {
+                        name.text = values['name'] ?? '';
+                        host.text = values['host'] ?? '';
+                        username.text = values['username'] ?? '';
+                        password.text = values['password'] ?? '';
+                        useHttps = values['https'] == 'true';
+                        port.text = values['port'] ?? '';
+                        path.text = (values['path'] ?? '').isEmpty
+                            ? '/'
+                            : values['path']!;
+                        userAgent.text = values['userAgent'] ?? '';
+                      });
+                      splitPastedUrl(setState);
+                    },
+                  ),
+                ],
               ),
             ),
-            TextField(
-              controller: username,
-              decoration: const InputDecoration(labelText: '用户名'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
             ),
-            TextField(
-              controller: password,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: '密码'),
-            ),
-            const SizedBox(height: 12),
-            QrInputButton(
-              title: '扫码填写服务器信息',
-              fields: const [
-                QrFormField(key: 'name', label: '名称（可选）'),
-                QrFormField(key: 'url', label: '服务器地址', required: true),
-                QrFormField(key: 'username', label: '用户名'),
-                QrFormField(key: 'password', label: '密码'),
-              ],
-              onValues: (values) {
-                name.text = values['name'] ?? '';
-                url.text = values['url'] ?? '';
-                username.text = values['username'] ?? '';
-                password.text = values['password'] ?? '';
+            FilledButton(
+              onPressed: () {
+                splitPastedUrl(setState);
+                final cleanHost = host.text.trim();
+                final portText = port.text.trim();
+                final parsedPort = portText.isEmpty
+                    ? null
+                    : int.tryParse(portText);
+                if (cleanHost.isEmpty) {
+                  setState(() => error = '请填写服务器地址（域名或 IP）');
+                  return;
+                }
+                if (portText.isNotEmpty &&
+                    (parsedPort == null ||
+                        parsedPort < 1 ||
+                        parsedPort > 65535)) {
+                  setState(() => error = '端口不正确，应为 1–65535 的数字');
+                  return;
+                }
+                Navigator.pop(
+                  dialogContext,
+                  MediaServer(
+                    id: existing?.id ?? '',
+                    name: name.text.trim(),
+                    baseUrl: MediaServer.buildBaseUrl(
+                      host: cleanHost,
+                      useHttps: useHttps,
+                      port: parsedPort,
+                      path: path.text,
+                    ),
+                    username: username.text.trim(),
+                    password: password.text,
+                    enabled: existing?.enabled ?? true,
+                    host: cleanHost.split('/').first,
+                    useHttps: useHttps,
+                    port: parsedPort,
+                    path: path.text.trim().isEmpty ? '/' : path.text.trim(),
+                    userAgent: userAgent.text.trim(),
+                  ),
+                );
               },
+              child: const Text('保存'),
             ),
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (url.text.trim().isEmpty) return;
-            Navigator.pop(
-              dialogContext,
-              MediaServer(
-                id: existing?.id ?? '',
-                name: name.text.trim(),
-                baseUrl: url.text.trim(),
-                username: username.text.trim(),
-                password: password.text,
-                enabled: existing?.enabled ?? true,
-              ),
-            );
-          },
-          child: const Text('保存'),
-        ),
-      ],
+        );
+      },
     ),
   );
 }
@@ -149,12 +284,7 @@ class _ServerListPage extends ConsumerWidget {
                       title: '添加$title',
                     );
                     if (draft == null) return;
-                    await store.add(
-                      name: draft.name,
-                      baseUrl: draft.baseUrl,
-                      username: draft.username,
-                      password: draft.password,
-                    );
+                    await store.add(draft);
                   },
                   icon: const Icon(LucideIcons.plus),
                   label: const Text('添加服务器'),
