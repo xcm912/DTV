@@ -918,14 +918,18 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     if (_isDisposed || _leavingPage || chewie == null) return false;
     if (chewie.isFullScreen) return true;
     final video = _videoController;
-    if (video != null &&
-        video.value.isInitialized &&
-        !video.value.isPlaying) {
+    if (video != null && video.value.isInitialized && !video.value.isPlaying) {
       unawaited(video.play().catchError((Object _) {}));
     }
     chewie.enterFullScreen();
     return true;
   }
+
+  /// Whether startup/playback has failed, so an outside play button
+  /// can retry with a fresh address instead of entering fullscreen
+  /// on a dead player.
+  bool get hasPlaybackError =>
+      _errorMessage != null || _videoController?.value.hasError == true;
 
   /// Current playback position, for resuming after a source switch
   /// from the episode sheet.
