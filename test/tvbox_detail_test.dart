@@ -169,17 +169,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump(const Duration(milliseconds: 200));
-      // Mobile detail is poster-first: tap play to reveal the player
-      // (manual source switch already started it).
-      if (find.byKey(const ValueKey('mobile-detail-play')).evaluate().isNotEmpty &&
-          find.byType(EchoVideoPlayer).evaluate().isEmpty) {
-        await Scrollable.ensureVisible(
-          tester.element(find.byKey(const ValueKey('mobile-detail-play'))),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
-        await tester.pumpAndSettle();
-      }
+      // Mobile detail mounts the player on entry and autoplays the
+      // selected source; no play tap needed.
 
       final player = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
       expect(quality.measured, containsAll([
@@ -235,8 +226,6 @@ void main() {
     expect(find.byType(EchoVideoPlayer), findsNothing);
     expect(gate.isCompleted, isFalse);
     gate.complete();
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
     await tester.pumpAndSettle();
     // TVBox measured faster (900 KB/s), so it wins.
     expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,

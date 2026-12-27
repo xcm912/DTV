@@ -213,11 +213,8 @@ void main() {
             : const PlayPage(title: '竖屏视频', videoUrl: url, isLive: false)),
       ));
       await tester.pump();
-      if (inline) {
-        // Mobile detail is poster-first now: tap play to reveal player.
-        await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
-        await tester.pump();
-      }
+      // Mobile detail mounts the player on entry (1.1.36 regression
+      // fix); no play tap needed before the source opens.
       video.ready(0, size: const Size(360, 640));
       await tester.pumpAndSettle();
       final frame = tester.getSize(find.byType(VideoPlayer));
@@ -284,8 +281,6 @@ void main() {
     ]);
     await tester.pumpWidget(ProviderScope(child: MaterialApp(home: _cmsDetail(source))));
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
-    await tester.pump();
     expect(video.sources.single.uri, stalled);
     video.ready(0);
     await tester.pump();
@@ -308,8 +303,6 @@ void main() {
       PlayGroup(name: 'liangzi', urls: ['https://fixture.test/share/page'], titles: ['第1集']),
     ]);
     await tester.pumpWidget(ProviderScope(child: MaterialApp(home: _cmsDetail(source))));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
     await tester.pump();
     video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'HTTP 404'));
     await tester.pump();
@@ -1053,8 +1046,6 @@ void main() {
     await tester.tap(find.text('返回的列表'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byKey(const ValueKey('mobile-detail-play')));
-    await tester.pump();
     for (var attempt = 0; attempt < 6 && video.sources.isEmpty; attempt++) {
       await tester.pump(const Duration(milliseconds: 50));
     }

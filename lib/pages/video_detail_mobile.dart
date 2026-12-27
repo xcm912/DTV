@@ -2,11 +2,13 @@ part of 'video_detail.dart';
 
 /// Mobile (iOS / Android phone & tablet, non-TV) detail layout.
 ///
-/// Jason真机截图要求：顶部 TMDB 大海报 → 元信息 → 白色大播放按钮 →
-/// 图标操作行 → 简介 → 播放源/选集 → 演职人员，干净大气深色底；
-/// 平板横屏同一设计语言横版（左海报右信息）。TV 与 Windows 不走
-/// 这里（build 里平台门控），业务状态/选源/测速/续播全部复用
-/// _VideoDetailPageState 既有逻辑，本文件只排版。
+/// Jason真机要求（1.1.36 修订）：左边影视名称+简介，右边播放
+/// 窗口，再下面选集和源站横着排放，最下面演职人员；手机竖版
+/// 同一顺序竖排。播放器进页即挂载、选源就绪自动播放（恢复
+/// 1.1.34 已验证路径——1.1.35 改成点播放才挂载后，自动选源
+/// 拿到的播放地址闲置过期，iPad 上播什么都超时）。TV 与
+/// Windows 不走这里（build 里平台门控），业务状态/选源/测速/
+/// 续播全部复用 _VideoDetailPageState 既有逻辑，本文件只排版。
 extension _MobileDetail on _VideoDetailPageState {
   static const _mobileBg = Color(0xFF101418);
   static const _mobileCard = Color(0xFF1B2129);
@@ -58,22 +60,26 @@ extension _MobileDetail on _VideoDetailPageState {
     });
   }
 
-  void _startMobilePlayback() {
+  /// Big play button: the player is already mounted and autoplays
+  /// when the source is ready (pre-1.1.35 behaviour), so the button
+  /// enters fullscreen; after a failure it retries with a fresh
+  /// playback address instead of fullscreening a dead player.
+  void _onMobilePlayTap() {
     if (_currentSource == null) return;
-    if (!_mobilePlayerStarted) {
-      _refresh(() => _mobilePlayerStarted = true);
+    final player = _playerKey.currentState;
+    if (player?.hasPlaybackError == true) {
+      unawaited(_refreshPlayback());
+      return;
     }
-    // Reveal the inline player at the top and scroll back to it;
-    // fullscreen stays one tap away in the player controls.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _mobileScrollController.hasClients) {
-        _mobileScrollController.animateTo(
-          0,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
+    if (player?.enterFullscreen() == true) return;
+    _handlePlayAction(_currentEpisodeIndex);
+  }
+
+  Widget _buildMobilePlayer(ThemeData theme) {
+    return KeyedSubtree(
+      key: const ValueKey('mobile-detail-player'),
+      child: _buildVideoPlayer(theme),
+    );
   }
 
   Widget _buildMobileDetailPage(ThemeData theme, Size viewport) {
@@ -109,6 +115,8 @@ extension _MobileDetail on _VideoDetailPageState {
               children: [
                 _buildMobileMeta(theme),
                 const SizedBox(height: 16),
+                _buildMobilePlayer(theme),
+                const SizedBox(height: 16),
                 _buildMobilePlayButton(theme),
                 const SizedBox(height: 8),
                 _buildMobileActionRow(theme),
@@ -125,52 +133,28 @@ extension _MobileDetail on _VideoDetailPageState {
     );
   }
 
-  /// Top artwork: TMDB poster (portrait) full-bleed with neutral
-  /// black gradient, falling back to backdrop then source cover.
-  /// Once playback starts the player takes this slot.
+  /// Top strip: TMDB backdrop/poster art with back button and
+  /// title. The player window sits directly below (always mounted,
+  /// autoplays when the source is ready).
   Widget _buildMobileHeader(ThemeData theme, Size viewport) {
-    if (_mobilePlayerStarted && _currentSource != null) {
-      return SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            IconButton(
-              key: const ValueKey('mobile-detail-back'),
-              icon: const Icon(
-                LucideIcons.chevronLeft,
-                color: Colors.white,
-                size: 28,
-              ),
-              onPressed: _leaveDetails,
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
-              child: _buildVideoPlayer(theme),
-            ),
-          ],
-        ),
-      );
-    }
     final art =
-        _tmdbDetails?.posterUrl ??
         _tmdbDetails?.backdropUrl ??
+        _tmdbDetails?.posterUrl ??
         widget.subject.cover;
-    final height = math.min(viewport.height * 0.58, viewport.width * 1.3);
     return SizedBox(
       key: const ValueKey('mobile-detail-header'),
-      height: height,
+      height: 190,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CoverImage(imageUrl: art, aspectRatio: 2 / 3),
+          CoverImage(imageUrl: art, aspectRatio: 16 / 9),
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [Colors.transparent, _mobileBg],
-                stops: [0.55, 1],
+                stops: [0.35, 1],
               ),
             ),
           ),
@@ -202,7 +186,7 @@ extension _MobileDetail on _VideoDetailPageState {
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 30,
+                fontSize: 28,
                 fontWeight: FontWeight.w900,
                 height: 1.15,
               ),
@@ -255,7 +239,7 @@ extension _MobileDetail on _VideoDetailPageState {
         : null;
     return FilledButton(
       key: const ValueKey('mobile-detail-play'),
-      onPressed: ready ? _startMobilePlayback : null,
+      onPressed: ready ? _onMobilePlayTap : null,
       style: FilledButton.styleFrom(
         backgroundColor: Colors.white,
         foregroundColor: Colors.black,
@@ -318,11 +302,10 @@ extension _MobileDetail on _VideoDetailPageState {
     return Row(
       key: const ValueKey('mobile-detail-actions'),
       children: [
-        action(
-          LucideIcons.search,
-          '搜索',
-          () => GoRouter.of(context).go('/search'),
-        ),
+        action(LucideIcons.search, '搜索', () {
+          _playerKey.currentState?.pauseForNavigation();
+          GoRouter.of(context).go('/search');
+        }),
         action(
           _isFavorite ? LucideIcons.heart : LucideIcons.heart,
           _isFavorite ? '已收藏' : '收藏',
@@ -539,6 +522,8 @@ extension _MobileDetail on _VideoDetailPageState {
         _tmdbDetails?.backdropUrl ??
         _tmdbDetails?.posterUrl ??
         widget.subject.cover;
+    // Jason布局：左边名称+简介，右边播放窗口，再下面选集/源站
+    // 横着排放，最下面演职人员。整页滚动，侧栏已由根导航去掉。
     return Stack(
       children: [
         Positioned.fill(
@@ -563,76 +548,80 @@ extension _MobileDetail on _VideoDetailPageState {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [Colors.transparent, _mobileBg],
-                stops: [0.6, 1],
+                stops: [0.55, 1],
               ),
             ),
           ),
         ),
         SafeArea(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: viewport.width * 0.46,
-                child: SingleChildScrollView(
-                  key: const ValueKey('mobile-detail-tablet-left'),
-                  padding: const EdgeInsets.fromLTRB(32, 16, 16, 32),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: IconButton(
-                          key: const ValueKey('mobile-detail-back'),
-                          icon: const Icon(
-                            LucideIcons.chevronLeft,
-                            color: Colors.white,
-                            size: 28,
+          child: SingleChildScrollView(
+            key: const ValueKey('mobile-detail-tablet-scroll'),
+            controller: _mobileScrollController,
+            padding: const EdgeInsets.fromLTRB(32, 16, 32, 48),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: viewport.width * 0.38,
+                      child: Column(
+                        key: const ValueKey('mobile-detail-tablet-left'),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: IconButton(
+                              key: const ValueKey('mobile-detail-back'),
+                              icon: const Icon(
+                                LucideIcons.chevronLeft,
+                                color: Colors.white,
+                                size: 28,
+                              ),
+                              onPressed: _leaveDetails,
+                            ),
                           ),
-                          onPressed: _leaveDetails,
-                        ),
+                          const SizedBox(height: 12),
+                          Text(
+                            widget.subject.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 36,
+                              fontWeight: FontWeight.w900,
+                              height: 1.15,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _buildMobileMeta(theme),
+                          const SizedBox(height: 20),
+                          _buildMobilePlayButton(theme),
+                          const SizedBox(height: 8),
+                          _buildMobileActionRow(theme),
+                          _buildMobileDescription(theme),
+                        ],
                       ),
-                      const SizedBox(height: 24),
-                      Text(
-                        widget.subject.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 36,
-                          fontWeight: FontWeight.w900,
-                          height: 1.15,
-                        ),
+                    ),
+                    const SizedBox(width: 24),
+                    Expanded(
+                      child: Column(
+                        key: const ValueKey('mobile-detail-tablet-right'),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const SizedBox(height: 48),
+                          _buildMobilePlayer(theme),
+                        ],
                       ),
-                      const SizedBox(height: 12),
-                      _buildMobileMeta(theme),
-                      const SizedBox(height: 20),
-                      _buildMobilePlayButton(theme),
-                      const SizedBox(height: 8),
-                      _buildMobileActionRow(theme),
-                      _buildMobileDescription(theme),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  key: const ValueKey('mobile-detail-tablet-right'),
-                  padding: const EdgeInsets.fromLTRB(16, 32, 32, 32),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_mobilePlayerStarted && _currentSource != null) ...[
-                        _buildVideoPlayer(theme),
-                        const SizedBox(height: 20),
-                      ],
-                      _buildMobileSourceSection(theme),
-                      _buildMobileCastSection(theme),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+                const SizedBox(height: 28),
+                _buildMobileSourceSection(theme),
+                _buildMobileCastSection(theme),
+              ],
+            ),
           ),
         ),
       ],

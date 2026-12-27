@@ -6,6 +6,8 @@ import 'package:echotv/models/site.dart';
 import 'package:echotv/pages/video_detail.dart';
 import 'package:echotv/providers/android_tv_provider.dart';
 import 'package:echotv/services/ad_block_service.dart';
+import 'package:echotv/services/cms_service.dart';
+import 'package:echotv/widgets/video_player.dart';
 import 'package:echotv/services/tmdb_service.dart';
 import 'package:echotv/services/video_quality_service.dart';
 import 'package:flutter/material.dart';
@@ -104,6 +106,34 @@ _FakeTmdbAdapter _tmdbAdapter({bool withCast = true}) {
       },
     });
   });
+}
+
+class _FakeCmsService extends CmsService {
+  _FakeCmsService(super.ref);
+  int detailCalls = 0;
+
+  @override
+  Future<VideoDetail?> getDetail(SiteConfig site, String id) async {
+    detailCalls++;
+    // First call is the background full-detail fetch on entry; keep
+    // the stale URL so the retry path is what swaps in the fresh one.
+    if (detailCalls == 1) return null;
+    return VideoDetail(
+      id: id,
+      title: '复仇者联盟5',
+      poster: '',
+      source: site.key,
+      sourceName: site.name,
+      cmsSite: site,
+      playGroups: [
+        PlayGroup(
+          name: '高清',
+          titles: ['TC中字'],
+          urls: ['https://fixture.test/fresh.mp4'],
+        ),
+      ],
+    );
+  }
 }
 
 List<VideoDetail> _sources() => [
@@ -227,53 +257,61 @@ void main() {
     });
   });
 
-  testWidgets('phone portrait: poster, meta, play, actions, sources, cast '
-      'in screenshot order', (tester) async {
-    await _pumpDetail(
-      tester,
-      size: const Size(390, 844),
-      platform: TargetPlatform.iOS,
-    );
-    expect(tester.takeException(), isNull);
-    for (final key in [
-      'mobile-detail-header',
-      'mobile-detail-meta',
-      'mobile-detail-play',
-      'mobile-detail-actions',
-      'mobile-detail-description',
-      'mobile-detail-sources',
-    ]) {
-      expect(find.byKey(ValueKey(key)), findsOneWidget, reason: key);
-    }
-    double dy(String key) => tester.getTopLeft(find.byKey(ValueKey(key))).dy;
-    expect(dy('mobile-detail-header'), lessThan(dy('mobile-detail-meta')));
-    expect(dy('mobile-detail-meta'), lessThan(dy('mobile-detail-play')));
-    expect(dy('mobile-detail-play'), lessThan(dy('mobile-detail-actions')));
-    expect(
-      dy('mobile-detail-actions'),
-      lessThan(dy('mobile-detail-description')),
-    );
-    expect(
-      dy('mobile-detail-description'),
-      lessThan(dy('mobile-detail-sources')),
-    );
-    // Meta line carries TMDB date/genres/runtime.
-    expect(find.textContaining('2026-12-16'), findsOneWidget);
-    expect(find.textContaining('165 分钟'), findsOneWidget);
-    // Play button shows current source underneath.
-    expect(find.textContaining('源站1'), findsWidgets);
-    // Cast is below the source section; scroll it into view.
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('mobile-detail-cast')),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('演职人员'), findsOneWidget);
-    expect(find.text('小罗伯特·唐尼'), findsOneWidget);
-    expect(find.text('毁灭博士'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+  testWidgets(
+    'phone portrait: header, meta, player, play, actions, sources, cast '
+    'in screenshot order',
+    (tester) async {
+      await _pumpDetail(
+        tester,
+        size: const Size(390, 844),
+        platform: TargetPlatform.iOS,
+      );
+      expect(tester.takeException(), isNull);
+      for (final key in [
+        'mobile-detail-header',
+        'mobile-detail-meta',
+        'mobile-detail-player',
+        'mobile-detail-play',
+        'mobile-detail-actions',
+        'mobile-detail-description',
+        'mobile-detail-sources',
+      ]) {
+        expect(find.byKey(ValueKey(key)), findsOneWidget, reason: key);
+      }
+      double dy(String key) => tester.getTopLeft(find.byKey(ValueKey(key))).dy;
+      expect(dy('mobile-detail-header'), lessThan(dy('mobile-detail-meta')));
+      expect(dy('mobile-detail-meta'), lessThan(dy('mobile-detail-player')));
+      expect(dy('mobile-detail-player'), lessThan(dy('mobile-detail-play')));
+      // Regression (1.1.35): the player must be mounted on entry so
+      // autoplay uses the fresh URL, not after a later play tap.
+      expect(find.byType(EchoVideoPlayer), findsOneWidget);
+      expect(dy('mobile-detail-play'), lessThan(dy('mobile-detail-actions')));
+      expect(
+        dy('mobile-detail-actions'),
+        lessThan(dy('mobile-detail-description')),
+      );
+      expect(
+        dy('mobile-detail-description'),
+        lessThan(dy('mobile-detail-sources')),
+      );
+      // Meta line carries TMDB date/genres/runtime.
+      expect(find.textContaining('2026-12-16'), findsOneWidget);
+      expect(find.textContaining('165 分钟'), findsOneWidget);
+      // Play button shows current source underneath.
+      expect(find.textContaining('源站1'), findsWidgets);
+      // Cast is below the source section; scroll it into view.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('mobile-detail-cast')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('演职人员'), findsOneWidget);
+      expect(find.text('小罗伯特·唐尼'), findsOneWidget);
+      expect(find.text('毁灭博士'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('cast section hidden when TMDB has no cast', (tester) async {
     await _pumpDetail(
@@ -314,6 +352,145 @@ void main() {
     expect(left.right, lessThanOrEqualTo(right.left + 1));
     expect(find.byKey(const ValueKey('mobile-detail-play')), findsOneWidget);
     expect(find.byKey(const ValueKey('mobile-detail-sources')), findsOneWidget);
+    // Player window is in the right column, mounted on entry;
+    // episodes/sources sit below it across the full width.
+    expect(find.byType(EchoVideoPlayer), findsOneWidget);
+    final player = tester.getRect(
+      find.byKey(const ValueKey('mobile-detail-player')),
+    );
+    expect(player.left, greaterThan(left.right - 1));
+    final sources = tester.getRect(
+      find.byKey(const ValueKey('mobile-detail-sources')),
+    );
+    expect(sources.top, greaterThan(player.bottom - 1));
+    expect(sources.width, greaterThan(player.width));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('retry refetches fresh CMS playback URL', (tester) async {
+    tester.view.physicalSize = const Size(1180, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final site = SiteConfig(
+      key: 'cms1',
+      name: '量子',
+      api: 'https://fixture.test/api',
+    );
+    final stale = VideoDetail(
+      id: '42',
+      title: '复仇者联盟5',
+      poster: '',
+      source: 'cms1',
+      sourceName: '量子',
+      cmsSite: site,
+      playGroups: [
+        PlayGroup(
+          name: '高清',
+          titles: ['TC中字'],
+          urls: ['https://fixture.test/stale.mp4'],
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          androidTvProvider.overrideWith((ref) => false),
+          adBlockServiceProvider.overrideWith(_TestAdBlockService.new),
+          videoQualityServiceProvider.overrideWithValue(_FixtureQuality()),
+          cmsServiceProvider.overrideWith(_FakeCmsService.new),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(
+            platform: TargetPlatform.iOS,
+            splashFactory: NoSplash.splashFactory,
+          ),
+          home: VideoDetailPage(
+            subject: DoubanSubject(
+              id: '',
+              title: '复仇者联盟5',
+              rate: '8.5',
+              cover: '',
+              year: '2026',
+            ),
+            searchResults: [stale],
+            preferredSource: stale,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    EchoVideoPlayer player() =>
+        tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
+    expect(player().url, 'https://fixture.test/stale.mp4');
+    final revision = player().playbackRevision;
+    player().onRetry!();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(player().url, 'https://fixture.test/fresh.mp4');
+    expect(player().playbackRevision, isNot(revision));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('tablet detail opens immersive: shell sidebar covered', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1180, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          androidTvProvider.overrideWith((ref) => false),
+          adBlockServiceProvider.overrideWith(_TestAdBlockService.new),
+          videoQualityServiceProvider.overrideWithValue(_FixtureQuality()),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(
+            platform: TargetPlatform.iOS,
+            splashFactory: NoSplash.splashFactory,
+          ),
+          home: Row(
+            children: [
+              const SizedBox(width: 220, child: Text('侧栏分类')),
+              Expanded(
+                child: Navigator(
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (context) => Consumer(
+                      builder: (context, ref, _) => Center(
+                        child: FilledButton(
+                          onPressed: () => openVideoDetailPage(
+                            context,
+                            ref,
+                            subject: DoubanSubject(
+                              id: '',
+                              title: '复仇者联盟5',
+                              rate: '8.5',
+                              cover: '',
+                              year: '2026',
+                            ),
+                            searchResults: _sources(),
+                            preferredSource: _sources().first,
+                          ),
+                          child: const Text('打开详情'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开详情'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('mobile-detail-player')), findsOneWidget);
+    expect(find.text('侧栏分类').hitTestable(), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
