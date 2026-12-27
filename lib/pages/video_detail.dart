@@ -50,7 +50,9 @@ Future<void> openVideoDetailPage(
   final platform = Theme.of(context).platform;
   final mobile =
       !tv &&
-      (platform == TargetPlatform.iOS || platform == TargetPlatform.android);
+      (platform == TargetPlatform.iOS ||
+          platform == TargetPlatform.android ||
+          platform == TargetPlatform.windows);
   return Navigator.of(context, rootNavigator: tv || mobile).push(
     MaterialPageRoute<void>(
       builder: (_) => VideoDetailPage(
@@ -131,7 +133,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   final _probeQueue = <VideoDetail>[];
   final _probes = <VideoDetail>{};
   final _probeTokens = <VideoDetail, CancelToken>{};
-  bool _manualProbing = false;
   final _tvBoxDetails = <VideoDetail, Future<VideoDetail>>{};
 
   final GlobalKey<EchoVideoPlayerState> _playerKey =
@@ -583,8 +584,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   }
 
   void _queueProbes(Iterable<VideoDetail> sources, {bool refresh = false}) {
-    if (refresh) _manualProbing = true;
-    if (_currentSource != null && !_manualProbing) return;
+    // Probes keep running in the background after playback starts
+    // (Jason真机：源站全是「待测速」). Previously _switchSource
+    // cancelled every probe and this guard blocked sources that
+    // arrived after autoplay, so they never got measured.
     for (final source in sources) {
       if (_probes.contains(source) ||
           _probeQueue.contains(source) ||
@@ -602,7 +605,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       ..._probes.map(VideoResultGrouping.sourceKey),
       ..._qualityInfoMap.keys.map(VideoResultGrouping.sourceKey),
     };
-    while (_probes.length < 6 && _probeQueue.isNotEmpty) {
+    // Full concurrency before playback (auto-select wants results
+    // fast); gentler afterwards so probes don't steal bandwidth
+    // from the playing stream.
+    final concurrency = _currentSource == null ? 6 : 3;
+    while (_probes.length < concurrency && _probeQueue.isNotEmpty) {
       final index = _probeQueue.indexWhere(
         (source) =>
             !visitedStations.contains(VideoResultGrouping.sourceKey(source)),
@@ -688,14 +695,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
           ..clear()
           ..addAll(scores);
         _queueProbes(const []);
-        if (_probes.isEmpty && _probeQueue.isEmpty) _manualProbing = false;
       }
     }
   }
 
   void _stopProbes() {
     _probeQueue.clear();
-    _manualProbing = false;
     for (final token in _probeTokens.values) {
       if (!token.isCancelled) token.cancel('Playback takes priority');
     }
@@ -921,7 +926,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         }
         _failedPlaybackUrls.clear();
         _currentSource = detail;
-        _stopProbes();
+        // Keep probing other sources in the background so the
+        // source list shows real speeds and stays sorted fastest
+        // first; cancelling here left everything 「待测速」.
         _lineIndex = line;
         _boundEpisodeIndex(detail);
         // Source switch from the episode sheet keeps the episode and
@@ -941,6 +948,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       if (!automatic && _isTv && !_tvFullscreen) {
         _focusTvPlayButton();
       }
+      _queueProbes(_availableSources);
       _loadSkipConfig();
       return true;
     } catch (error) {
