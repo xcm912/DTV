@@ -19,14 +19,92 @@ class MediaServer {
     required this.username,
     required this.password,
     this.enabled = true,
+    this.host = '',
+    this.useHttps = false,
+    this.port,
+    this.path = '/',
+    this.userAgent = '',
   });
 
   final String id;
   final String name;
+
+  /// Assembled from the split form fields (host/https/port/path);
+  /// kept as the single address every client code path consumes.
   final String baseUrl;
   final String username;
   final String password;
   final bool enabled;
+
+  /// Split form fields (Jason 截图式添加表单). Empty on servers
+  /// saved by 1.1.38; [formFields] derives them from [baseUrl].
+  final String host;
+  final bool useHttps;
+  final int? port;
+  final String path;
+  final String userAgent;
+
+  /// Fields for the edit form, deriving from [baseUrl] when this
+  /// server was saved before split fields existed.
+  ({String host, bool useHttps, int? port, String path}) get formFields =>
+      host.isNotEmpty
+      ? (host: host, useHttps: useHttps, port: port, path: path)
+      : splitUrl(baseUrl);
+
+  /// Assemble the base URL from split fields. Port omitted when
+  /// null or the scheme default; path normalized to a leading /
+  /// with no trailing / (root becomes empty).
+  static String buildBaseUrl({
+    required String host,
+    required bool useHttps,
+    int? port,
+    String path = '/',
+  }) {
+    var cleanHost = host.trim();
+    // Tolerate a pasted full URL in the host field.
+    if (cleanHost.contains('://')) {
+      final parts = splitUrl(cleanHost);
+      return buildBaseUrl(
+        host: parts.host,
+        useHttps: useHttps || parts.useHttps,
+        port: port ?? parts.port,
+        path: path == '/' || path.isEmpty ? parts.path : path,
+      );
+    }
+    cleanHost = cleanHost.split('/').first;
+    final scheme = useHttps ? 'https' : 'http';
+    final defaultPort = useHttps ? 443 : 80;
+    final portPart = port == null || port == defaultPort ? '' : ':$port';
+    var cleanPath = path.trim();
+    if (cleanPath.isNotEmpty && !cleanPath.startsWith('/')) {
+      cleanPath = '/$cleanPath';
+    }
+    while (cleanPath.endsWith('/')) {
+      cleanPath = cleanPath.substring(0, cleanPath.length - 1);
+    }
+    return '$scheme://$cleanHost$portPart$cleanPath';
+  }
+
+  /// Split a full URL (or bare host[:port][/path]) into form fields.
+  static ({String host, bool useHttps, int? port, String path}) splitUrl(
+    String raw,
+  ) {
+    var text = raw.trim();
+    if (text.isEmpty) return (host: '', useHttps: false, port: null, path: '/');
+    if (!text.contains('://')) text = 'http://$text';
+    final uri = Uri.tryParse(text);
+    if (uri == null || uri.host.isEmpty) {
+      return (host: raw.trim(), useHttps: false, port: null, path: '/');
+    }
+    final useHttps = uri.scheme == 'https';
+    final defaultPort = useHttps ? 443 : 80;
+    return (
+      host: uri.host,
+      useHttps: useHttps,
+      port: uri.hasPort && uri.port != defaultPort ? uri.port : null,
+      path: uri.path.isEmpty ? '/' : uri.path,
+    );
+  }
 
   MediaServer copyWith({
     String? name,
@@ -34,6 +112,12 @@ class MediaServer {
     String? username,
     String? password,
     bool? enabled,
+    String? host,
+    bool? useHttps,
+    int? port,
+    bool clearPort = false,
+    String? path,
+    String? userAgent,
   }) => MediaServer(
     id: id,
     name: name ?? this.name,
@@ -41,6 +125,11 @@ class MediaServer {
     username: username ?? this.username,
     password: password ?? this.password,
     enabled: enabled ?? this.enabled,
+    host: host ?? this.host,
+    useHttps: useHttps ?? this.useHttps,
+    port: clearPort ? null : port ?? this.port,
+    path: path ?? this.path,
+    userAgent: userAgent ?? this.userAgent,
   );
 
   Map<String, dynamic> toJson() => {
@@ -50,6 +139,11 @@ class MediaServer {
     'username': username,
     'password': password,
     'enabled': enabled,
+    'host': host,
+    'useHttps': useHttps,
+    'port': port,
+    'path': path,
+    'userAgent': userAgent,
   };
 
   factory MediaServer.fromJson(Map<String, dynamic> json) => MediaServer(
@@ -59,6 +153,11 @@ class MediaServer {
     username: json['username'] as String? ?? '',
     password: json['password'] as String? ?? '',
     enabled: json['enabled'] as bool? ?? true,
+    host: json['host'] as String? ?? '',
+    useHttps: json['useHttps'] as bool? ?? false,
+    port: json['port'] as int?,
+    path: json['path'] as String? ?? '/',
+    userAgent: json['userAgent'] as String? ?? '',
   );
 
   /// Normalized base URI (scheme added when missing, no trailing /).
@@ -100,22 +199,21 @@ abstract class MediaServerStore {
 
   FutureProvider<List<MediaServer>> get serversProvider;
 
-  Future<MediaServer> add({
-    required String name,
-    required String baseUrl,
-    required String username,
-    required String password,
-  }) async {
+  Future<MediaServer> add(MediaServer draft) async {
     final server = MediaServer(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
-      name: name.trim().isEmpty
-          ? Uri.parse(
-              baseUrl.contains('://') ? baseUrl : 'http://$baseUrl',
-            ).host
-          : name.trim(),
-      baseUrl: baseUrl.trim(),
-      username: username.trim(),
-      password: password,
+      name: draft.name.trim().isEmpty
+          ? draft.formFields.host
+          : draft.name.trim(),
+      baseUrl: draft.baseUrl.trim(),
+      username: draft.username.trim(),
+      password: draft.password,
+      enabled: draft.enabled,
+      host: draft.host,
+      useHttps: draft.useHttps,
+      port: draft.port,
+      path: draft.path,
+      userAgent: draft.userAgent,
     );
     await _save([...await servers(), server]);
     return server;
@@ -216,7 +314,11 @@ class WebDavClient {
   final MediaServer server;
   final Dio _dio;
 
-  Map<String, String> get authHeaders => {'Authorization': server.basicAuth};
+  Map<String, String> get authHeaders => {
+    'Authorization': server.basicAuth,
+    if (server.userAgent.trim().isNotEmpty)
+      'User-Agent': server.userAgent.trim(),
+  };
 
   /// PROPFIND Depth:1 listing of [url] (defaults to the server root).
   Future<List<DavEntry>> list([String? url]) async {
@@ -345,13 +447,17 @@ class EmbyClient {
   String get _base => server.baseUri.toString();
 
   Map<String, String> get _authHeaders => {
+    if (server.userAgent.trim().isNotEmpty)
+      'User-Agent': server.userAgent.trim(),
     'X-Emby-Authorization':
-        'MediaBrowser Client="DTV", Device="DTV", DeviceId="dtv-app", Version="1.1.38"',
+        'MediaBrowser Client="DTV", Device="DTV", DeviceId="dtv-app", Version="1.1.39"',
     if (_token != null) 'X-Emby-Token': _token!,
   };
 
   Map<String, String> get playbackHeaders => {
     if (_token != null) 'X-Emby-Token': _token!,
+    if (server.userAgent.trim().isNotEmpty)
+      'User-Agent': server.userAgent.trim(),
   };
 
   Future<void> login() async {
@@ -472,7 +578,16 @@ class EmbyClient {
         }
         final transcode = source['TranscodingUrl'] as String?;
         if (transcode != null && transcode.isNotEmpty) {
-          return transcode.startsWith('http') ? transcode : '$_base$transcode';
+          if (transcode.startsWith('http')) return transcode;
+          // Reverse-proxy sub-path: Emby returns a server-root
+          // absolute path; re-attach the configured base path.
+          final basePath = server.baseUri.path;
+          if (basePath.isNotEmpty &&
+              transcode.startsWith('/') &&
+              !transcode.startsWith('$basePath/')) {
+            return '${server.baseUri.origin}$basePath$transcode';
+          }
+          return '$_base$transcode';
         }
       }
     } catch (_) {
