@@ -531,25 +531,17 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('windows detail unified with tablet layout', (tester) async {
+  testWidgets('windows detail unchanged: no mobile layout', (tester) async {
     await _pumpDetail(
       tester,
       size: const Size(1280, 800),
       platform: TargetPlatform.windows,
     );
-    // Jason 1.1.38: Win 端统一平板格局（左名称简介右播放窗口、
-    // 选集/源站并排、演职在播放源下方），鼠标交互保留。
-    expect(find.byKey(const ValueKey('mobile-detail-play')), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('mobile-detail-tablet-left')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('mobile-detail-tablet-right')),
-      findsOneWidget,
-    );
+    // Jason 1.1.40: Win 详情恢复 1.1.37 以前旧格局（平板格局
+    // 字太小眼睛花，暂时不改），不走移动布局。
+    expect(find.byKey(const ValueKey('mobile-detail-play')), findsNothing);
+    expect(find.byKey(const ValueKey('mobile-detail-header')), findsNothing);
     expect(find.text('选集'), findsWidgets);
-    expect(find.text('源站'), findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
