@@ -120,6 +120,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   bool _isOptimizing = false;
   bool _autoSelecting = false;
   Timer? _autoSelectionTimer;
+  Timer? _backgroundProbeTimer;
   bool _descending = false;
   bool _isEpisodeSelectorCollapsed = false;
   bool get _hasSelectedResults =>
@@ -589,7 +590,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     // cancelled every probe and this guard blocked sources that
     // arrived after autoplay, so they never got measured.
     for (final source in sources) {
-      if (_probes.contains(source) ||
+      // Never probe the playing source itself: duplicate playlist/
+      // segment requests to the same CMS CDN throttle or break the
+      // live stream (Jason真机：1.1.38 采集源又不能播放).
+      if (source == _currentSource ||
+          _probes.contains(source) ||
           _probeQueue.contains(source) ||
           !refresh && _qualityInfoMap.containsKey(source)) {
         continue;
@@ -606,9 +611,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       ..._qualityInfoMap.keys.map(VideoResultGrouping.sourceKey),
     };
     // Full concurrency before playback (auto-select wants results
-    // fast); gentler afterwards so probes don't steal bandwidth
-    // from the playing stream.
-    final concurrency = _currentSource == null ? 6 : 3;
+    // fast). While playing, strictly one probe at a time: 1.1.38
+    // ran 3 concurrent probes over every line of every source and
+    // collection (CMS) playback broke under the extra CDN load.
+    final concurrency = _currentSource == null ? 6 : 1;
     while (_probes.length < concurrency && _probeQueue.isNotEmpty) {
       final index = _probeQueue.indexWhere(
         (source) =>
@@ -630,11 +636,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       final detail = await _getSourceDetail(source);
       if (!mounted || token.isCancelled) return;
       final service = ref.read(videoQualityServiceProvider);
-      for (
-        var lineIndex = 0;
-        lineIndex < detail.playGroups.length;
-        lineIndex++
-      ) {
+      // While something is playing, measure only the first usable
+      // line per source instead of walking every line.
+      final lineLimit = _currentSource == null
+          ? detail.playGroups.length
+          : detail.playGroups.indexWhere((g) => g.urls.isNotEmpty) + 1;
+      for (var lineIndex = 0; lineIndex < lineLimit; lineIndex++) {
         if (token.isCancelled) return;
         final group = detail.playGroups[lineIndex];
         if (group.urls.isEmpty) continue;
@@ -948,7 +955,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       if (!automatic && _isTv && !_tvFullscreen) {
         _focusTvPlayButton();
       }
-      _queueProbes(_availableSources);
+      // Let the stream establish before background probes resume;
+      // probing in the same instant as the player opens is what
+      // starved collection-source playback in 1.1.38.
+      _backgroundProbeTimer?.cancel();
+      _backgroundProbeTimer = Timer(const Duration(seconds: 8), () {
+        if (mounted) _queueProbes(_availableSources);
+      });
       _loadSkipConfig();
       return true;
     } catch (error) {
@@ -1191,6 +1204,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   void dispose() {
     _stopProbes();
     _autoSelectionTimer?.cancel();
+    _backgroundProbeTimer?.cancel();
     _tvFullscreenRetryTimer?.cancel();
     _mobileScrollController.dispose();
     _tvPlayFocus.dispose();

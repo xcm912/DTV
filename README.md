@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.38-blue" alt="Version 1.1.38">
+  <img src="https://img.shields.io/badge/version-1.1.39-blue" alt="Version 1.1.39">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.38**：增强功能新增 WebDAV（目录浏览、影视/照片/音乐播放）与 Emby 影音库（登录浏览、海报墙、搜索、直链/转码播放），多服务器管理、扫码填账号、TV 侧栏入口；修全端测速「待测速」不跑（播放后后台继续测速回填排序、自动选最快）；Win 详情统一平板格局，平板演职移回播放源下方。TV 详情不动。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.39**：WebDAV / Emby 添加改分字段表单（名称/地址/用户名/密码/HTTPS/端口/路径/User-Agent，粘贴完整 URL 自动拆分）；修 1.1.38 后台测速打满采集 CDN 导致采集源不能播放（播放后延迟单并发测速、不测播放中的源）。
 
 ---
 
