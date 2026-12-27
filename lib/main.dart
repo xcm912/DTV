@@ -20,6 +20,7 @@ import 'pages/tvbox.dart';
 import 'pages/catpaw.dart';
 import 'pages/web_sources.dart';
 import 'pages/hiker.dart';
+import 'pages/media_servers.dart';
 import 'providers/settings_provider.dart';
 import 'providers/android_tv_provider.dart';
 import 'services/ad_block_service.dart';
@@ -505,6 +506,20 @@ final _router = GoRouter(
           pageBuilder: (context, state) => _buildPageWithPlatformTransition(
             state,
             const HikerSourcesPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/sources/webdav',
+          pageBuilder: (context, state) => _buildPageWithPlatformTransition(
+            state,
+            const WebDavSourcesPage(),
+          ),
+        ),
+        GoRoute(
+          path: '/sources/emby',
+          pageBuilder: (context, state) => _buildPageWithPlatformTransition(
+            state,
+            const EmbySourcesPage(),
           ),
         ),
         GoRoute(

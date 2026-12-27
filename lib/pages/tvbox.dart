@@ -25,6 +25,7 @@ import 'iduanju.dart';
 import 'play.dart';
 import 'web_sources.dart';
 import 'catpaw.dart';
+import 'media_servers.dart';
 
 class EnhancedSourcesPage extends StatelessWidget {
   const EnhancedSourcesPage({super.key});
@@ -88,6 +89,30 @@ class EnhancedSourcesPage extends StatelessWidget {
             subtitle: const Text('安装插件、订阅目录与阅读'),
             trailing: const Icon(LucideIcons.chevronRight),
             onTap: () => _open(context, const IduanJuSourcesPage()),
+          ),
+        ),
+        Card(
+          child: ListTile(
+            leading: const SourceIcon(
+              icon: LucideIcons.folderOpen,
+              palette: SourcePalette.webdav,
+            ),
+            title: const Text('WebDAV'),
+            subtitle: const Text('登录服务器 WebDAV，看影视、照片和音乐'),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => _open(context, const WebDavSourcesPage()),
+          ),
+        ),
+        Card(
+          child: ListTile(
+            leading: const SourceIcon(
+              icon: LucideIcons.clapperboard,
+              palette: SourcePalette.emby,
+            ),
+            title: const Text('Emby 影音库'),
+            subtitle: const Text('登录 Emby 服务器，浏览并播放影音库'),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () => _open(context, const EmbySourcesPage()),
           ),
         ),
         Card(

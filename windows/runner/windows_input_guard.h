@@ -19,6 +19,7 @@ BOOL DtvInputGuardHandleMessage(DtvWindowsInputGuard* guard, UINT message,
                                 WPARAM wparam);
 BOOL DtvInputGuardShouldRelease(BOOL own_capture, BOOL force,
                                BOOL button_down, BOOL native_loop);
+BOOL DtvInputGuardIsMinimizeCommand(UINT message, WPARAM wparam);
 
 #ifdef __cplusplus
 }

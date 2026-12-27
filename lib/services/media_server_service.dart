@@ -1,0 +1,518 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xml/xml.dart';
+
+/// WebDAV / Emby media servers (Jason 1.1.38 增强功能).
+///
+/// Credentials live only in local SharedPreferences (same store as
+/// every other DTV config), are masked in the UI, and are never
+/// logged or sent anywhere except the user's own server.
+
+class MediaServer {
+  const MediaServer({
+    required this.id,
+    required this.name,
+    required this.baseUrl,
+    required this.username,
+    required this.password,
+    this.enabled = true,
+  });
+
+  final String id;
+  final String name;
+  final String baseUrl;
+  final String username;
+  final String password;
+  final bool enabled;
+
+  MediaServer copyWith({
+    String? name,
+    String? baseUrl,
+    String? username,
+    String? password,
+    bool? enabled,
+  }) => MediaServer(
+    id: id,
+    name: name ?? this.name,
+    baseUrl: baseUrl ?? this.baseUrl,
+    username: username ?? this.username,
+    password: password ?? this.password,
+    enabled: enabled ?? this.enabled,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'baseUrl': baseUrl,
+    'username': username,
+    'password': password,
+    'enabled': enabled,
+  };
+
+  factory MediaServer.fromJson(Map<String, dynamic> json) => MediaServer(
+    id: json['id'] as String,
+    name: json['name'] as String? ?? '',
+    baseUrl: json['baseUrl'] as String? ?? '',
+    username: json['username'] as String? ?? '',
+    password: json['password'] as String? ?? '',
+    enabled: json['enabled'] as bool? ?? true,
+  );
+
+  /// Normalized base URI (scheme added when missing, no trailing /).
+  Uri get baseUri {
+    var raw = baseUrl.trim();
+    if (!raw.contains('://')) raw = 'http://$raw';
+    while (raw.endsWith('/')) {
+      raw = raw.substring(0, raw.length - 1);
+    }
+    return Uri.parse(raw);
+  }
+
+  String get basicAuth =>
+      'Basic ${base64Encode(utf8.encode('$username:$password'))}';
+}
+
+abstract class MediaServerStore {
+  MediaServerStore(this._ref, this._key);
+  final Ref _ref;
+  final String _key;
+
+  Future<List<MediaServer>> servers() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getStringList(_key) ?? const [])
+        .map((raw) => MediaServer.fromJson(jsonDecode(raw)))
+        .toList();
+  }
+
+  Future<void> _save(List<MediaServer> list) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setStringList(
+      _key,
+      list.map((s) => jsonEncode(s.toJson())).toList(),
+    )) {
+      throw StateError('无法保存服务器配置');
+    }
+    _ref.invalidate(serversProvider);
+  }
+
+  FutureProvider<List<MediaServer>> get serversProvider;
+
+  Future<MediaServer> add({
+    required String name,
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) async {
+    final server = MediaServer(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      name: name.trim().isEmpty
+          ? Uri.parse(
+              baseUrl.contains('://') ? baseUrl : 'http://$baseUrl',
+            ).host
+          : name.trim(),
+      baseUrl: baseUrl.trim(),
+      username: username.trim(),
+      password: password,
+    );
+    await _save([...await servers(), server]);
+    return server;
+  }
+
+  Future<void> update(MediaServer server) async {
+    final list = await servers();
+    await _save([
+      for (final item in list) item.id == server.id ? server : item,
+    ]);
+  }
+
+  Future<void> remove(String id) async {
+    await _save((await servers()).where((s) => s.id != id).toList());
+  }
+}
+
+class WebDavStore extends MediaServerStore {
+  WebDavStore(Ref ref) : super(ref, 'webdav_servers_v1');
+  @override
+  FutureProvider<List<MediaServer>> get serversProvider =>
+      webDavServersProvider;
+}
+
+class EmbyStore extends MediaServerStore {
+  EmbyStore(Ref ref) : super(ref, 'emby_servers_v1');
+  @override
+  FutureProvider<List<MediaServer>> get serversProvider => embyServersProvider;
+}
+
+final webDavStoreProvider = Provider((ref) => WebDavStore(ref));
+final embyStoreProvider = Provider((ref) => EmbyStore(ref));
+final webDavServersProvider = FutureProvider(
+  (ref) => ref.watch(webDavStoreProvider).servers(),
+);
+final embyServersProvider = FutureProvider(
+  (ref) => ref.watch(embyStoreProvider).servers(),
+);
+
+// ---------------------------------------------------------------- WebDAV
+
+enum DavKind { directory, video, audio, image, other }
+
+class DavEntry {
+  const DavEntry({
+    required this.name,
+    required this.href,
+    required this.isDirectory,
+    this.size,
+    this.contentType,
+  });
+  final String name;
+
+  /// Absolute URL of the entry.
+  final String href;
+  final bool isDirectory;
+  final int? size;
+  final String? contentType;
+
+  DavKind get kind {
+    if (isDirectory) return DavKind.directory;
+    final type = (contentType ?? '').toLowerCase();
+    final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+    const video = {
+      'mp4',
+      'mkv',
+      'avi',
+      'mov',
+      'wmv',
+      'flv',
+      'webm',
+      'ts',
+      'm4v',
+      'mpg',
+      'mpeg',
+      'rmvb',
+    };
+    const audio = {'mp3', 'flac', 'aac', 'ogg', 'wav', 'm4a', 'ape', 'wma'};
+    const image = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic'};
+    if (type.startsWith('video/') || video.contains(ext)) return DavKind.video;
+    if (type.startsWith('audio/') || audio.contains(ext)) return DavKind.audio;
+    if (type.startsWith('image/') || image.contains(ext)) return DavKind.image;
+    return DavKind.other;
+  }
+}
+
+class WebDavClient {
+  WebDavClient(this.server, {Dio? dio})
+    : _dio =
+          dio ??
+          Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 10),
+              receiveTimeout: const Duration(seconds: 30),
+            ),
+          );
+
+  final MediaServer server;
+  final Dio _dio;
+
+  Map<String, String> get authHeaders => {'Authorization': server.basicAuth};
+
+  /// PROPFIND Depth:1 listing of [url] (defaults to the server root).
+  Future<List<DavEntry>> list([String? url]) async {
+    final target = url ?? server.baseUri.toString();
+    final response = await _dio.request<String>(
+      target,
+      options: Options(
+        method: 'PROPFIND',
+        responseType: ResponseType.plain,
+        headers: {...authHeaders, 'Depth': '1', 'Content-Type': 'text/xml'},
+        validateStatus: (status) => status != null && status < 400,
+      ),
+      data:
+          '<?xml version="1.0"?><propfind xmlns="DAV:"><prop>'
+          '<displayname/><resourcetype/><getcontentlength/>'
+          '<getcontenttype/></prop></propfind>',
+    );
+    return parsePropfind(response.data ?? '', Uri.parse(target));
+  }
+
+  /// Verify credentials by listing the root.
+  Future<void> testConnection() => list();
+
+  static List<DavEntry> parsePropfind(String xml, Uri requestUri) {
+    final document = XmlDocument.parse(xml);
+    final entries = <DavEntry>[];
+    for (final response in document.findAllElements(
+      'response',
+      namespace: '*',
+    )) {
+      String? text(String local) => response
+          .findAllElements(local, namespace: '*')
+          .firstOrNull
+          ?.innerText
+          .trim();
+      final href = text('href');
+      if (href == null || href.isEmpty) continue;
+      final absolute = requestUri.resolve(href);
+      // Skip the collection itself.
+      if (_samePath(absolute, requestUri)) continue;
+      final isDirectory = response
+          .findAllElements('collection', namespace: '*')
+          .isNotEmpty;
+      var name = text('displayname') ?? '';
+      if (name.isEmpty) {
+        name = Uri.decodeComponent(
+          absolute.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '',
+        );
+      }
+      entries.add(
+        DavEntry(
+          name: name,
+          href: absolute.toString(),
+          isDirectory: isDirectory,
+          size: int.tryParse(text('getcontentlength') ?? ''),
+          contentType: text('getcontenttype'),
+        ),
+      );
+    }
+    entries.sort((a, b) {
+      if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return entries;
+  }
+
+  static bool _samePath(Uri a, Uri b) {
+    String norm(Uri u) => u.path.endsWith('/') ? u.path : '${u.path}/';
+    return a.host == b.host && norm(a) == norm(b);
+  }
+}
+
+// ------------------------------------------------------------------ Emby
+
+class EmbyItem {
+  const EmbyItem({
+    required this.id,
+    required this.name,
+    required this.type,
+    this.overview,
+    this.productionYear,
+    this.imageUrl,
+    this.indexNumber,
+    this.parentIndexNumber,
+    this.runTimeTicks,
+  });
+  final String id;
+  final String name;
+
+  /// Movie / Series / Season / Episode / CollectionFolder / ...
+  final String type;
+  final String? overview;
+  final int? productionYear;
+  final String? imageUrl;
+  final int? indexNumber;
+  final int? parentIndexNumber;
+  final int? runTimeTicks;
+
+  bool get isFolder => const {
+    'CollectionFolder',
+    'Folder',
+    'Series',
+    'Season',
+    'BoxSet',
+  }.contains(type);
+  bool get isPlayable =>
+      const {'Movie', 'Episode', 'Video', 'Audio'}.contains(type);
+}
+
+class EmbyClient {
+  EmbyClient(this.server, {Dio? dio})
+    : _dio =
+          dio ??
+          Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 10),
+              receiveTimeout: const Duration(seconds: 30),
+            ),
+          );
+
+  final MediaServer server;
+  final Dio _dio;
+  String? _token;
+  String? _userId;
+
+  String get _base => server.baseUri.toString();
+
+  Map<String, String> get _authHeaders => {
+    'X-Emby-Authorization':
+        'MediaBrowser Client="DTV", Device="DTV", DeviceId="dtv-app", Version="1.1.38"',
+    if (_token != null) 'X-Emby-Token': _token!,
+  };
+
+  Map<String, String> get playbackHeaders => {
+    if (_token != null) 'X-Emby-Token': _token!,
+  };
+
+  Future<void> login() async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '$_base/Users/AuthenticateByName',
+      data: {'Username': server.username, 'Pw': server.password},
+      options: Options(headers: _authHeaders),
+    );
+    final data = response.data!;
+    _token = data['AccessToken'] as String?;
+    _userId = (data['User'] as Map?)?['Id'] as String?;
+    if (_token == null || _userId == null) {
+      throw const FormatException('Emby 登录失败：服务器未返回令牌');
+    }
+  }
+
+  Future<void> _ensureLogin() async {
+    if (_token == null) await login();
+  }
+
+  Future<List<EmbyItem>> views() async {
+    await _ensureLogin();
+    final response = await _dio.get<Map<String, dynamic>>(
+      '$_base/Users/$_userId/Views',
+      options: Options(headers: _authHeaders),
+    );
+    return _items(response.data);
+  }
+
+  Future<List<EmbyItem>> children(String parentId) async {
+    await _ensureLogin();
+    final response = await _dio.get<Map<String, dynamic>>(
+      '$_base/Users/$_userId/Items',
+      queryParameters: {
+        'ParentId': parentId,
+        'SortBy': 'SortName',
+        'SortOrder': 'Ascending',
+        'Fields': 'Overview',
+      },
+      options: Options(headers: _authHeaders),
+    );
+    return _items(response.data);
+  }
+
+  Future<List<EmbyItem>> seasons(String seriesId) async {
+    await _ensureLogin();
+    final response = await _dio.get<Map<String, dynamic>>(
+      '$_base/Shows/$seriesId/Seasons',
+      queryParameters: {'UserId': _userId},
+      options: Options(headers: _authHeaders),
+    );
+    return _items(response.data);
+  }
+
+  Future<List<EmbyItem>> episodes(String seriesId, String seasonId) async {
+    await _ensureLogin();
+    final response = await _dio.get<Map<String, dynamic>>(
+      '$_base/Shows/$seriesId/Episodes',
+      queryParameters: {
+        'SeasonId': seasonId,
+        'UserId': _userId,
+        'Fields': 'Overview',
+      },
+      options: Options(headers: _authHeaders),
+    );
+    return _items(response.data);
+  }
+
+  Future<List<EmbyItem>> search(String term) async {
+    await _ensureLogin();
+    final response = await _dio.get<Map<String, dynamic>>(
+      '$_base/Users/$_userId/Items',
+      queryParameters: {
+        'SearchTerm': term,
+        'Recursive': true,
+        'IncludeItemTypes': 'Movie,Series,Episode',
+        'Fields': 'Overview',
+        'Limit': 100,
+      },
+      options: Options(headers: _authHeaders),
+    );
+    return _items(response.data);
+  }
+
+  /// Direct-play URL when the server offers it, else its transcode
+  /// (HLS) URL; falls back to the static stream endpoint.
+  Future<String> playbackUrl(EmbyItem item) async {
+    await _ensureLogin();
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_base/Items/${item.id}/PlaybackInfo',
+        queryParameters: {'UserId': _userId},
+        data: {
+          'DeviceProfile': {
+            'MaxStreamingBitrate': 120000000,
+            'DirectPlayProfiles': [
+              {'Type': 'Video'},
+              {'Type': 'Audio'},
+            ],
+            'TranscodingProfiles': [
+              {
+                'Type': 'Video',
+                'Protocol': 'hls',
+                'Container': 'ts',
+                'VideoCodec': 'h264',
+                'AudioCodec': 'aac',
+              },
+            ],
+          },
+        },
+        options: Options(headers: _authHeaders),
+      );
+      final sources = (response.data?['MediaSources'] as List?) ?? const [];
+      for (final raw in sources) {
+        final source = Map<String, dynamic>.from(raw as Map);
+        if (source['SupportsDirectPlay'] == true) {
+          return directStreamUrl(item.id, source['Id'] as String?);
+        }
+        final transcode = source['TranscodingUrl'] as String?;
+        if (transcode != null && transcode.isNotEmpty) {
+          return transcode.startsWith('http') ? transcode : '$_base$transcode';
+        }
+      }
+    } catch (_) {
+      // Fall through to the static stream endpoint.
+    }
+    return directStreamUrl(item.id, null);
+  }
+
+  String directStreamUrl(String itemId, String? mediaSourceId) {
+    final query = {
+      'static': 'true',
+      if (mediaSourceId != null) 'MediaSourceId': mediaSourceId,
+      if (_token != null) 'api_key': _token!,
+    };
+    return Uri.parse(
+      '$_base/Videos/$itemId/stream',
+    ).replace(queryParameters: query).toString();
+  }
+
+  List<EmbyItem> _items(Map<String, dynamic>? data) {
+    final items = (data?['Items'] as List?) ?? const [];
+    return items.map((raw) {
+      final item = Map<String, dynamic>.from(raw as Map);
+      final id = item['Id'] as String;
+      final imageTags = item['ImageTags'] as Map?;
+      final hasPrimary = imageTags?['Primary'] != null;
+      return EmbyItem(
+        id: id,
+        name: item['Name'] as String? ?? '',
+        type: item['Type'] as String? ?? '',
+        overview: item['Overview'] as String?,
+        productionYear: item['ProductionYear'] as int?,
+        imageUrl: hasPrimary
+            ? '$_base/Items/$id/Images/Primary?maxHeight=450'
+                  '${_token == null ? '' : '&api_key=$_token'}'
+            : null,
+        indexNumber: item['IndexNumber'] as int?,
+        parentIndexNumber: item['ParentIndexNumber'] as int?,
+        runTimeTicks: item['RunTimeTicks'] as int?,
+      );
+    }).toList();
+  }
+}

@@ -56,6 +56,10 @@ int main(void) {
       "preserve drag while a mouse button is held");
   Check(!DtvInputGuardShouldRelease(TRUE, FALSE, FALSE, TRUE),
       "preserve native menu and move/resize loops");
+  Check(DtvInputGuardIsMinimizeCommand(WM_SYSCOMMAND, SC_MINIMIZE),
+      "minimize command recognized for runner-level handling");
+  Check(!DtvInputGuardIsMinimizeCommand(WM_SYSCOMMAND, SC_RESTORE),
+      "restore command is not treated as minimize");
   Check(DtvInputGuardShouldRelease(TRUE, TRUE, TRUE, TRUE),
       "deactivation cancels app input even with held buttons");
   SetCapture(helper);
