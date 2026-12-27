@@ -341,7 +341,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('tablet landscape: cast above split episodes/sources, no tabs', (
+  testWidgets('tablet landscape: cast below split episodes/sources, no tabs', (
     tester,
   ) async {
     await _pumpDetail(
@@ -379,14 +379,12 @@ void main() {
     );
     expect(sources.top, greaterThan(player.bottom - 1));
     expect(sources.width, greaterThan(player.width));
-    // Jason 1.1.37: cast row sits above the source section (visible
-    // without scrolling to the bottom), and episodes/sources are
-    // side by side instead of tab-switched.
+    // Jason 1.1.38: cast row back below the source section, and
+    // episodes/sources are side by side instead of tab-switched.
     final cast = tester.getRect(
       find.byKey(const ValueKey('mobile-detail-cast')),
     );
-    expect(cast.top, greaterThan(player.bottom - 1));
-    expect(cast.bottom, lessThanOrEqualTo(sources.top + 1));
+    expect(cast.top, greaterThanOrEqualTo(sources.bottom - 1));
     expect(find.text('演职人员'), findsOneWidget);
     expect(find.byType(TabBarView), findsNothing);
     final episodes = tester.getRect(
@@ -533,15 +531,25 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('windows detail unchanged: no mobile layout', (tester) async {
+  testWidgets('windows detail unified with tablet layout', (tester) async {
     await _pumpDetail(
       tester,
       size: const Size(1280, 800),
       platform: TargetPlatform.windows,
     );
-    expect(find.byKey(const ValueKey('mobile-detail-play')), findsNothing);
-    expect(find.byKey(const ValueKey('mobile-detail-header')), findsNothing);
+    // Jason 1.1.38: Win 端统一平板格局（左名称简介右播放窗口、
+    // 选集/源站并排、演职在播放源下方），鼠标交互保留。
+    expect(find.byKey(const ValueKey('mobile-detail-play')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('mobile-detail-tablet-left')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('mobile-detail-tablet-right')),
+      findsOneWidget,
+    );
     expect(find.text('选集'), findsWidgets);
+    expect(find.text('源站'), findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
