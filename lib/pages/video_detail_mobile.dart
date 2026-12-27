@@ -1,9 +1,9 @@
 part of 'video_detail.dart';
 
-/// Mobile (iOS / Android phone & tablet, non-TV) detail layout.
+/// Mobile + Windows detail layout (Jason 1.1.38: Win 统一平板格局).
 ///
 /// Jason真机要求（1.1.37 修订）：平板横版左边影视名称+简介，
-/// 右边播放窗口，下面一排演职人员，再下面选集和源站左右一分为二
+/// 右边播放窗口，下面选集和源站左右一分为二，再下面演职人员
 /// 并排显示；手机竖版选集/源站同样左右并排（紧凑列），演职在下方。播放器进页即挂载、选源就绪自动播放（恢复
 /// 1.1.34 已验证路径——1.1.35 改成点播放才挂载后，自动选源
 /// 拿到的播放地址闲置过期，iPad 上播什么都超时）。TV 与
@@ -15,7 +15,9 @@ extension _MobileDetail on _VideoDetailPageState {
 
   bool get _isMobileDetail {
     final platform = Theme.of(context).platform;
-    if (platform != TargetPlatform.iOS && platform != TargetPlatform.android) {
+    if (platform != TargetPlatform.iOS &&
+        platform != TargetPlatform.android &&
+        platform != TargetPlatform.windows) {
       return false;
     }
     return !isTvMode(context, ref.read(androidTvProvider).value ?? false);
@@ -697,9 +699,9 @@ extension _MobileDetail on _VideoDetailPageState {
                     ),
                   ],
                 ),
-                _buildMobileCastSection(theme),
                 const SizedBox(height: 28),
                 _buildMobileSourceSection(theme, split: true),
+                _buildMobileCastSection(theme),
               ],
             ),
           ),
