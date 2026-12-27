@@ -33,11 +33,12 @@ import '../providers/android_tv_provider.dart';
 part 'video_detail_tv.dart';
 part 'video_detail_mobile.dart';
 
-/// Open the detail page. On TV it is pushed on the root navigator
-/// so the shell sidebar disappears and the detail page is fully
-/// immersive (Jason真机反馈：侧栏留在详情页很难看）; back returns to
-/// the shell with its sidebar and focus memory intact. Other
-/// platforms keep the in-shell push exactly as before.
+/// Open the detail page. On TV and on phone/tablet (iOS/Android
+/// non-TV) it is pushed on the root navigator so the shell sidebar
+/// disappears and the detail page is fully immersive (Jason真机
+/// 反馈：iPad 横屏详情页左边的分类栏不要）; back returns to the
+/// shell with its sidebar and focus memory intact. Windows keeps
+/// the in-shell push exactly as before.
 Future<void> openVideoDetailPage(
   BuildContext context,
   WidgetRef ref, {
@@ -46,7 +47,11 @@ Future<void> openVideoDetailPage(
   VideoDetail? preferredSource,
 }) {
   final tv = isTvMode(context, ref.read(androidTvProvider).value ?? false);
-  return Navigator.of(context, rootNavigator: tv).push(
+  final platform = Theme.of(context).platform;
+  final mobile =
+      !tv &&
+      (platform == TargetPlatform.iOS || platform == TargetPlatform.android);
+  return Navigator.of(context, rootNavigator: tv || mobile).push(
     MaterialPageRoute<void>(
       builder: (_) => VideoDetailPage(
         subject: subject,
@@ -93,6 +98,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   VideoDetail? _pendingSource;
   int _lineIndex = 0;
   int _sourceRequest = 0;
+  // Bumped on every explicit play/retry so the player reinitializes
+  // even when the URL string is unchanged (stale signed CMS URLs
+  // otherwise keep the old error state forever).
+  int _playbackRevision = 0;
   Future<TvBoxPlayback>? _tvBoxPlayback;
   PlayGroup? get _selectedLine => _currentSource?.playGroups[_lineIndex];
   int _currentEpisodeIndex = 0;
@@ -162,7 +171,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   // layout until the user taps play / an episode.
   TmdbDetails? _tmdbDetails;
   bool _mobileTmdbRequested = false;
-  bool _mobilePlayerStarted = false;
   bool _mobileDescExpanded = false;
   final _mobileScrollController = ScrollController();
   bool _tvPlayInitialClaimed = false;
@@ -858,8 +866,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         _initialResumePosition = resumePosition;
       }
       _currentEpisodeIndex = episode;
+      _playbackRevision++;
       _prepareTvBoxPlayback();
-      if (_isMobileDetail) _mobilePlayerStarted = true;
     });
   }
 
@@ -874,7 +882,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   Future<bool> _switchSource(
     VideoDetail source, {
     bool automatic = false,
-    bool startMobilePlayback = false,
     double? resumePosition,
   }) async {
     final request = automatic ? _sourceRequest : ++_sourceRequest;
@@ -934,11 +941,6 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       if (!automatic && _isTv && !_tvFullscreen) {
         _focusTvPlayButton();
       }
-      // Only a user-tapped source starts mobile playback; the
-      // initial preferred/auto selection keeps the poster layout.
-      if (startMobilePlayback && _isMobileDetail) {
-        setState(() => _mobilePlayerStarted = true);
-      }
       _loadSkipConfig();
       return true;
     } catch (error) {
@@ -975,6 +977,71 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       playback.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
     );
     _tvBoxPlayback = playback;
+  }
+
+  /// Retry with a fresh playback address. CMS episode URLs are
+  /// often signed/time-limited: reusing the URL fetched when the
+  /// page opened (probes/auto-select) can time out even though the
+  /// source is fine, so refetch the detail and swap in fresh URLs
+  /// for the same line/episode. Resolution sources (TVBox/猫爪/
+  /// 海阔/网页） re-resolve via _handlePlayAction. Shared by the
+  /// player retry button and the mobile play button; TV/Windows
+  /// get the same fresher retry, layout untouched.
+  Future<void> _refreshPlayback() async {
+    final source = _currentSource;
+    final group = _selectedLine;
+    if (source == null || group == null) return;
+    final episode = _currentEpisodeIndex;
+    final resume = _playerKey.currentState?.position.inSeconds.toDouble();
+    final resumePosition = resume != null && resume > 0 ? resume : null;
+    if (_needsPlaybackResolution(source)) {
+      _handlePlayAction(episode, resumePosition: resumePosition);
+      return;
+    }
+    final site = source.cmsSite;
+    if (site != null) {
+      try {
+        final fresh = await ref
+            .read(cmsServiceProvider)
+            .getDetail(site, source.id);
+        if (!mounted || _currentSource != source) return;
+        if (fresh != null && fresh.playGroups.isNotEmpty) {
+          var line = fresh.playGroups.indexWhere(
+            (candidate) =>
+                candidate.name == group.name && candidate.urls.isNotEmpty,
+          );
+          if (line < 0) {
+            line = fresh.playGroups.indexWhere(
+              (candidate) => candidate.urls.isNotEmpty,
+            );
+          }
+          if (line >= 0) {
+            final freshGroup = fresh.playGroups[line];
+            var freshEpisode = episode;
+            if (episode < group.titles.length) {
+              final byTitle = freshGroup.titles.indexOf(group.titles[episode]);
+              if (byTitle >= 0) freshEpisode = byTitle;
+            }
+            if (freshEpisode >= freshGroup.urls.length) freshEpisode = 0;
+            setState(() {
+              _currentSource = fresh;
+              _lineIndex = line;
+              _currentEpisodeIndex = freshEpisode;
+              _failedPlaybackUrls.clear();
+              final index = _availableSources.indexOf(source);
+              if (index >= 0) _availableSources[index] = fresh;
+            });
+            _handlePlayAction(freshEpisode, resumePosition: resumePosition);
+            return;
+          }
+        }
+      } catch (_) {
+        // Fall through to a plain re-open of the current URL.
+      }
+    }
+    if (mounted && _currentSource == source) {
+      _handlePlayAction(episode, resumePosition: resumePosition);
+    }
   }
 
   void _loadSkipConfig() async {
@@ -1200,82 +1267,82 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         canRequestFocus: false,
         onKeyEvent: _handleTvDetailKey,
         child: ZenScaffold(
-        body: Stack(
-          children: [
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Opacity(
-                  opacity: 0.1,
-                  child: ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-                    child: CoverImage(imageUrl: widget.subject.cover),
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: 0.1,
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                      child: CoverImage(imageUrl: widget.subject.cover),
+                    ),
                   ),
                 ),
               ),
-            ),
-            SafeArea(
-              top: false,
-              bottom: false,
-              child: CustomScrollView(
-                slivers: [
-                  SliverAppBar(
-                    backgroundColor: Colors.transparent,
-                    floating: true,
-                    pinned: isIOS,
-                    leading: IconButton(
-                      focusNode: _backFocus,
-                      icon: const Icon(LucideIcons.chevronLeft, size: 24),
-                      onPressed: _leaveDetails,
-                    ),
-                    title: Text(
-                      widget.subject.title,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
+              SafeArea(
+                top: false,
+                bottom: false,
+                child: CustomScrollView(
+                  slivers: [
+                    SliverAppBar(
+                      backgroundColor: Colors.transparent,
+                      floating: true,
+                      pinned: isIOS,
+                      leading: IconButton(
+                        focusNode: _backFocus,
+                        icon: const Icon(LucideIcons.chevronLeft, size: 24),
+                        onPressed: _leaveDetails,
+                      ),
+                      title: Text(
+                        widget.subject.title,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: horizontalPadding,
-                        vertical: 8,
-                      ),
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final isTv = isTvMode(
-                            context,
-                            ref.watch(androidTvProvider).value ?? false,
-                          );
-                          // 960-wide TV viewports sit exactly on the old
-                          // breakpoint; TV gets side-by-side from 800 up.
-                          final sideBySide = isIOS
-                              ? tabletLandscape && constraints.maxWidth >= 710
-                              : viewport.width > 960 ||
-                                    (isTv && constraints.maxWidth >= 800);
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildPlayerAndEpisodeSection(
-                                theme,
-                                sideBySide,
-                                viewport,
-                                constraints.maxWidth,
-                              ),
-                              const SizedBox(height: 24),
-                              _buildDetailSection(theme, sideBySide),
-                              const SizedBox(height: 80),
-                            ],
-                          );
-                        },
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: horizontalPadding,
+                          vertical: 8,
+                        ),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final isTv = isTvMode(
+                              context,
+                              ref.watch(androidTvProvider).value ?? false,
+                            );
+                            // 960-wide TV viewports sit exactly on the old
+                            // breakpoint; TV gets side-by-side from 800 up.
+                            final sideBySide = isIOS
+                                ? tabletLandscape && constraints.maxWidth >= 710
+                                : viewport.width > 960 ||
+                                      (isTv && constraints.maxWidth >= 800);
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _buildPlayerAndEpisodeSection(
+                                  theme,
+                                  sideBySide,
+                                  viewport,
+                                  constraints.maxWidth,
+                                ),
+                                const SizedBox(height: 24),
+                                _buildDetailSection(theme, sideBySide),
+                                const SizedBox(height: 80),
+                              ],
+                            );
+                          },
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
         ),
       ),
     );
@@ -1291,16 +1358,17 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     try {
       final settings = await ref.read(configServiceProvider).getTmdbSettings();
       if (!mounted || !settings.isUsable) return;
-      final episodeHint = [
-        if (widget.preferredSource != null) widget.preferredSource!,
-        ...widget.searchResults,
-      ].fold<int>(
-        0,
-        (max, source) => source.playGroups.fold<int>(
-          max,
-          (m, group) => group.urls.length > m ? group.urls.length : m,
-        ),
-      );
+      final episodeHint =
+          [
+            if (widget.preferredSource != null) widget.preferredSource!,
+            ...widget.searchResults,
+          ].fold<int>(
+            0,
+            (max, source) => source.playGroups.fold<int>(
+              max,
+              (m, group) => group.urls.length > m ? group.urls.length : m,
+            ),
+          );
       final url = await ref
           .read(tmdbServiceProvider)
           .findBackdropUrl(
@@ -1462,46 +1530,46 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                 () =>
                     _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed,
               ),
-            child: GestureDetector(
-              onTap: () => setState(
-                () =>
-                    _isEpisodeSelectorCollapsed = !_isEpisodeSelectorCollapsed,
-              ),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: theme.dividerColor),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _isEpisodeSelectorCollapsed
-                            ? LucideIcons.maximize2
-                            : LucideIcons.minimize2,
-                        size: 14,
-                        color: theme.colorScheme.secondary,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        _isEpisodeSelectorCollapsed ? '展开选集' : '收起选集',
-                        style: TextStyle(
-                          fontSize: 12,
+              child: GestureDetector(
+                onTap: () => setState(
+                  () => _isEpisodeSelectorCollapsed =
+                      !_isEpisodeSelectorCollapsed,
+                ),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: theme.dividerColor),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _isEpisodeSelectorCollapsed
+                              ? LucideIcons.maximize2
+                              : LucideIcons.minimize2,
+                          size: 14,
                           color: theme.colorScheme.secondary,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Text(
+                          _isEpisodeSelectorCollapsed ? '展开选集' : '收起选集',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: theme.colorScheme.secondary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
             ),
           ],
         ),
@@ -1634,7 +1702,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         String? error,
       }) => EchoVideoPlayer(
         key: _playerKey,
-        playbackRevision: resolution?.hashCode ?? 0,
+        playbackRevision: Object.hash(resolution, _playbackRevision),
         isResolving: resolving,
         resolveError: error,
         url: url,
@@ -1648,9 +1716,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
             !_needsPlaybackResolution(source) && source.playGroups.length > 1
             ? () => _tryNextCmsLine(source, group, episode)
             : null,
-        onRetry: _needsPlaybackResolution(source)
-            ? () => _handlePlayAction(episode)
-            : null,
+        onRetry: () => unawaited(_refreshPlayback()),
         resolvePlaybackFallback: source.isTvBox || source.isCatPaw
             ? (url) async {
                 final station = source.isCatPaw
@@ -1727,7 +1793,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
           final target = _availableSources[index];
           if (target == _currentSource) return;
           final resume = _playerKey.currentState?.position.inSeconds.toDouble();
-          unawaited(_switchSource(target, resumePosition: resume, startMobilePlayback: true));
+          unawaited(_switchSource(target, resumePosition: resume));
         },
         onEpisodeSelected: (index) {
           if (_currentSource == source &&
@@ -2406,14 +2472,14 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
           RemoteAction(
             onActivate: () {
               if (version != selected) {
-                _switchSource(version, startMobilePlayback: true);
+                _switchSource(version);
               }
             },
             child: GestureDetector(
               onTap: () {
                 if (version != selected) {
-                _switchSource(version, startMobilePlayback: true);
-              }
+                  _switchSource(version);
+                }
               },
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
@@ -2582,9 +2648,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     final testing = _probes.contains(res) || _probeQueue.contains(res);
     return RemoteAction(
       focusNode: _sourceNode(res),
-      onActivate: () => _switchSource(res, startMobilePlayback: true),
+      onActivate: () => _switchSource(res),
       child: GestureDetector(
-        onTap: () => _switchSource(res, startMobilePlayback: true),
+        onTap: () => _switchSource(res),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 300),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
