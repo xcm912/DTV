@@ -53,6 +53,42 @@ class TmdbProbeResult {
   const TmdbProbeResult(this.ok, this.message);
 }
 
+/// One cast member for the mobile detail 演职人员 row.
+class TmdbCastMember {
+  final String name;
+  final String character;
+  final String? profileUrl;
+  const TmdbCastMember({
+    required this.name,
+    this.character = '',
+    this.profileUrl,
+  });
+}
+
+/// Rich TMDB metadata for the mobile (phone/tablet) detail page:
+/// artwork, meta line and cast. Every field is optional — callers
+/// fall back to source data per field, and a null result (no match
+/// / offline / bad key) keeps the page exactly as before.
+class TmdbDetails {
+  final String? backdropUrl;
+  final String? posterUrl;
+  final String? overview;
+  final String? releaseDate;
+  final List<String> genres;
+  final int? runtimeMinutes;
+  final List<TmdbCastMember> cast;
+
+  const TmdbDetails({
+    this.backdropUrl,
+    this.posterUrl,
+    this.overview,
+    this.releaseDate,
+    this.genres = const [],
+    this.runtimeMinutes,
+    this.cast = const [],
+  });
+}
+
 /// TMDB backdrop lookup for the TV detail page.
 ///
 /// Matches by title (+ year when known) against search/tv or
@@ -75,6 +111,8 @@ class TmdbService {
   final Dio _dio;
   final _cache = <String, String?>{};
   final _pending = <String, Future<String?>>{};
+  final _detailsCache = <String, TmdbDetails?>{};
+  final _detailsPending = <String, Future<TmdbDetails?>>{};
 
   /// Sample backdrop path from TMDB's own API docs, used only to
   /// probe whether the configured image host serves images.
@@ -149,28 +187,195 @@ class TmdbService {
     });
   }
 
+  /// Rich details (artwork + meta + cast) for the mobile detail
+  /// page, or null on no match / unreachable. Never throws and
+  /// never blocks playback: callers render source data first and
+  /// upgrade in place when this lands. Cached per settings
+  /// fingerprint for the session, misses included; transport
+  /// failures are not cached.
+  Future<TmdbDetails?> findDetails({
+    required TmdbSettings settings,
+    required String title,
+    String? year,
+    required bool isTvHint,
+  }) {
+    if (!settings.isUsable || title.trim().isEmpty) {
+      return Future.value(null);
+    }
+    final query = normalizeTitle(title);
+    final key =
+        'details|${settings.hashCode}|$query|${year ?? ''}|'
+        '${isTvHint ? 'tv' : 'movie'}';
+    if (_detailsCache.containsKey(key)) {
+      return Future.value(_detailsCache[key]);
+    }
+    return _detailsPending.putIfAbsent(key, () async {
+      try {
+        final details = await _lookupDetails(settings, query, year, isTvHint);
+        _detailsCache[key] = details;
+        return details;
+      } catch (_) {
+        return null;
+      } finally {
+        _detailsPending.remove(key);
+      }
+    });
+  }
+
+  Future<TmdbDetails?> _lookupDetails(
+    TmdbSettings settings,
+    String title,
+    String? year,
+    bool isTvHint,
+  ) async {
+    final match = await _searchBest(settings, title, year, isTvHint);
+    if (match == null) return null;
+    final entry = match.entry;
+    String? art(String field, String size) {
+      final path = entry[field]?.toString() ?? '';
+      return path.isEmpty
+          ? null
+          : imageUrl(settings.imageBase, path, size: size);
+    }
+
+    var details = TmdbDetails(
+      backdropUrl: art('backdrop_path', 'w1280'),
+      posterUrl: art('poster_path', 'w780'),
+      overview: (entry['overview']?.toString() ?? '').trim().isEmpty
+          ? null
+          : entry['overview'].toString().trim(),
+      releaseDate:
+          (entry[match.kind == 'tv' ? 'first_air_date' : 'release_date']
+                      ?.toString() ??
+                  '')
+              .trim()
+              .isEmpty
+          ? null
+          : entry[match.kind == 'tv' ? 'first_air_date' : 'release_date']
+                .toString(),
+    );
+    // Second hop for genres / runtime / cast. Failure here keeps
+    // the search-level artwork instead of dropping everything.
+    final id = entry['id'];
+    if (id == null) return details;
+    try {
+      final response = await _dio.get<Object?>(
+        '${apiRoot(settings.apiBase)}/${match.kind}/$id',
+        queryParameters: {
+          'api_key': settings.apiKey.trim(),
+          'language': 'zh-CN',
+          'append_to_response': 'credits',
+        },
+      );
+      final data = response.data;
+      if (data is! Map) return details;
+      String? detailArt(String field, String size) {
+        final path = data[field]?.toString() ?? '';
+        return path.isEmpty
+            ? null
+            : imageUrl(settings.imageBase, path, size: size);
+      }
+
+      final genres = <String>[
+        if (data['genres'] is List)
+          for (final genre in data['genres'] as List)
+            if (genre is Map && (genre['name']?.toString() ?? '').isNotEmpty)
+              genre['name'].toString(),
+      ];
+      int? runtime;
+      if (data['runtime'] is num) {
+        runtime = (data['runtime'] as num).toInt();
+      } else if (data['episode_run_time'] is List &&
+          (data['episode_run_time'] as List).isNotEmpty &&
+          (data['episode_run_time'] as List).first is num) {
+        runtime = ((data['episode_run_time'] as List).first as num).toInt();
+      }
+      final cast = <TmdbCastMember>[];
+      final credits = data['credits'];
+      if (credits is Map && credits['cast'] is List) {
+        for (final member in credits['cast'] as List) {
+          if (member is! Map) continue;
+          final name = member['name']?.toString().trim() ?? '';
+          if (name.isEmpty) continue;
+          final profile = member['profile_path']?.toString() ?? '';
+          cast.add(
+            TmdbCastMember(
+              name: name,
+              character: member['character']?.toString() ?? '',
+              profileUrl: profile.isEmpty
+                  ? null
+                  : imageUrl(settings.imageBase, profile, size: 'w185'),
+            ),
+          );
+          if (cast.length >= 20) break;
+        }
+      }
+      final overview = data['overview']?.toString().trim() ?? '';
+      details = TmdbDetails(
+        backdropUrl: detailArt('backdrop_path', 'w1280') ?? details.backdropUrl,
+        posterUrl: detailArt('poster_path', 'w780') ?? details.posterUrl,
+        overview: overview.isEmpty ? details.overview : overview,
+        releaseDate: details.releaseDate,
+        genres: genres,
+        runtimeMinutes: runtime != null && runtime > 0 ? runtime : null,
+        cast: cast,
+      );
+    } catch (_) {
+      // Keep search-level details; cast row simply stays hidden.
+    }
+    return details;
+  }
+
   Future<String?> _lookup(
     TmdbSettings settings,
     String title,
     String? year,
     bool isTvHint,
   ) async {
-    // Preferred kind first (episode count is a strong signal), the
-    // other kind as fallback for single-episode series / specials.
+    final match = await _searchBest(
+      settings,
+      title,
+      year,
+      isTvHint,
+      requireBackdrop: true,
+    );
+    if (match == null) return null;
+    final backdrop = match.entry['backdrop_path']?.toString() ?? '';
+    if (backdrop.isEmpty) return null;
+    return imageUrl(settings.imageBase, backdrop);
+  }
+
+  /// Best search hit across kinds: preferred kind first (episode
+  /// count is a strong signal), the other kind as fallback for
+  /// single-episode series / specials.
+  Future<({String kind, Map<dynamic, dynamic> entry})?> _searchBest(
+    TmdbSettings settings,
+    String title,
+    String? year,
+    bool isTvHint, {
+    bool requireBackdrop = false,
+  }) async {
     final kinds = isTvHint ? const ['tv', 'movie'] : const ['movie', 'tv'];
     for (final kind in kinds) {
-      final match = await _searchKind(settings, kind, title, year);
-      if (match != null) return match;
+      final match = await _searchKind(
+        settings,
+        kind,
+        title,
+        year,
+        requireBackdrop: requireBackdrop,
+      );
+      if (match != null) return (kind: kind, entry: match);
     }
     return null;
   }
 
-  Future<String?> _searchKind(
+  Future<Map<dynamic, dynamic>?> _searchKind(
     TmdbSettings settings,
     String kind,
     String title,
-    String? year,
-  ) async {
+    String? year, {
+    bool requireBackdrop = false,
+  }) async {
     // Year-filtered first for precision; unfiltered retry because
     // catalog years (douban/source) sometimes disagree with TMDB.
     final attempts = <String?>[
@@ -194,30 +399,37 @@ class TmdbService {
       if (data is! Map) continue;
       final results = data['results'];
       if (results is! List || results.isEmpty) continue;
-      final best = _pickBest(results, kind, title, year);
-      if (best != null) {
-        return imageUrl(settings.imageBase, best);
-      }
+      final best = _pickBest(
+        results,
+        kind,
+        title,
+        year,
+        requireBackdrop: requireBackdrop,
+      );
+      if (best != null) return best;
     }
     return null;
   }
 
   /// Score candidates: exact (folded) title match dominates, year
-  /// agreement breaks ties, popularity is the last resort. A
-  /// candidate without a backdrop is unusable for our purpose.
-  String? _pickBest(
+  /// agreement breaks ties, popularity is the last resort. The TV
+  /// backdrop lookup additionally requires backdrop art; the
+  /// mobile details lookup accepts poster-only / art-less hits
+  /// because credits and meta are still useful there.
+  Map<dynamic, dynamic>? _pickBest(
     List<dynamic> results,
     String kind,
     String title,
-    String? year,
-  ) {
+    String? year, {
+    bool requireBackdrop = false,
+  }) {
     final foldedQuery = _fold(title);
-    String? bestPath;
+    Map<dynamic, dynamic>? bestEntry;
     var bestScore = -1;
     for (final entry in results) {
       if (entry is! Map) continue;
       final backdrop = entry['backdrop_path']?.toString() ?? '';
-      if (backdrop.isEmpty) continue;
+      if (requireBackdrop && backdrop.isEmpty) continue;
       final names = [
         entry[kind == 'tv' ? 'name' : 'title']?.toString() ?? '',
         entry[kind == 'tv' ? 'original_name' : 'original_title']?.toString() ??
@@ -247,10 +459,10 @@ class TmdbService {
       score += popularity.clamp(0, 20).round();
       if (score > bestScore) {
         bestScore = score;
-        bestPath = backdrop;
+        bestEntry = entry;
       }
     }
-    return bestPath;
+    return bestEntry;
   }
 
   /// Settings-page probe: API base + key via /configuration.

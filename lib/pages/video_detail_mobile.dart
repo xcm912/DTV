@@ -1,0 +1,641 @@
+part of 'video_detail.dart';
+
+/// Mobile (iOS / Android phone & tablet, non-TV) detail layout.
+///
+/// Jason真机截图要求：顶部 TMDB 大海报 → 元信息 → 白色大播放按钮 →
+/// 图标操作行 → 简介 → 播放源/选集 → 演职人员，干净大气深色底；
+/// 平板横屏同一设计语言横版（左海报右信息）。TV 与 Windows 不走
+/// 这里（build 里平台门控），业务状态/选源/测速/续播全部复用
+/// _VideoDetailPageState 既有逻辑，本文件只排版。
+extension _MobileDetail on _VideoDetailPageState {
+  static const _mobileBg = Color(0xFF101418);
+  static const _mobileCard = Color(0xFF1B2129);
+
+  bool get _isMobileDetail {
+    final platform = Theme.of(context).platform;
+    if (platform != TargetPlatform.iOS && platform != TargetPlatform.android) {
+      return false;
+    }
+    return !isTvMode(context, ref.read(androidTvProvider).value ?? false);
+  }
+
+  /// Kick off the TMDB details lookup once, from the first mobile
+  /// build (TV never reaches here, Windows neither). Fire and
+  /// forget: the page renders source data immediately and upgrades
+  /// artwork/meta/cast in place when TMDB answers.
+  void _ensureMobileTmdb() {
+    if (_mobileTmdbRequested) return;
+    _mobileTmdbRequested = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final settings = await ref
+            .read(configServiceProvider)
+            .getTmdbSettings();
+        if (!mounted || !settings.isUsable) return;
+        final episodeHint =
+            [
+              if (widget.preferredSource != null) widget.preferredSource!,
+              ...widget.searchResults,
+            ].fold<int>(
+              0,
+              (max, source) => source.playGroups.fold<int>(
+                max,
+                (m, group) => group.urls.length > m ? group.urls.length : m,
+              ),
+            );
+        final details = await ref
+            .read(tmdbServiceProvider)
+            .findDetails(
+              settings: settings,
+              title: widget.subject.title,
+              year: widget.subject.year,
+              isTvHint: episodeHint > 1,
+            );
+        if (mounted && details != null) {
+          _refresh(() => _tmdbDetails = details);
+        }
+      } catch (_) {}
+    });
+  }
+
+  void _startMobilePlayback() {
+    if (_currentSource == null) return;
+    if (!_mobilePlayerStarted) {
+      _refresh(() => _mobilePlayerStarted = true);
+    }
+    // Reveal the inline player at the top and scroll back to it;
+    // fullscreen stays one tap away in the player controls.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _mobileScrollController.hasClients) {
+        _mobileScrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Widget _buildMobileDetailPage(ThemeData theme, Size viewport) {
+    _ensureMobileTmdb();
+    final isTablet = viewport.shortestSide >= 600;
+    final landscape = viewport.width > viewport.height;
+    return Scaffold(
+      backgroundColor: _mobileBg,
+      body: isTablet && landscape
+          ? _buildMobileTabletLandscape(theme, viewport)
+          : _buildMobilePortrait(theme, viewport, isTablet: isTablet),
+    );
+  }
+
+  // ---- phone / tablet portrait ------------------------------------
+
+  Widget _buildMobilePortrait(
+    ThemeData theme,
+    Size viewport, {
+    required bool isTablet,
+  }) {
+    final horizontal = isTablet ? 32.0 : 20.0;
+    return CustomScrollView(
+      key: const ValueKey('mobile-detail-scroll'),
+      controller: _mobileScrollController,
+      slivers: [
+        SliverToBoxAdapter(child: _buildMobileHeader(theme, viewport)),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(horizontal, 4, horizontal, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildMobileMeta(theme),
+                const SizedBox(height: 16),
+                _buildMobilePlayButton(theme),
+                const SizedBox(height: 8),
+                _buildMobileActionRow(theme),
+                _buildMobileDescription(theme),
+                const SizedBox(height: 20),
+                _buildMobileSourceSection(theme),
+                _buildMobileCastSection(theme),
+                const SizedBox(height: 48),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Top artwork: TMDB poster (portrait) full-bleed with neutral
+  /// black gradient, falling back to backdrop then source cover.
+  /// Once playback starts the player takes this slot.
+  Widget _buildMobileHeader(ThemeData theme, Size viewport) {
+    if (_mobilePlayerStarted && _currentSource != null) {
+      return SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            IconButton(
+              key: const ValueKey('mobile-detail-back'),
+              icon: const Icon(
+                LucideIcons.chevronLeft,
+                color: Colors.white,
+                size: 28,
+              ),
+              onPressed: _leaveDetails,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
+              child: _buildVideoPlayer(theme),
+            ),
+          ],
+        ),
+      );
+    }
+    final art =
+        _tmdbDetails?.posterUrl ??
+        _tmdbDetails?.backdropUrl ??
+        widget.subject.cover;
+    final height = math.min(viewport.height * 0.58, viewport.width * 1.3);
+    return SizedBox(
+      key: const ValueKey('mobile-detail-header'),
+      height: height,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          CoverImage(imageUrl: art, aspectRatio: 2 / 3),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, _mobileBg],
+                stops: [0.55, 1],
+              ),
+            ),
+          ),
+          SafeArea(
+            bottom: false,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: IconButton(
+                  key: const ValueKey('mobile-detail-back'),
+                  icon: const Icon(
+                    LucideIcons.chevronLeft,
+                    color: Colors.white,
+                    size: 28,
+                  ),
+                  onPressed: _leaveDetails,
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 20,
+            right: 20,
+            bottom: 12,
+            child: Text(
+              widget.subject.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 30,
+                fontWeight: FontWeight.w900,
+                height: 1.15,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileMeta(ThemeData theme) {
+    final details = _tmdbDetails;
+    final parts = <String>[
+      if (details?.releaseDate != null)
+        details!.releaseDate!
+      else if (widget.subject.year != null && widget.subject.year!.isNotEmpty)
+        widget.subject.year!,
+      if (details != null && details.genres.isNotEmpty)
+        details.genres.take(3).join('/'),
+      if (details?.runtimeMinutes != null) '${details!.runtimeMinutes} 分钟',
+      if ((_fullSubject?.rate ?? widget.subject.rate).isNotEmpty &&
+          (_fullSubject?.rate ?? widget.subject.rate) != '0.0')
+        '⭐ ${_fullSubject?.rate ?? widget.subject.rate}',
+      if (_selectedLine != null && _selectedLine!.urls.length > 1)
+        '共 ${_selectedLine!.urls.length} 集',
+    ];
+    if (parts.isEmpty) return const SizedBox.shrink();
+    return Text(
+      key: const ValueKey('mobile-detail-meta'),
+      parts.join(' · '),
+      style: const TextStyle(color: Colors.white70, fontSize: 14),
+    );
+  }
+
+  Widget _buildMobilePlayButton(ThemeData theme) {
+    final ready = _currentSource != null;
+    final group = _selectedLine;
+    final label = !ready
+        ? (_isSearching || _isOptimizing || _autoSelecting
+              ? '正在搜索播放源…'
+              : '暂无可用播放源')
+        : group != null && group.urls.length > 1
+        ? '播放 第${_currentEpisodeIndex + 1}集'
+        : '播放';
+    final sub = ready
+        ? [
+            _currentSource!.sourceName,
+            if (group != null && group.name.isNotEmpty) group.name,
+          ].join(' · ')
+        : null;
+    return FilledButton(
+      key: const ValueKey('mobile-detail-play'),
+      onPressed: ready ? _startMobilePlayback : null,
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black,
+        disabledBackgroundColor: Colors.white24,
+        disabledForegroundColor: Colors.white54,
+        minimumSize: const Size.fromHeight(60),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(LucideIcons.play, size: 22),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          if (sub != null)
+            Text(
+              sub,
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileActionRow(ThemeData theme) {
+    Widget action(IconData icon, String label, VoidCallback onTap, {Key? key}) {
+      return Expanded(
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Column(
+              children: [
+                Icon(icon, color: Colors.white, size: 24),
+                const SizedBox(height: 4),
+                Text(
+                  label,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      key: const ValueKey('mobile-detail-actions'),
+      children: [
+        action(
+          LucideIcons.search,
+          '搜索',
+          () => GoRouter.of(context).go('/search'),
+        ),
+        action(
+          _isFavorite ? LucideIcons.heart : LucideIcons.heart,
+          _isFavorite ? '已收藏' : '收藏',
+          () => unawaited(_toggleTvFavorite()),
+          key: const ValueKey('mobile-detail-favorite'),
+        ),
+        action(LucideIcons.moreHorizontal, '更多', _showMobileMoreSheet),
+      ],
+    );
+  }
+
+  void _showMobileMoreSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _mobileCard,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(LucideIcons.refreshCw, color: Colors.white),
+              title: const Text('重新测速', style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _queueProbes(_availableSources, refresh: true);
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                _autoPlayNext ? LucideIcons.playCircle : LucideIcons.stopCircle,
+                color: Colors.white,
+              ),
+              title: Text(
+                '自动连播：${_autoPlayNext ? '开' : '关'}',
+                style: const TextStyle(color: Colors.white),
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _refresh(() => _autoPlayNext = !_autoPlayNext);
+              },
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.arrowUpDown, color: Colors.white),
+              title: Text(
+                '选集排序：${_descending ? '倒序' : '正序'}',
+                style: const TextStyle(color: Colors.white),
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _refresh(() => _descending = !_descending);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileDescription(ThemeData theme) {
+    final description =
+        _tmdbDetails?.overview ??
+        _fullSubject?.description ??
+        _currentSource?.desc ??
+        widget.subject.description;
+    if (description == null || description.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return GestureDetector(
+      key: const ValueKey('mobile-detail-description'),
+      onTap: () => _refresh(() => _mobileDescExpanded = !_mobileDescExpanded),
+      child: Text(
+        description,
+        maxLines: _mobileDescExpanded ? null : 3,
+        overflow: _mobileDescExpanded
+            ? TextOverflow.visible
+            : TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: Colors.white70,
+          fontSize: 14,
+          height: 1.6,
+        ),
+      ),
+    );
+  }
+
+  /// Source + episode section. Reuses the existing episode/source
+  /// tabs (换源/选集/测速/版本/线路 all stay), restyled dark.
+  Widget _buildMobileSourceSection(ThemeData theme) {
+    final darkTheme = theme.copyWith(
+      brightness: Brightness.dark,
+      colorScheme: theme.colorScheme.copyWith(
+        brightness: Brightness.dark,
+        surface: _mobileCard,
+        onSurface: Colors.white,
+        secondary: Colors.white70,
+      ),
+      dividerColor: Colors.white12,
+    );
+    return Column(
+      key: const ValueKey('mobile-detail-sources'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _currentSource == null
+                    ? '播放源'
+                    : '${_currentSource!.sourceName}'
+                          '${_selectedLine != null && _selectedLine!.name.isNotEmpty ? ' · ${_selectedLine!.name}' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            if (_isSearching || _isOptimizing)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Theme(data: darkTheme, child: _buildEpisodePanel(darkTheme, 340)),
+      ],
+    );
+  }
+
+  Widget _buildMobileCastSection(ThemeData theme) {
+    final cast = _tmdbDetails?.cast ?? const <TmdbCastMember>[];
+    if (cast.isEmpty) return const SizedBox.shrink();
+    return Column(
+      key: const ValueKey('mobile-detail-cast'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 24),
+        const Text(
+          '演职人员',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 132,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: cast.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 16),
+            itemBuilder: (context, index) {
+              final member = cast[index];
+              return SizedBox(
+                width: 76,
+                child: Column(
+                  children: [
+                    ClipOval(
+                      child: SizedBox(
+                        width: 64,
+                        height: 64,
+                        child: member.profileUrl == null
+                            ? const ColoredBox(
+                                color: _mobileCard,
+                                child: Icon(
+                                  LucideIcons.user,
+                                  color: Colors.white38,
+                                ),
+                              )
+                            : CoverImage(
+                                imageUrl: member.profileUrl!,
+                                aspectRatio: 1,
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      member.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                    if (member.character.isNotEmpty)
+                      Text(
+                        member.character,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white54,
+                          fontSize: 11,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ---- tablet landscape --------------------------------------------
+
+  Widget _buildMobileTabletLandscape(ThemeData theme, Size viewport) {
+    final art =
+        _tmdbDetails?.backdropUrl ??
+        _tmdbDetails?.posterUrl ??
+        widget.subject.cover;
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: CoverImage(imageUrl: art, aspectRatio: 16 / 9),
+        ),
+        const Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [_mobileBg, Colors.transparent],
+                stops: [0.45, 1],
+              ),
+            ),
+          ),
+        ),
+        const Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, _mobileBg],
+                stops: [0.6, 1],
+              ),
+            ),
+          ),
+        ),
+        SafeArea(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: viewport.width * 0.46,
+                child: SingleChildScrollView(
+                  key: const ValueKey('mobile-detail-tablet-left'),
+                  padding: const EdgeInsets.fromLTRB(32, 16, 16, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: IconButton(
+                          key: const ValueKey('mobile-detail-back'),
+                          icon: const Icon(
+                            LucideIcons.chevronLeft,
+                            color: Colors.white,
+                            size: 28,
+                          ),
+                          onPressed: _leaveDetails,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      Text(
+                        widget.subject.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 36,
+                          fontWeight: FontWeight.w900,
+                          height: 1.15,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _buildMobileMeta(theme),
+                      const SizedBox(height: 20),
+                      _buildMobilePlayButton(theme),
+                      const SizedBox(height: 8),
+                      _buildMobileActionRow(theme),
+                      _buildMobileDescription(theme),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  key: const ValueKey('mobile-detail-tablet-right'),
+                  padding: const EdgeInsets.fromLTRB(16, 32, 32, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_mobilePlayerStarted && _currentSource != null) ...[
+                        _buildVideoPlayer(theme),
+                        const SizedBox(height: 20),
+                      ],
+                      _buildMobileSourceSection(theme),
+                      _buildMobileCastSection(theme),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
