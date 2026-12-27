@@ -204,15 +204,15 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('windows detail unified, no TV big play button', (tester) async {
+  testWidgets('non-TV detail has no big play button', (tester) async {
     await pumpDetail(tester, tv: false, platform: TargetPlatform.windows);
-    // Jason 1.1.38: Win 统一平板格局，有大播放按钮但不是 TV 的，
-    // 无 TV 预览/遥控提示。
+    // Jason 1.1.40: Win 详情恢复旧格局，无移动/TV 大播放按钮，
+    // 无 TV 预览/遥控提示，选集面板为旧 Tab 式（收起选集）。
     expect(find.byKey(const ValueKey('tv-detail-play-button')), findsNothing);
-    expect(find.byKey(const ValueKey('mobile-detail-play')), findsOneWidget);
-    expect(find.text('播放 第1集'), findsOneWidget);
+    expect(find.text('播放 第1集'), findsNothing);
     expect(find.text('预览'), findsNothing);
     expect(find.textContaining('任意位置全屏'), findsNothing);
+    expect(find.text('收起选集'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
