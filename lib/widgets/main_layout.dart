@@ -8,6 +8,7 @@ import '../services/catpaw_service.dart';
 import '../services/hiker_service.dart';
 import '../services/tvbox_service.dart';
 import '../services/web_source_discovery.dart';
+import '../services/media_server_service.dart';
 import 'remote_action.dart';
 import 'dtv_brandmark.dart';
 
@@ -296,6 +297,20 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
               'path': '/sources/hiker',
               'label': '海阔小程序',
               'icon': LucideIcons.layers,
+            });
+          }
+          if (hasEnabled(ref.watch(webDavServersProvider), (s) => s.enabled)) {
+            enhancedNavItems.add({
+              'path': '/sources/webdav',
+              'label': 'WebDAV',
+              'icon': LucideIcons.folderOpen,
+            });
+          }
+          if (hasEnabled(ref.watch(embyServersProvider), (s) => s.enabled)) {
+            enhancedNavItems.add({
+              'path': '/sources/emby',
+              'label': 'Emby',
+              'icon': LucideIcons.clapperboard,
             });
           }
         }
