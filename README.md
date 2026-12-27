@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.37-blue" alt="Version 1.1.37">
+  <img src="https://img.shields.io/badge/version-1.1.38-blue" alt="Version 1.1.38">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -74,6 +74,8 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 配置订阅 | 订阅 URL，支持自动更新 | 一份订阅批量导入源与配置；TV/桌面可手机扫码填链接 |
 | TVBox Python 源 | 导入 `.py` 文件（支持多选批量）/ 在线添加 URL / 手机扫码 | 内嵌 CPython 运行 Spider 源；导入做大小与 Spider 类校验；只加信任的源 |
 | 猫爪 JS 源 | 导入 `.js` 单文件 / 在线接口添加 | 设置 → 增强功能 → 猫爪js源；接入全局搜索与详情，支持分类/筛选/分页/多线路；内置 Node 运行时 |
+| WebDAV | 添加服务器地址/账号（扫码填写） | 设置 → 增强功能 → WebDAV；目录浏览，影视/音乐播放、照片查看，多服务器管理 |
+| Emby 影音库 | 添加服务器地址/账号（扫码填写） | 设置 → 增强功能 → Emby；浏览电影/剧集/季/集与海报墙、搜索，直链优先播放 |
 | 海阔规则 | 规则导入 | 小程序规则运行（分类、搜索、详情、播放），含口令与云地址处理 |
 | 网页源 | 站点发现/添加 | 网页解析类源，独立 SDK 与发现脚本 |
 | iDuanJu 增强源 | 插件导入与编辑 | 可编辑域名/UA/Cookie/私有存储，网页登录验证页保存会话，网络日志排查 |
@@ -270,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.37**：详情布局微调——平板/iPad 横屏演职人员横滑行移到播放源区上方一排，进页可见；平板与手机选集/源站都左右一分为二并排显示（不再 Tab 切换，手机紧凑列），各自滚动，当前集/当前源标记、测速信息与重新测速保留。TV、Windows 不变，播放路径零改动。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.38**：增强功能新增 WebDAV（目录浏览、影视/照片/音乐播放）与 Emby 影音库（登录浏览、海报墙、搜索、直链/转码播放），多服务器管理、扫码填账号、TV 侧栏入口；修全端测速「待测速」不跑（播放后后台继续测速回填排序、自动选最快）；Win 详情统一平板格局，平板演职移回播放源下方。TV 详情不动。
 
 ---
 
