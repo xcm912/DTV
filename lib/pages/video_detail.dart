@@ -50,9 +50,7 @@ Future<void> openVideoDetailPage(
   final platform = Theme.of(context).platform;
   final mobile =
       !tv &&
-      (platform == TargetPlatform.iOS ||
-          platform == TargetPlatform.android ||
-          platform == TargetPlatform.windows);
+      (platform == TargetPlatform.iOS || platform == TargetPlatform.android);
   return Navigator.of(context, rootNavigator: tv || mobile).push(
     MaterialPageRoute<void>(
       builder: (_) => VideoDetailPage(
