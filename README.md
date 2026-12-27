@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.36-blue" alt="Version 1.1.36">
+  <img src="https://img.shields.io/badge/version-1.1.37-blue" alt="Version 1.1.37">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -270,7 +270,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.36**：修复移动端详情改版后播放超时回归——播放器进页即挂载自动播放、失败重试换新鲜播放地址；平板横屏详情去侧栏沉浸，左名称+简介、右播放窗口、下选集/源站横排、底演职人员，手机竖版同顺序；TV/Windows 布局不变。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.37**：详情布局微调——平板/iPad 横屏演职人员横滑行移到播放源区上方一排，进页可见；平板与手机选集/源站都左右一分为二并排显示（不再 Tab 切换，手机紧凑列），各自滚动，当前集/当前源标记、测速信息与重新测速保留。TV、Windows 不变，播放路径零改动。
 
 ---
 
