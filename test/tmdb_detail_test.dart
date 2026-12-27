@@ -448,13 +448,12 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('windows detail immersive like tablet, no sidebar', (tester) async {
+    testWidgets('non-TV detail keeps in-shell sidebar', (tester) async {
       await pumpShell(tester, tv: false);
       await openDetail(tester);
-      // Jason 1.1.38: Win 详情统一平板格局全屏沉浸，侧栏去掉；
-      // 仍不是 TV 布局（无 TMDB TV 背景层）。
-      expect(find.byKey(const ValueKey('pc_sidebar')), findsNothing);
-      expect(find.byKey(const ValueKey('mobile-detail-play')), findsOneWidget);
+      // Jason 1.1.40: Win 详情恢复旧格局，壳内打开侧栏保留；
+      // 不是 TV 布局（无 TMDB TV 背景层）。
+      expect(find.byKey(const ValueKey('pc_sidebar')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('tv-detail-tmdb-backdrop')),
         findsNothing,
