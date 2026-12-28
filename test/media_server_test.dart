@@ -99,6 +99,47 @@ void main() {
       expect(client.authHeaders['Authorization'], startsWith('Basic '));
     });
 
+    test('percent-encoded displayname decodes to Chinese, href stays encoded',
+        () {
+      // Jason's server percent-encodes displayname itself; other clients
+      // show Chinese, DTV showed %23%E5%89%A7%E9%9B%86 style names.
+      const xml = '''<?xml version="1.0"?>
+<multistatus xmlns="DAV:">
+ <response><href>/dav/</href><propstat><prop><displayname>dav</displayname>
+  <resourcetype><collection/></resourcetype></prop></propstat></response>
+ <response><href>/dav/%23%E5%89%A7%E9%9B%86/</href><propstat><prop>
+  <displayname>%23%E5%89%A7%E9%9B%86</displayname>
+  <resourcetype><collection/></resourcetype></prop></propstat></response>
+ <response><href>/dav/%5B%E5%9B%BD%E6%BC%AB%5D%20%E4%B8%80%E4%BA%BA%E4%B9%8B%E4%B8%8B%20(2025)%20%5B%E9%99%84%E5%89%A7%E5%AD%A3%5D%204K/</href>
+  <propstat><prop>
+  <displayname>%5B%E5%9B%BD%E6%BC%AB%5D%20%E4%B8%80%E4%BA%BA%E4%B9%8B%E4%B8%8B%20(2025)%20%5B%E9%99%84%E5%89%A7%E5%AD%A3%5D%204K</displayname>
+  <resourcetype><collection/></resourcetype></prop></propstat></response>
+ <response><href>/dav/%E7%94%B5%E5%BD%B1%20%E6%AD%8C%E6%9B%B2.mp3</href>
+  <propstat><prop>
+  <displayname>%E7%94%B5%E5%BD%B1%20%E6%AD%8C%E6%9B%B2.mp3</displayname>
+  <resourcetype/><getcontenttype>audio/mpeg</getcontenttype>
+  </prop></propstat></response>
+ <response><href>/dav/100%2520off.mkv</href><propstat><prop>
+  <displayname>100%20off.mkv</displayname><resourcetype/>
+  <getcontenttype>video/x-matroska</getcontenttype></prop></propstat></response>
+</multistatus>''';
+      final entries = WebDavClient.parsePropfind(
+        xml,
+        Uri.parse('http://192.168.1.10:5005/dav/'),
+      );
+      final byName = {for (final e in entries) e.name: e};
+      expect(byName.keys, containsAll(['#剧集', '[国漫] 一人之下 (2025) [附剧季] 4K']));
+      expect(byName['电影 歌曲.mp3']?.kind, DavKind.audio);
+      // A literal %20 in the real file name is not decoded away.
+      expect(byName.keys, contains('100%20off.mkv'));
+      // Navigation/playback hrefs remain percent-encoded.
+      expect(
+        byName['#剧集']!.href,
+        'http://192.168.1.10:5005/dav/%23%E5%89%A7%E9%9B%86/',
+      );
+      expect(byName['电影 歌曲.mp3']!.href, contains('%E7%94%B5%E5%BD%B1%20'));
+    });
+
     test('base url normalization adds scheme, strips trailing slash', () {
       final server = _server.copyWith(baseUrl: '192.168.1.10:5005/dav/');
       expect(server.baseUri.toString(), 'http://192.168.1.10:5005/dav');
