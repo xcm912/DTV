@@ -2,6 +2,10 @@
 
 每版更新说明独立撰写，写清该版的新功能、修复与平台影响，禁止复制上一版文案（规范见 [docs/RELEASING.md](docs/RELEASING.md)）。本页按版本倒序汇总摘要，详细内容链接到各版文件。
 
+## 1.1.45（2026-12-28）— WebDAV 中文目录名乱码修复
+
+Jason 截图反馈增强功能 WebDAV 打开后目录名全是 `%23%E5%89%A7%E9%9B%86` 这类 URL 编码，其他软件打开正常。根因是部分服务器把 PROPFIND 的 `displayname` 本身也 percent 编码，DTV 非空时原样显示。修复：编码的 displayname 改用 href 路径段解码后的真实名称显示（中文/`#`/空格/方括号正常还原），href 保持编码、导航与播放请求不变，字面 `%20` 文件名不误解码；Emby 名称核查无同类问题。全平台共享解析逻辑，布局与播放不动。→ [详细](CHANGELOG-1.1.45.md)
+
 ## 1.1.44（2026-12-28）— Win 系统托盘图标空白修复
 
 Jason 截图反馈右下角托盘区 DTV 位置是空白、没有图标。根因是托盘初始化传了 PNG 资产键，而 tray_manager 的 Windows 实现用 LoadImage(IMAGE_ICON, LR_LOADFROMFILE) 加载真实 .ico 文件，PNG 资产键加载返回 NULL，托盘只剩空白位。修复：多尺寸 ICO 随资产打包，Windows 按可执行文件目录解析真实路径加载；任务栏/窗口图标经核查无误。只改 Windows 托盘，格局与播放不动。→ [详细](CHANGELOG-1.1.44.md)
