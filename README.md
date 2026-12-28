@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.41-blue" alt="Version 1.1.41">
+  <img src="https://img.shields.io/badge/version-1.1.42-blue" alt="Version 1.1.42">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.41**：播放优先——测速只测首条线路、自动播放等待上限 2.5 秒、播放开始取消探针不再抢 CDN；修手机/平板详情深色面板黑底黑字，播放页与深色主题整体提亮。Win 详情保持旧格局。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.42**：Win 不可见窗口挡桌面深挖修复——最小化/隐藏期间窗口点击穿透、恢复强制重绘，桌面全区域可点；Win 详情保持旧格局，播放路径不动。
 
 ---
 

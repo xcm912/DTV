@@ -19,6 +19,50 @@ BOOL DtvInputGuardIsMinimizeCommand(UINT message, WPARAM wparam) {
          (wparam & 0xfff0) == SC_MINIMIZE;
 }
 
+BOOL DtvWindowShouldClickThrough(BOOL is_iconic, BOOL is_visible) {
+  return is_iconic || !is_visible;
+}
+
+BOOL DtvWindowShouldRepaint(UINT message, WPARAM wparam) {
+  if (message == WM_SIZE) {
+    return wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED;
+  }
+  if (message == WM_SHOWWINDOW) return wparam != FALSE;
+  if (message == WM_SYSCOMMAND) {
+    WPARAM command = wparam & 0xfff0;
+    return command == SC_RESTORE || command == SC_MAXIMIZE;
+  }
+  return FALSE;
+}
+
+void DtvInputGuardEnforceClickThrough(DtvWindowsInputGuard* guard) {
+  HWND window;
+  BOOL should;
+  LONG ex_style;
+  BOOL applied;
+  if (!guard->window || !IsWindow(guard->window)) return;
+  window = guard->window;
+  should = DtvWindowShouldClickThrough(IsIconic(window),
+                                       IsWindowVisible(window));
+  ex_style = GetWindowLong(window, GWL_EXSTYLE);
+  applied = (ex_style & (WS_EX_TRANSPARENT | WS_EX_LAYERED)) ==
+            (WS_EX_TRANSPARENT | WS_EX_LAYERED);
+  if (should == applied) return;
+  if (should) {
+    SetWindowLong(window, GWL_EXSTYLE,
+                  ex_style | WS_EX_TRANSPARENT | WS_EX_LAYERED);
+    // A layered window without attributes can stay invisible; pin alpha to
+    // fully opaque so only hit-testing passes through, never painting.
+    SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+  } else {
+    SetWindowLong(window, GWL_EXSTYLE,
+                  ex_style & ~(WS_EX_TRANSPARENT | WS_EX_LAYERED));
+  }
+  SetWindowPos(window, NULL, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                   SWP_FRAMECHANGED);
+}
+
 static void Release(DtvWindowsInputGuard* guard, BOOL force) {
   HWND capture;
   DWORD process = 0;
@@ -67,5 +111,13 @@ BOOL DtvInputGuardHandleMessage(DtvWindowsInputGuard* guard, UINT message,
       (message == WM_SYSCOMMAND &&
        ((wparam & 0xfff0) == SC_MINIMIZE || (wparam & 0xfff0) == SC_CLOSE));
   if (force || timer || message == WM_EXITSIZEMOVE) Release(guard, force);
+  // The 100 ms timer keeps this invariant true even when a state change
+  // arrives through a path that sends no message we handle (taskbar,
+  // Win+D, tray show, plugin ShowWindowAsync). Restore/show messages clear
+  // click-through immediately so the real window is clickable at once.
+  if (timer || force || DtvWindowShouldRepaint(message, wparam) ||
+      message == WM_SIZE || message == WM_SHOWWINDOW) {
+    DtvInputGuardEnforceClickThrough(guard);
+  }
   return timer;
 }

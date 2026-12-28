@@ -216,10 +216,20 @@ class _EchoTVAppState extends ConsumerState<EchoTVApp> with WindowListener, Tray
     await windowManager.show();
     await windowManager.focus();
   }
+  // Tray restore must go through restore() when minimized: show() alone is
+  // ShowWindow(SW_SHOW), which can bring the window rectangle back over the
+  // desktop without a restore/repaint, leaving an invisible click-blocker.
+  Future<void> _showWindowFromTray() async {
+    if (await windowManager.isMinimized()) {
+      await windowManager.restore();
+    }
+    await windowManager.show();
+    await windowManager.focus();
+  }
+
   @override
   void onTrayIconMouseDown() {
-    windowManager.show();
-    windowManager.focus();
+    unawaited(_showWindowFromTray());
   }
 
   @override
@@ -230,8 +240,7 @@ class _EchoTVAppState extends ConsumerState<EchoTVApp> with WindowListener, Tray
   @override
   void onTrayMenuItemClick(MenuItem menuItem) async {
     if (menuItem.key == 'show_window') {
-      await windowManager.show();
-      await windowManager.focus();
+      await _showWindowFromTray();
     } else if (menuItem.key == 'exit_app') {
       await windowManager.setPreventClose(false);
       await windowManager.close();
