@@ -119,6 +119,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   bool _autoSelecting = false;
   Timer? _autoSelectionTimer;
   Timer? _backgroundProbeTimer;
+  // Coalesces probe-result rebuilds: every measured source used to
+  // setState the whole page (blur backdrop + episode Wrap + source
+  // cards), which stuttered badly on Windows while entering.
+  Timer? _probeUiTimer;
+  int _lastTabIndex = 0;
   bool _descending = false;
   bool _isEpisodeSelectorCollapsed = false;
   bool get _hasSelectedResults =>
@@ -195,15 +200,25 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    // Only the selected-tab styling / ExcludeFocus depend on the
+    // index; rebuilding the whole page on every animation tick
+    // (blur backdrop, episode Wrap, player) made tab switches and
+    // page entry stutter on Windows.
     _tabController.addListener(() {
-      if (mounted) setState(() {});
+      if (!mounted || _tabController.index == _lastTabIndex) return;
+      _lastTabIndex = _tabController.index;
+      setState(() {});
     });
     WidgetsBinding.instance.addObserver(this);
     _doubanId = widget.subject.id;
-    _checkHistoryAndLoadData();
-    unawaited(_loadTvFavorite());
+    // Let the route transition and first frame finish before the
+    // search/probe storm starts competing for the UI thread
+    // (Jason Win真机：进入播放页面非常卡）.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _isTv) unawaited(_loadTmdbBackdrop());
+      if (!mounted) return;
+      _checkHistoryAndLoadData();
+      unawaited(_loadTvFavorite());
+      if (_isTv) unawaited(_loadTmdbBackdrop());
     });
   }
 
@@ -523,7 +538,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       // with the fastest measured so far; probes keep filling the
       // list in the background. Three measured sources are enough
       // to pick from, so do not wait for the slowest probe.
-      _autoSelectionTimer ??= Timer(const Duration(milliseconds: 2500), () {
+      _autoSelectionTimer ??= Timer(const Duration(milliseconds: 1200), () {
         unawaited(_startAutomaticPlayback());
       });
     } else {
@@ -636,8 +651,19 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       _probes.add(source);
       unawaited(_runProbe(source));
     }
-    setState(() => _isOptimizing = _probes.isNotEmpty);
+    if (_isOptimizing != _probes.isNotEmpty) {
+      setState(() => _isOptimizing = _probes.isNotEmpty);
+    }
     _maybeStartAutomaticPlayback();
+  }
+
+  /// Batch probe-result UI updates to at most ~4/second. Playback
+  /// decisions read the maps directly and are not delayed.
+  void _scheduleProbeUiRefresh() {
+    if (_probeUiTimer?.isActive == true) return;
+    _probeUiTimer = Timer(const Duration(milliseconds: 250), () {
+      if (mounted) setState(() {});
+    });
   }
 
   Future<void> _runProbe(VideoDetail source) async {
@@ -692,7 +718,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
               episode: episode,
               playback: playback,
             );
-            setState(() => _qualityInfoMap[source] = measured);
+            _qualityInfoMap[source] = measured;
+            _scheduleProbeUiRefresh();
           }
         } catch (_) {
           if (!mounted) return;
@@ -1228,6 +1255,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     _stopProbes();
     _autoSelectionTimer?.cancel();
     _backgroundProbeTimer?.cancel();
+    _probeUiTimer?.cancel();
     _tvFullscreenRetryTimer?.cancel();
     _mobileScrollController.dispose();
     _tvPlayFocus.dispose();
@@ -1314,13 +1342,19 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         child: ZenScaffold(
           body: Stack(
             children: [
+              // Full-screen sigma-24 blur is the most expensive
+              // layer on this page (Windows ANGLE especially);
+              // isolate it so spinner/probe rebuilds never repaint
+              // or recomposite it.
               Positioned.fill(
-                child: IgnorePointer(
-                  child: Opacity(
-                    opacity: 0.1,
-                    child: ImageFiltered(
-                      imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-                      child: CoverImage(imageUrl: widget.subject.cover),
+                child: RepaintBoundary(
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: 0.1,
+                      child: ImageFiltered(
+                        imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                        child: CoverImage(imageUrl: widget.subject.cover),
+                      ),
                     ),
                   ),
                 ),
@@ -1935,22 +1969,24 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
               );
         return Align(
           alignment: Alignment.topCenter,
-          child: Container(
-            width: portraitRatio == null ? width : height * portraitRatio,
-            height: height,
-            decoration: BoxDecoration(
-              color: Colors.black,
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.3),
-                  blurRadius: 40,
-                  offset: const Offset(0, 20),
-                ),
-              ],
+          child: RepaintBoundary(
+            child: Container(
+              width: portraitRatio == null ? width : height * portraitRatio,
+              height: height,
+              decoration: BoxDecoration(
+                color: Colors.black,
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.3),
+                    blurRadius: 40,
+                    offset: const Offset(0, 20),
+                  ),
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: content,
             ),
-            clipBehavior: Clip.antiAlias,
-            child: content,
           ),
         );
       },
@@ -2392,8 +2428,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                   onTap: () => setState(() => _autoPlayNext = !_autoPlayNext),
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
+                    child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 4,
@@ -2489,8 +2524,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                   onTap: () => _handlePlayAction(index),
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
+                    child: Container(
                       padding: EdgeInsets.symmetric(
                         horizontal: compact ? 10 : 16,
                         vertical: 8,
@@ -2740,8 +2774,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       onActivate: () => _switchSource(res),
       child: GestureDetector(
         onTap: () => _switchSource(res),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 300),
+        child: Container(
           padding: EdgeInsets.symmetric(
             horizontal: compact ? 10 : 14,
             vertical: 12,
@@ -2835,7 +2868,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                         : '${res.playGroups.first.urls.length} 集',
                     style: TextStyle(
                       fontSize: 11,
-                      color: theme.colorScheme.secondary.withValues(alpha: 0.85),
+                      color: theme.colorScheme.secondary.withValues(
+                        alpha: 0.85,
+                      ),
                       fontWeight: FontWeight.w500,
                     ),
                   ),
