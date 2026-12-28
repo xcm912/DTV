@@ -132,6 +132,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   final _probeQueue = <VideoDetail>[];
   final _probes = <VideoDetail>{};
   final _probeTokens = <VideoDetail, CancelToken>{};
+  bool _probesPaused = false;
   final _tvBoxDetails = <VideoDetail, Future<VideoDetail>>{};
 
   final GlobalKey<EchoVideoPlayerState> _playerKey =
@@ -513,12 +514,16 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         !_availableSources.any((source) => !_autoAttempted.contains(source))) {
       return;
     }
-    if (_isSearching || _isOptimizing) {
-      // Wait for speed probes so automatic playback picks the fastest
-      // measured source, not merely the first ready one. The 5s cap
-      // keeps a slow probe from delaying playback indefinitely; when
-      // probes finish sooner _queueProbes re-enters here and starts.
-      _autoSelectionTimer ??= Timer(const Duration(seconds: 5), () {
+    final measuredOk = _qualityInfoMap.values
+        .where((quality) => !quality.hasError)
+        .length;
+    if ((_isSearching || _isOptimizing) && measuredOk < 3) {
+      // Playback first (Jason: 测速很慢，播放失败是致命的). Give
+      // probes a short bounded window to rank sources, then start
+      // with the fastest measured so far; probes keep filling the
+      // list in the background. Three measured sources are enough
+      // to pick from, so do not wait for the slowest probe.
+      _autoSelectionTimer ??= Timer(const Duration(milliseconds: 2500), () {
         unawaited(_startAutomaticPlayback());
       });
     } else {
@@ -583,6 +588,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   }
 
   void _queueProbes(Iterable<VideoDetail> sources, {bool refresh = false}) {
+    if (_probesPaused && !refresh) return;
+    if (refresh) {
+      // Manual re-probe is explicit user intent; it still runs one
+      // at a time while something is playing.
+      _probesPaused = false;
+      _backgroundProbeTimer?.cancel();
+    }
     // Probes keep running in the background after playback starts
     // (Jason真机：源站全是「待测速」). Previously _switchSource
     // cancelled every probe and this guard blocked sources that
@@ -608,11 +620,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       ..._probes.map(VideoResultGrouping.sourceKey),
       ..._qualityInfoMap.keys.map(VideoResultGrouping.sourceKey),
     };
-    // Full concurrency before playback (auto-select wants results
-    // fast). While playing, strictly one probe at a time: 1.1.38
+    // Modest concurrency before playback: six simultaneous segment
+    // downloads hammered the same collection CDNs the player was
+    // about to open. While playing, strictly one at a time: 1.1.38
     // ran 3 concurrent probes over every line of every source and
     // collection (CMS) playback broke under the extra CDN load.
-    final concurrency = _currentSource == null ? 6 : 1;
+    final concurrency = _currentSource == null ? 4 : 1;
     while (_probes.length < concurrency && _probeQueue.isNotEmpty) {
       final index = _probeQueue.indexWhere(
         (source) =>
@@ -634,11 +647,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       final detail = await _getSourceDetail(source);
       if (!mounted || token.isCancelled) return;
       final service = ref.read(videoQualityServiceProvider);
-      // While something is playing, measure only the first usable
-      // line per source instead of walking every line.
-      final lineLimit = _currentSource == null
-          ? detail.playGroups.length
-          : detail.playGroups.indexWhere((g) => g.urls.isNotEmpty) + 1;
+      // Measure only the first usable line per source, always.
+      // Walking every line serially (up to 4s each) made probing
+      // take tens of seconds per source (Jason: 测速很慢); line
+      // choice inside one source rarely changes the ranking.
+      final lineLimit =
+          detail.playGroups.indexWhere((g) => g.urls.isNotEmpty) + 1;
       for (var lineIndex = 0; lineIndex < lineLimit; lineIndex++) {
         if (token.isCancelled) return;
         final group = detail.playGroups[lineIndex];
@@ -710,6 +724,22 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       if (!token.isCancelled) token.cancel('Playback takes priority');
     }
     _isOptimizing = false;
+  }
+
+  /// Playback takes the network first: cancel in-flight probes the
+  /// moment a stream (re)opens and resume measuring the remaining
+  /// sources one at a time once it has had time to establish.
+  /// Probes used to keep downloading segments through playback
+  /// startup, competing with the player for the same CDN
+  /// (Jason真机：播放失败).
+  void _pauseProbesForPlayback() {
+    _probesPaused = true;
+    _stopProbes();
+    _backgroundProbeTimer?.cancel();
+    _backgroundProbeTimer = Timer(const Duration(seconds: 8), () {
+      _probesPaused = false;
+      if (mounted) _queueProbes(_availableSources);
+    });
   }
 
   bool _needsPlaybackResolution(VideoDetail video) => video.needsSourceDetail;
@@ -866,6 +896,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   void _handlePlayAction(int index, {double? resumePosition}) {
     final group = _selectedLine;
     if (group == null || group.urls.isEmpty) return;
+    _pauseProbesForPlayback();
     setState(() {
       final episode = index >= 0 && index < group.urls.length ? index : 0;
       if (group.urls[_currentEpisodeIndex] != group.urls[episode]) {
@@ -953,13 +984,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       if (!automatic && _isTv && !_tvFullscreen) {
         _focusTvPlayButton();
       }
-      // Let the stream establish before background probes resume;
-      // probing in the same instant as the player opens is what
-      // starved collection-source playback in 1.1.38.
-      _backgroundProbeTimer?.cancel();
-      _backgroundProbeTimer = Timer(const Duration(seconds: 8), () {
-        if (mounted) _queueProbes(_availableSources);
-      });
+      _pauseProbesForPlayback();
       _loadSkipConfig();
       return true;
     } catch (error) {
@@ -1686,7 +1711,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                   _pendingSource != null || _autoSelecting
                       ? '正在加载资源...'
                       : _isOptimizing
-                      ? '正在并发测速，选择最快播放源...'
+                      ? '正在测速，选择最快播放源…'
                       : _loadingMessage,
                   style: const TextStyle(
                     color: Colors.white70,
@@ -2237,7 +2262,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       return Text(
         description,
         style: theme.textTheme.bodyLarge?.copyWith(
-          color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.85),
           height: 1.8,
           fontSize: 15,
         ),
@@ -2248,7 +2273,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       return Text(
         '暂无详情介绍',
         style: theme.textTheme.bodyMedium?.copyWith(
-          color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
         ),
       );
     }
@@ -2323,7 +2348,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
               compact ? 10 : 16,
               0,
             ),
-            child: _buildVersionPicker(source, versions),
+            child: _buildVersionPicker(theme, source, versions),
           ),
         if (source.playGroups.length > 1)
           Padding(
@@ -2503,8 +2528,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     );
   }
 
-  Widget _buildVersionPicker(VideoDetail selected, List<VideoDetail> versions) {
-    final theme = Theme.of(context);
+  Widget _buildVersionPicker(
+    ThemeData theme,
+    VideoDetail selected,
+    List<VideoDetail> versions,
+  ) {
     return Wrap(
       spacing: 8,
       runSpacing: 4,
@@ -2566,7 +2594,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     if (_isSearching) {
       statusText = '正在全网搜索源站...';
     } else if (_isOptimizing) {
-      statusText = '正在并发检测线路...';
+      statusText = '正在检测线路速度…';
     }
     final currentSource = _currentSource;
     final sourceGroups = VideoResultGrouping.bySource(_availableSources);
@@ -2601,7 +2629,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11,
-                    color: theme.colorScheme.secondary.withValues(alpha: 0.6),
+                    color: theme.colorScheme.secondary.withValues(alpha: 0.85),
                   ),
                 ),
               ),
@@ -2664,13 +2692,13 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                     child: Row(
                       children: [
                         Expanded(child: Divider(color: theme.dividerColor)),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
                           child: Text(
                             '优选推荐',
                             style: TextStyle(
                               fontSize: 10,
-                              color: Colors.grey,
+                              color: theme.colorScheme.secondary,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
@@ -2775,7 +2803,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                         ],
                         if (quality != null && !quality.hasError) ...[
                           const SizedBox(width: 6),
-                          _buildQualityBadge(quality.quality),
+                          _buildQualityBadge(theme, quality.quality),
                         ],
                       ],
                     ),
@@ -2807,7 +2835,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                         : '${res.playGroups.first.urls.length} 集',
                     style: TextStyle(
                       fontSize: 11,
-                      color: theme.colorScheme.secondary.withValues(alpha: 0.6),
+                      color: theme.colorScheme.secondary.withValues(alpha: 0.85),
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -2815,12 +2843,16 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                     _buildStatItem(
                       LucideIcons.gauge,
                       quality.loadSpeed,
-                      Colors.green,
+                      theme.brightness == Brightness.dark
+                          ? const Color(0xFF69F0AE)
+                          : Colors.green,
                     ),
                     _buildStatItem(
                       LucideIcons.activity,
                       '${quality.pingTime}ms',
-                      Colors.orange,
+                      theme.brightness == Brightness.dark
+                          ? const Color(0xFFFFCC80)
+                          : Colors.orange,
                     ),
                   ] else
                     _buildStatItem(
@@ -2830,7 +2862,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                           : quality?.hasError == true
                           ? '检测失败'
                           : '待测速',
-                      Colors.green,
+                      theme.brightness == Brightness.dark
+                          ? const Color(0xFF69F0AE)
+                          : Colors.green,
                     ),
                 ],
               ),
@@ -2841,10 +2875,15 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     );
   }
 
-  Widget _buildQualityBadge(String quality) {
-    Color color = Colors.green;
-    if (quality.contains('4K')) color = Colors.purple;
-    if (quality.contains('SD')) color = Colors.orange;
+  Widget _buildQualityBadge(ThemeData theme, String quality) {
+    final dark = theme.brightness == Brightness.dark;
+    Color color = dark ? const Color(0xFF69F0AE) : Colors.green;
+    if (quality.contains('4K')) {
+      color = dark ? const Color(0xFFCE93D8) : Colors.purple;
+    }
+    if (quality.contains('SD')) {
+      color = dark ? const Color(0xFFFFCC80) : Colors.orange;
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
