@@ -249,7 +249,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
       children: [
         // Poster backdrop with a solid fallback color underneath,
         // so a failed cover load never leaves a broken background.
-        const Positioned.fill(child: ColoredBox(color: Color(0xFF0A0A0A))),
+        const Positioned.fill(child: ColoredBox(color: Color(0xFF14171D))),
         Positioned.fill(
           child: IgnorePointer(
             child: _tmdbBackdropUrl != null
@@ -358,8 +358,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
         child: CoverImage(
           imageUrl: widget.subject.cover,
           aspectRatio: 16 / 9,
-          errorWidget: const ColoredBox(color: Color(0xFF1C1C1E)),
-          placeholder: const ColoredBox(color: Color(0xFF1C1C1E)),
+          errorWidget: const ColoredBox(color: Color(0xFF232833)),
+          placeholder: const ColoredBox(color: Color(0xFF232833)),
         ),
       ),
     );
@@ -556,10 +556,10 @@ extension _TvDetailLayout on _VideoDetailPageState {
                                   imageUrl: widget.subject.cover,
                                   aspectRatio: 16 / 9,
                                   errorWidget: const ColoredBox(
-                                    color: Color(0xFF1C1C1E),
+                                    color: Color(0xFF232833),
                                   ),
                                   placeholder: const ColoredBox(
-                                    color: Color(0xFF1C1C1E),
+                                    color: Color(0xFF232833),
                                   ),
                                 ),
                               )
@@ -570,10 +570,10 @@ extension _TvDetailLayout on _VideoDetailPageState {
                                 imageUrl: widget.subject.cover,
                                 aspectRatio: 16 / 9,
                                 errorWidget: const ColoredBox(
-                                  color: Color(0xFF1C1C1E),
+                                  color: Color(0xFF232833),
                                 ),
                                 placeholder: const ColoredBox(
-                                  color: Color(0xFF1C1C1E),
+                                  color: Color(0xFF232833),
                                 ),
                               ),
                       ),
@@ -624,7 +624,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
             const SizedBox(width: 16),
             Text(
               status,
-              style: const TextStyle(fontSize: 18, color: Color(0xFFAEAEB2)),
+              style: const TextStyle(fontSize: 18, color: Color(0xFFC7CBD4)),
             ),
           ],
         ],

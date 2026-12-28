@@ -172,13 +172,15 @@ void main() {
       // selected source; no play tap needed.
 
       final player = tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer));
+      // Probes measure only the first usable line per source
+      // (1.1.41: walking every line made probing take tens of
+      // seconds), so TVBox is resolved once for probing.
       expect(quality.measured, containsAll([
         'https://fixture.test/cms.mp4',
         'https://fixture.test/tvbox.mp4?attempt=1',
-        'https://fixture.test/tvbox.mp4?attempt=2',
       ]));
-      final playingAttempt = manual ? 3 : 1;
-      final probeResolutions = manual ? 3 : 2;
+      final playingAttempt = manual ? 2 : 1;
+      final probeResolutions = manual ? 2 : 1;
       expect(player.url, 'https://fixture.test/tvbox.mp4?attempt=$playingAttempt');
       expect(player.httpHeaders['referer'], 'https://fixture.test/');
       expect(resolutions, probeResolutions);
@@ -230,6 +232,40 @@ void main() {
     expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
       contains('/tvbox.mp4'));
     expect(quality.measured.where((url) => url.contains('/tvbox.mp4')), isNotEmpty);
+  });
+
+  testWidgets('automatic playback starts within bounded wait and cancels probes', (tester) async {
+    // Regression (Jason真机：测速很慢，播放失败）: a hanging probe
+    // must not hold playback hostage, and starting playback cancels
+    // in-flight probes so they stop competing with the player.
+    final gate = Completer<void>();
+    final quality = _FixtureQuality(waitForTvBox: gate.future);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        tvBoxServiceProvider.overrideWith((ref) => _FixtureTvBox(ref, onResolve: () => 1)),
+        configServiceProvider.overrideWithValue(_FixtureConfig()),
+        cmsServiceProvider.overrideWith(_FixtureCms.new),
+        doubanServiceProvider.overrideWith(_FixtureDouban.new),
+        videoQualityServiceProvider.overrideWithValue(quality),
+      ],
+      child: MaterialApp(home: VideoDetailPage(
+        subject: DoubanSubject(id: '', title: '测试影片', rate: '', cover: ''),
+      )),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(EchoVideoPlayer), findsNothing);
+    // Bounded probe window (2.5s) elapses while TVBox probe hangs:
+    // playback starts with the measured CMS source.
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
+      'https://fixture.test/cms.mp4');
+    expect(quality.tokens.any((token) => token.isCancelled), isTrue,
+      reason: 'playback start cancels in-flight probes');
+    gate.complete();
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('manual source selection wins while automatic probes are pending', (tester) async {

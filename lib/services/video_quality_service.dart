@@ -47,8 +47,8 @@ class VideoQualityInfo {
 
 class VideoQualityService {
   final Dio _dio = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 4),
-    receiveTimeout: const Duration(seconds: 4),
+    connectTimeout: const Duration(seconds: 3),
+    receiveTimeout: const Duration(seconds: 3),
   ));
 
   Future<VideoQualityInfo> detectQuality(
@@ -64,7 +64,7 @@ class VideoQualityService {
         if (!token.isCancelled) token.cancel('Quality probe cancelled');
       }));
     }
-    final timeout = Timer(const Duration(seconds: 4), token.cancel);
+    final timeout = Timer(const Duration(seconds: 3), token.cancel);
     final clock = Stopwatch()..start();
     int? firstByte;
     try {
@@ -98,8 +98,13 @@ class VideoQualityService {
             playlist = prefix.replaceFirst('\uFEFF', '').trimLeft().startsWith('#EXTM3U');
           }
           if (!playlist && !measureSpeed) break;
+          // Small sample: probing must stay cheap so it never
+          // starves playback on the same CDN.
           if (bytes.length >= 256 * 1024 ||
-              !playlist && bytes.length >= 96 * 1024 && phase.elapsedMilliseconds >= 300) {
+              !playlist &&
+                  (bytes.length >= 96 * 1024 ||
+                      bytes.length >= 48 * 1024 &&
+                          phase.elapsedMilliseconds >= 250)) {
             break;
           }
         }
