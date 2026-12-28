@@ -12,8 +12,9 @@ part of 'video_detail.dart';
 /// Windows 不走这里（build 里平台门控），业务状态/选源/测速/
 /// 续播全部复用 _VideoDetailPageState 既有逻辑，本文件只排版。
 extension _MobileDetail on _VideoDetailPageState {
-  static const _mobileBg = Color(0xFF101418);
-  static const _mobileCard = Color(0xFF1B2129);
+  static const _mobileBg = Color(0xFF18202B);
+  static const _mobileCard = Color(0xFF26313F);
+  static const _mobileSecondary = Color(0xFFD7DEE8);
 
   bool get _isMobileDetail {
     final platform = Theme.of(context).platform;
@@ -224,7 +225,7 @@ extension _MobileDetail on _VideoDetailPageState {
     return Text(
       key: const ValueKey('mobile-detail-meta'),
       parts.join(' · '),
-      style: const TextStyle(color: Colors.white70, fontSize: 14),
+      style: const TextStyle(color: _mobileSecondary, fontSize: 14),
     );
   }
 
@@ -297,7 +298,7 @@ extension _MobileDetail on _VideoDetailPageState {
                 const SizedBox(height: 4),
                 Text(
                   label,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  style: const TextStyle(color: _mobileSecondary, fontSize: 12),
                 ),
               ],
             ),
@@ -390,7 +391,7 @@ extension _MobileDetail on _VideoDetailPageState {
             ? TextOverflow.visible
             : TextOverflow.ellipsis,
         style: const TextStyle(
-          color: Colors.white70,
+          color: _mobileSecondary,
           fontSize: 14,
           height: 1.6,
         ),
@@ -406,15 +407,28 @@ extension _MobileDetail on _VideoDetailPageState {
     bool split = false,
     bool compact = false,
   }) {
+    // Full dark theme for the panel: copying only surface/onSurface
+    // left primary and the text theme at the light theme's black,
+    // so source names, the current episode chip and the column
+    // headers rendered black on the dark card (Jason真机：页面黑，
+    // 字也是黑，看不见了).
     final darkTheme = theme.copyWith(
       brightness: Brightness.dark,
       colorScheme: theme.colorScheme.copyWith(
         brightness: Brightness.dark,
+        primary: Colors.white,
+        onPrimary: Colors.black,
         surface: _mobileCard,
         onSurface: Colors.white,
-        secondary: Colors.white70,
+        secondary: _mobileSecondary,
+        outline: Colors.white24,
       ),
-      dividerColor: Colors.white12,
+      textTheme: theme.textTheme.apply(
+        bodyColor: Colors.white,
+        displayColor: Colors.white,
+      ),
+      iconTheme: const IconThemeData(color: Colors.white),
+      dividerColor: Colors.white24,
     );
     return Column(
       key: const ValueKey('mobile-detail-sources'),
@@ -584,7 +598,7 @@ extension _MobileDetail on _VideoDetailPageState {
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                          color: Colors.white54,
+                          color: Color(0xFFB9C4D4),
                           fontSize: 11,
                         ),
                       ),
