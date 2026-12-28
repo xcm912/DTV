@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+import '../services/media_server_proxy.dart';
 import '../services/media_server_service.dart';
 import '../services/qr_input_service.dart';
 import '../widgets/cover_image.dart';
@@ -391,6 +392,36 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
 
   void _retry() => setState(() => _future = _client.list(widget.url));
 
+  Future<void> _play(DavEntry entry) async {
+    // Relay through the local proxy: AList answers with a 302 to
+    // the drive CDN, and most drives (115/123/139/189/Baidu)
+    // reject the player carrying WebDAV auth across that redirect.
+    // The proxy follows it correctly and forwards Range for
+    // seeking; direct playback stays as the fallback.
+    String url = entry.href;
+    var headers = _client.authHeaders;
+    try {
+      url = (await MediaServerProxy.open(
+        Uri.parse(entry.href),
+        _client.authHeaders,
+      )).toString();
+      headers = const {};
+    } catch (_) {
+      // Keep the direct URL + auth headers.
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlayPage(
+          videoUrl: url,
+          title: entry.name,
+          isLive: false,
+          httpHeaders: headers,
+        ),
+      ),
+    );
+  }
+
   void _open(DavEntry entry) {
     switch (entry.kind) {
       case DavKind.directory:
@@ -405,16 +436,7 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
         );
       case DavKind.video:
       case DavKind.audio:
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => PlayPage(
-              videoUrl: entry.href,
-              title: entry.name,
-              isLive: false,
-              httpHeaders: _client.authHeaders,
-            ),
-          ),
-        );
+        _play(entry);
       case DavKind.image:
         Navigator.of(context).push(
           MaterialPageRoute<void>(

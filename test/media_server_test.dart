@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:echotv/services/media_server_proxy.dart';
 import 'package:echotv/services/media_server_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -352,6 +354,94 @@ void main() {
         const EmbyItem(id: 'ep9', name: 'x', type: 'Movie'),
       );
       expect(url, 'https://nas.example.com/emby/videos/ep9/master.m3u8?api_key=tok');
+    });
+  });
+
+  group('WebDAV playback proxy', () {
+    test('auth to dav host, dropped across 302, range forwarded', () async {
+      final payload = List.generate(1000, (i) => i % 251);
+      String? cdnAuth;
+      String? cdnRange;
+      String? cdnCookie;
+      // CDN on a different host name (localhost vs 127.0.0.1) like a
+      // drive signed link; it rejects any Authorization header.
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        cdnAuth = request.headers.value(HttpHeaders.authorizationHeader);
+        cdnRange = request.headers.value(HttpHeaders.rangeHeader);
+        cdnCookie = request.headers.value(HttpHeaders.cookieHeader);
+        if (cdnAuth != null) {
+          request.response.statusCode = 403;
+          await request.response.close();
+          return;
+        }
+        final range = cdnRange;
+        var start = 0, end = payload.length - 1;
+        if (range != null) {
+          final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range)!;
+          start = int.parse(m.group(1)!);
+          if (m.group(2)!.isNotEmpty) end = int.parse(m.group(2)!);
+          request.response.statusCode = 206;
+          request.response.headers.set(
+            'content-range',
+            'bytes $start-$end/${payload.length}',
+          );
+        }
+        request.response.headers.contentType = ContentType('video', 'mp4');
+        request.response.contentLength = end - start + 1;
+        request.response.add(payload.sublist(start, end + 1));
+        await request.response.close();
+      });
+      String? davAuth;
+      final dav = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dav.listen((request) async {
+        davAuth = request.headers.value(HttpHeaders.authorizationHeader);
+        if (davAuth == null) {
+          request.response.statusCode = 401;
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = 302;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://localhost:${cdn.port}/signed/movie.mp4?sign=abc',
+        );
+        request.response.cookies.add(Cookie('session', 'xyz'));
+        await request.response.close();
+      });
+      addTearDown(() async {
+        await dav.close(force: true);
+        await cdn.close(force: true);
+      });
+
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${dav.port}/dav/movie.mp4'),
+        {'Authorization': 'Basic abc123'},
+      );
+      expect(proxyUrl.path, endsWith('/movie.mp4'));
+
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=100-199');
+      final response = await request.close();
+      final bytes = await response.fold<List<int>>(
+        [],
+        (all, chunk) => all..addAll(chunk),
+      );
+      expect(response.statusCode, 206);
+      expect(bytes, payload.sublist(100, 200));
+      expect(davAuth, 'Basic abc123');
+      expect(cdnAuth, isNull);
+      expect(cdnRange, 'bytes=100-199');
+      expect(cdnCookie, isNull);
+
+      // HEAD probes answer with the total length.
+      final head = await client.headUrl(proxyUrl);
+      final headResponse = await head.close();
+      await headResponse.drain<void>();
+      expect(headResponse.statusCode, 200);
+      expect(headResponse.contentLength, payload.length);
     });
   });
 }
