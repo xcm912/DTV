@@ -313,6 +313,21 @@ void main() {
       expect(find.text('选集'), findsOneWidget);
       expect(find.text('源站'), findsOneWidget);
       expect(find.text('重新测速'), findsOneWidget);
+      // Regression (Jason真机：页面黑，字也是黑）: the dark source
+      // panel must carry a full dark theme even under a light app
+      // theme, or primary/text colors stay black on the dark card.
+      final panelTheme = Theme.of(tester.element(find.text('选集')));
+      expect(panelTheme.brightness, Brightness.dark);
+      expect(panelTheme.colorScheme.primary, Colors.white);
+      expect(panelTheme.textTheme.bodyMedium?.color, Colors.white);
+      expect(
+        tester.widget<Text>(find.text('选集')).style?.color,
+        Colors.white,
+      );
+      expect(
+        tester.widget<Text>(find.text('重新测速')).style?.color,
+        Colors.white,
+      );
       expect(tester.takeException(), isNull);
       // Cast is below the source section; scroll it into view.
       await tester.scrollUntilVisible(
