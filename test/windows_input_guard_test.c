@@ -60,6 +60,18 @@ int main(void) {
       "minimize command recognized for runner-level handling");
   Check(!DtvInputGuardIsMinimizeCommand(WM_SYSCOMMAND, SC_RESTORE),
       "restore command is not treated as minimize");
+  Check(DtvWindowShouldClickThrough(TRUE, TRUE),
+      "minimized window must click through to the desktop");
+  Check(DtvWindowShouldClickThrough(FALSE, FALSE),
+      "hidden window must click through to the desktop");
+  Check(!DtvWindowShouldClickThrough(FALSE, TRUE),
+      "visible restored window stays clickable");
+  Check(DtvWindowShouldRepaint(WM_SIZE, SIZE_RESTORED),
+      "restore repaints instead of returning transparent");
+  Check(DtvWindowShouldRepaint(WM_SHOWWINDOW, TRUE),
+      "tray show repaints instead of returning transparent");
+  Check(!DtvWindowShouldRepaint(WM_SIZE, SIZE_MINIMIZED),
+      "minimize does not repaint");
   Check(DtvInputGuardShouldRelease(TRUE, TRUE, TRUE, TRUE),
       "deactivation cancels app input even with held buttons");
   SetCapture(helper);
@@ -92,6 +104,26 @@ int main(void) {
   SetCapture(helper);
   Pump(350);
   Check(GetCapture() == NULL, "timer clears stale capture while minimized");
+  Check((GetWindowLong(app, GWL_EXSTYLE) &
+         (WS_EX_TRANSPARENT | WS_EX_LAYERED)) ==
+            (WS_EX_TRANSPARENT | WS_EX_LAYERED),
+      "minimized window rectangle clicks through to the desktop");
+  ShowWindow(app, SW_RESTORE);
+  Pump(350);
+  Check((GetWindowLong(app, GWL_EXSTYLE) &
+         (WS_EX_TRANSPARENT | WS_EX_LAYERED)) == 0,
+      "restored window is clickable again");
+  ShowWindow(app, SW_HIDE);
+  Pump(350);
+  Check((GetWindowLong(app, GWL_EXSTYLE) &
+         (WS_EX_TRANSPARENT | WS_EX_LAYERED)) ==
+            (WS_EX_TRANSPARENT | WS_EX_LAYERED),
+      "tray-hidden window rectangle clicks through to the desktop");
+  ShowWindow(app, SW_SHOW);
+  Pump(350);
+  Check((GetWindowLong(app, GWL_EXSTYLE) &
+         (WS_EX_TRANSPARENT | WS_EX_LAYERED)) == 0,
+      "shown window is clickable again");
   SetCapture(child);
   DtvInputGuardStop(&guard);
   Check(GetCapture() == NULL, "shutdown releases capture and stops timer");
