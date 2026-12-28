@@ -14,12 +14,12 @@ class ZenTheme {
   static const Color lightAccent = Color(0xFF000000);        // 亮色主题下主色调使用黑色，体现 Zen 风格
 
   // Dark Theme Colors
-  static const Color darkBackground = Color(0xFF000000);     // 纯黑背景 (OLED Optimized)
-  static const Color darkSurface = Color(0xFF1C1C1E);        // 深灰容器
-  static const Color darkSurfaceElevated = Color(0xFF2C2C2E); 
+  static const Color darkBackground = Color(0xFF12141A);     // 深灰蓝背景（Jason：太暗要鲜亮一点）
+  static const Color darkSurface = Color(0xFF22252E);        // 深灰容器
+  static const Color darkSurfaceElevated = Color(0xFF2E323E); 
   static const Color darkTextPrimary = Color(0xFFFFFFFF);    // 纯白文字
-  static const Color darkTextSecondary = Color(0xFFAEAEB2);  // 浅灰次要文字
-  static const Color darkTextTertiary = Color(0xFF636366);   // 深灰三级文字
+  static const Color darkTextSecondary = Color(0xFFC7CBD4);  // 浅灰次要文字
+  static const Color darkTextTertiary = Color(0xFF9AA0AC);   // 三级文字（提亮保对比度）
   static const Color darkAccent = Color(0xFFFFFFFF);         // 暗色主题下主色调使用白色
 
   static const Color accentBlue = Color(0xFF0A84FF);         // iOS 标准蓝色，用于链接或特定点缀
@@ -229,7 +229,7 @@ class ZenTheme {
       focusColor: tvFocus ? Colors.transparent : null,
       hoverColor: tvFocus ? Colors.transparent : null,
       cardColor: darkSurface,
-      dividerColor: darkTextTertiary.withValues(alpha: 0.1),
+      dividerColor: darkTextTertiary.withValues(alpha: 0.22),
       textButtonTheme: TextButtonThemeData(
           style: _tvButtonStyle(tvFocus, Colors.transparent)),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -246,7 +246,7 @@ class ZenTheme {
         surface: darkSurface,
         onSurface: darkTextPrimary,
         surfaceContainerHighest: darkSurfaceElevated,
-        outline: Color(0xFF38383A),
+        outline: Color(0xFF454A57),
       ),
       textTheme: _buildTextTheme(darkTextPrimary, darkTextSecondary),
       pageTransitionsTheme: const PageTransitionsTheme(
