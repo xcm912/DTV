@@ -10,6 +10,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:flutter_single_instance/flutter_single_instance.dart';
 import 'package:path_provider/path_provider.dart';
 import 'core/theme.dart';
+import 'core/tray_icon.dart';
 import 'pages/home.dart';
 import 'pages/explore.dart';
 import 'pages/live.dart';
@@ -176,7 +177,14 @@ class _EchoTVAppState extends ConsumerState<EchoTVApp> with WindowListener, Tray
   }
 
   Future<void> _initTray() async {
-    await trayManager.setIcon('assets/icon/app_icon.png');
+    // Windows LoadImage(IMAGE_ICON, LR_LOADFROMFILE) needs a real .ico
+    // file path; a PNG asset key loads nothing and leaves a blank tray
+    // slot. macOS/Linux tray backends accept the PNG asset as before.
+    await trayManager.setIcon(
+      Platform.isWindows
+          ? windowsTrayIconPath(Platform.resolvedExecutable)
+          : 'assets/icon/app_icon.png',
+    );
     await trayManager.setToolTip('DTV');
     
     final menu = Menu(
