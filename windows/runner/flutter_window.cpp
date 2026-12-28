@@ -60,23 +60,30 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Minimize and hide can be consumed by plugins. Clean up before delegation.
   if (DtvInputGuardHandleMessage(&input_guard_, message, wparam)) return 0;
 
-  // Jason真机：最小化后屏幕左 2/3（窗口原矩形）不能右键/点其他
-  // 应用。透明合成的无标题栏窗口若最小化消息被插件委托层消费、
-  // 没落到 DefWindowProc，窗口视觉消失但矩形仍拦截桌面点击。
-  // 在 runner 层确定性最小化：强制 iconic 并沉底，不依赖委托链。
-  if (DtvInputGuardIsMinimizeCommand(message, wparam)) {
-    ::ShowWindow(hwnd, SW_FORCEMINIMIZE);
-    if (!::IsIconic(hwnd)) {
-      ::ShowWindow(hwnd, SW_MINIMIZE);
-    }
-    ::SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
-                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    return 0;
+  // Jason真机（1.1.38 后仍复现）：打开/最小化后桌面左部约 60% 不能
+  // 点击/右键，右侧正常。审计结论：全进程只有一个顶层窗口（本窗口；
+  // tray 只挂 Shell_NotifyIcon、screen_retriever 不建窗、webview 未在
+  // Windows 注册、media_kit 走纹理），被挡区域的边界就是本窗口矩形——
+  // 窗口矩形还在桌面上方拦截点击，但 Flutter 表面没有在画，看起来
+  // 不存在。1.1.38 的拦截式强制最小化（SW_FORCEMINIMIZE 后再
+  // SetWindowPos(HWND_BOTTOM) 且不走 DefWindowProc）本身就可能把已
+  // 最小化窗口的矩形重新摆回桌面上方、又不触发重绘，故撤销拦截：
+  // SC_MINIMIZE 交回系统默认处理。真正的防线在输入守卫的不变式：
+  // 窗口只要处于最小化/隐藏状态就带点击穿透扩展样式（100 ms 定时器
+  // 持续执法），矩形即使被任何路径复活也挡不住桌面；恢复/显示时
+  // 立即摘掉穿透并强制重绘（见下），窗口不会以透明矩形回来。
+  if (message == WM_ERASEBKGND) {
+    // Opaque erase: if the Flutter surface ever comes back blank, the
+    // window shows as a solid dark rectangle the user can see and close,
+    // never as an invisible click-blocker over the desktop.
+    RECT client = GetClientArea();
+    HBRUSH brush = ::CreateSolidBrush(RGB(0x12, 0x14, 0x1A));
+    ::FillRect(reinterpret_cast<HDC>(wparam), &client, brush);
+    ::DeleteObject(brush);
+    return 1;
   }
-  if (message == WM_SIZE && wparam == SIZE_MINIMIZED &&
-      !::IsIconic(hwnd)) {
-    ::ShowWindow(hwnd, SW_FORCEMINIMIZE);
-  }
+
+  const bool repaint = DtvWindowShouldRepaint(message, wparam);
 
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
@@ -85,6 +92,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                                                       lparam);
     // A delegated handler may itself change capture or window visibility.
     DtvInputGuardHandleMessage(&input_guard_, message, wparam);
+    if (repaint) {
+      DtvInputGuardEnforceClickThrough(&input_guard_);
+      ::InvalidateRect(hwnd, nullptr, TRUE);
+      flutter_controller_->ForceRedraw();
+    }
     if (result) {
       return *result;
     }
