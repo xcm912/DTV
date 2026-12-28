@@ -150,11 +150,13 @@ jobs:
           grep -Fx 'assets/flutter_assets/assets/catpaw/runtime.zip' apk-files.txt
           grep -F 'android.intent.category.LEANBACK_LAUNCHER' android-badging.txt || \
             "$(dirname "$signer")/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F 'android.intent.category.LEANBACK_LAUNCHER'
-      - run: cp build/app/outputs/flutter-apk/app-release.apk DTV-Android-test.apk
+      - run: |
+          version=$(awk '/^version:/ {print $2}' pubspec.yaml)
+          cp build/app/outputs/flutter-apk/app-release.apk "DTV-${version}-Android.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: DTV-Android
-          path: DTV-Android-test.apk
+          path: DTV-*-Android.apk
           if-no-files-found: error
           compression-level: 0
 
@@ -185,7 +187,7 @@ jobs:
           emulator-boot-timeout: 300
           disable-animations: true
           script: |
-            adb install DTV-Android-test.apk
+            adb install DTV-*-Android.apk
             adb shell am start -W -n com.hoowhoami.echotv/.MainActivity
             adb shell pidof com.hoowhoami.echotv
 
@@ -310,11 +312,12 @@ jobs:
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id }
           }
-          Compress-Archive -Path "$release/*" -DestinationPath DTV-Windows-x64.zip
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
+          Compress-Archive -Path "$release/*" -DestinationPath "DTV-$version-Windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: DTV-Windows
-          path: DTV-Windows-x64.zip
+          path: DTV-*-Windows-x64.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -355,8 +358,12 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           ios=(DTV-*-iOS-unsigned.ipa)
+          android=(DTV-*-Android.apk)
+          windows=(DTV-*-Windows-x64.zip)
           test "${#ios[@]}" -eq 1
-          sha256sum DTV-Android-test.apk "${ios[0]}" DTV-Windows-x64.zip > SHA256SUMS.txt
+          test "${#android[@]}" -eq 1
+          test "${#windows[@]}" -eq 1
+          sha256sum "${android[0]}" "${ios[0]}" "${windows[0]}" > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           name: DTV ${{ needs.source.outputs.tag }}
