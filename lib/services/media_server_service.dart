@@ -363,10 +363,17 @@ class WebDavClient {
           .findAllElements('collection', namespace: '*')
           .isNotEmpty;
       var name = text('displayname') ?? '';
-      if (name.isEmpty) {
-        name = Uri.decodeComponent(
-          absolute.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '',
-        );
+      if (name.isEmpty || _looksPercentEncoded(name)) {
+        // Some servers (e.g. AList/OpenList) percent-encode displayname
+        // itself, so it renders as %E5%89%A7... instead of Chinese. The
+        // href's last path segment is the real file name and Uri already
+        // percent-decodes pathSegments; prefer it for display while the
+        // href itself stays encoded for navigation/playback requests.
+        final segment =
+            absolute.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
+        name = segment.isNotEmpty
+            ? _decodeIfEncoded(segment)
+            : _decodeIfEncoded(name);
       }
       entries.add(
         DavEntry(
@@ -383,6 +390,24 @@ class WebDavClient {
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
     return entries;
+  }
+
+  static final _percentEncoded = RegExp(r'%[0-9A-Fa-f]{2}');
+
+  static bool _looksPercentEncoded(String value) =>
+      _percentEncoded.hasMatch(value);
+
+  /// Percent-decode [value] when it still carries encoded UTF-8 bytes
+  /// (e.g. a double-encoded href segment); leave plain names untouched.
+  /// ASCII-only sequences such as a literal %20 in a real file name are
+  /// not decoded. Invalid encoding keeps the original text.
+  static String _decodeIfEncoded(String value) {
+    if (!RegExp(r'%[c-fC-F][0-9A-Fa-f]').hasMatch(value)) return value;
+    try {
+      return Uri.decodeComponent(value);
+    } on ArgumentError {
+      return value;
+    }
   }
 
   static bool _samePath(Uri a, Uri b) {
