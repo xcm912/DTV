@@ -219,7 +219,7 @@ void main() {
     ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.pump();
     // CMS is ready and measured (120 KB/s) but the TVBox probe is
     // still pending: automatic playback must wait for the speed
@@ -255,9 +255,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.byType(EchoVideoPlayer), findsNothing);
-    // Bounded probe window (2.5s) elapses while TVBox probe hangs:
-    // playback starts with the measured CMS source.
-    await tester.pump(const Duration(seconds: 3));
+    // Bounded probe window (1.2s, shortened for Windows entry lag)
+    // elapses while TVBox probe hangs: playback starts with the
+    // measured CMS source without waiting out slow probes.
+    await tester.pump(const Duration(milliseconds: 1500));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(tester.widget<EchoVideoPlayer>(find.byType(EchoVideoPlayer)).url,
