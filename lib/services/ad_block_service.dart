@@ -441,7 +441,11 @@ class AdBlockService {
                   .length;
             }
             _playlists[cacheKey] = (
-              expires: DateTime.now().add(const Duration(minutes: 2)),
+              // Signed segment URLs inside a cached playlist can
+            // expire well under two minutes on collection CDNs;
+            // a stale cache then fails every segment. 30s
+            // still absorbs reopen bursts.
+            expires: DateTime.now().add(const Duration(seconds: 30)),
               uri: response.requestOptions.uri,
               bytes: data,
               headers: response.headers.map,
