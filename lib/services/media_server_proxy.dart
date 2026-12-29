@@ -32,6 +32,16 @@ import 'dart:math';
 /// Range on 416. Large reads are fetched in parallel segments
 /// (each re-resolving the signed link) so a per-connection drive
 /// throttle does not cap 4K bitrates at one connection's speed.
+///
+/// 1.1.53: Jason's a139 diagnostic body finally showed what 139
+/// actually returns — not file bytes and not an error page, but
+/// a transcoded HLS master playlist (#EXTM3U, separate audio
+/// rendition, 1080p variant) served as 200 text/plain. The
+/// 1.1.51 non-media guard rejected it as an anti-leech page.
+/// The relay now recognises playlists, rewrites every URI in
+/// them (variant, audio rendition, segment, key, map) to relay
+/// sub-resources, and fetches those with the learned header
+/// strategy, so the player gets a playable master playlist.
 class MediaServerProxy {
   static Future<HttpServer>? _server;
   static final _sessions = <String, _Session>{};
@@ -93,7 +103,12 @@ class MediaServerProxy {
     final token = base64UrlEncode(
       List.generate(24, (_) => _random.nextInt(256)),
     ).replaceAll('=', '');
-    _sessions[token] = _Session(upstream, headers, knownLength: knownLength);
+    _sessions[token] = _Session(
+      token,
+      upstream,
+      headers,
+      knownLength: knownLength,
+    );
     final name = upstream.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
     return Uri.http('127.0.0.1:${server.port}', '/$token/${name ?? 'media'}');
   }
@@ -116,9 +131,16 @@ class MediaServerProxy {
             .timeout(const Duration(seconds: 20));
         final status = result.response.statusCode;
         final length = result.response.contentLength;
-        if (session._isNonMedia(result.response, session.knownLength) ||
-            status >= 400) {
-          await session._captureErrorBody(result.response);
+        if (result.isPlaylist) {
+          // 139 transcoded HLS master playlist: media, not an
+          // error page (1.1.53). Remember it so relay() serves
+          // the rewritten playlist instead of byte ranges.
+          session._isHls = true;
+          result.client.close(force: true);
+          return null;
+        }
+        if (session._isNonMedia(result, session.knownLength) || status >= 400) {
+          await session._captureErrorBody(result);
           result.client.close(force: true);
           if (session._advanceStrategy()) continue;
           return session._diagnose(
@@ -145,6 +167,15 @@ class MediaServerProxy {
     }
   }
 
+  /// True once a probe/relay answer proved this session's
+  /// upstream is an HLS playlist (139 transcoding). Callers
+  /// rename the relay URL to .m3u8 so players pick their HLS
+  /// pipeline instead of sniffing by the file extension.
+  static bool isHls(Uri relayUrl) {
+    final parts = relayUrl.pathSegments;
+    return parts.isNotEmpty && (_sessions[parts.first]?._isHls ?? false);
+  }
+
   static Future<HttpServer> _start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) => unawaited(_serve(request)));
@@ -155,8 +186,9 @@ class MediaServerProxy {
     final response = request.response;
     try {
       final parts = request.uri.pathSegments;
-      final session = parts.length == 2 ? _sessions[parts.first] : null;
-      if (session == null) {
+      final session = parts.isEmpty ? null : _sessions[parts.first];
+      final isResource = parts.length == 4 && parts[1] == 'hls';
+      if (session == null || (parts.length != 2 && !isResource)) {
         response.statusCode = HttpStatus.notFound;
         return;
       }
@@ -170,7 +202,11 @@ class MediaServerProxy {
       // the relay until the buffer fills, recreating the
       // head-of-line wait the streaming segments removed.
       response.bufferOutput = false;
-      await session.relay(request);
+      if (isResource) {
+        await session.relayResource(request, parts[2]);
+      } else {
+        await session.relay(request);
+      }
     } catch (_) {
       try {
         // Headers may already be sent mid-stream; setting the
@@ -221,7 +257,7 @@ class _Range {
 }
 
 class _Session {
-  _Session(this.upstream, this.headers, {this.knownLength})
+  _Session(this.token, this.upstream, this.headers, {this.knownLength})
     : _is139 = upstream.pathSegments.any((s) {
         final segment = s.toLowerCase();
         return segment.contains('139') ||
@@ -230,7 +266,19 @@ class _Session {
             segment.contains('chinamobile') ||
             segment.contains('china-mobile');
       });
+  final String token;
   final Uri upstream;
+
+  /// Upstream proved to be an HLS playlist (139 transcoding):
+  /// relay() then serves the rewritten master playlist and
+  /// relayResource() the variant/segment/key URIs inside it.
+  bool _isHls = false;
+
+  /// Playlist sub-resources by id, plus reverse dedupe so a
+  /// re-fetched master playlist reuses ids for unchanged URIs.
+  final _resources = <String, Uri>{};
+  final _resourceIds = <String, String>{};
+  int _resourceSeq = 0;
 
   /// China Mobile (139) drive, recognised from the AList mount
   /// path (Jason's `a139`) up front and from the redirect host
@@ -307,7 +355,11 @@ class _Session {
   /// window (139: text/plain 5732 bytes for a 256 KiB segment).
   /// A full-length segment merely mislabelled text/plain is
   /// media and passes.
-  bool _isNonMedia(HttpClientResponse response, int? wanted) {
+  bool _isNonMedia(_FetchResult result, int? wanted) {
+    // An HLS playlist is media however it is labelled (139
+    // serves its master playlist as 200 text/plain).
+    if (result.isPlaylist) return false;
+    final response = result.response;
     final type = response.headers.contentType?.mimeType.toLowerCase() ?? '';
     if (!type.startsWith('text/') && type != 'application/json') {
       return false;
@@ -327,12 +379,18 @@ class _Session {
   /// Read and sanitise the head of a non-media body for the
   /// diagnostic: whitespace collapsed, URLs and long token-like
   /// runs removed (signed links must never reach the UI/log).
-  Future<void> _captureErrorBody(HttpClientResponse response) async {
+  Future<void> _captureErrorBody(_FetchResult result) async {
     try {
       final bytes = <int>[];
-      await for (final chunk in response.timeout(const Duration(seconds: 5))) {
-        bytes.addAll(chunk);
-        if (bytes.length >= 8192) break;
+      if (result.bufferedBody != null) {
+        bytes.addAll(result.bufferedBody!.take(8192));
+      } else {
+        await for (final chunk in result.response.timeout(
+          const Duration(seconds: 5),
+        )) {
+          bytes.addAll(chunk);
+          if (bytes.length >= 8192) break;
+        }
       }
       var text = utf8.decode(bytes.take(8192).toList(), allowMalformed: true);
       text = text
@@ -362,6 +420,10 @@ class _Session {
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
   Future<void> relay(HttpRequest request) async {
+    if (_isHls) {
+      await _relayPlaylist(request);
+      return;
+    }
     final range = _Range.parse(request.headers.value(HttpHeaders.rangeHeader));
     if (request.method == 'HEAD') {
       await _relayHead(request);
@@ -393,6 +455,14 @@ class _Session {
     // Some drive CDNs reject HEAD; probe with a 1-byte ranged GET
     // and answer with the total length instead.
     var result = await _fetch('bytes=0-0');
+    if (result.isPlaylist) {
+      try {
+        await _servePlaylist(request, result);
+      } finally {
+        result.client.close(force: true);
+      }
+      return;
+    }
     if (result.response.statusCode >= 400) {
       result.client.close(force: true);
       result = await _fetch(null);
@@ -443,11 +513,11 @@ class _Session {
     // Non-media error page or anti-leech refusal from the CDN:
     // never feed it to the player; change header strategy and
     // re-resolve a fresh signed link instead.
-    while (_isNonMedia(upstreamResponse, wanted) ||
+    while (_isNonMedia(result, wanted) ||
         (upstreamResponse.statusCode >= 400 &&
             upstreamResponse.statusCode !=
                 HttpStatus.requestedRangeNotSatisfiable)) {
-      await _captureErrorBody(upstreamResponse);
+      await _captureErrorBody(result);
       result.client.close(force: true);
       if (!_advanceStrategy()) break;
       result = await _fetch(range?.header);
@@ -464,7 +534,11 @@ class _Session {
     }
     final response = request.response;
     try {
-      if (_isNonMedia(upstreamResponse, wanted)) {
+      if (result.isPlaylist) {
+        await _servePlaylist(request, result);
+        return;
+      }
+      if (_isNonMedia(result, wanted)) {
         _diagnose('上游返回非媒体数据（$_lastHost）· $_shape$_errorBodySuffix');
         response.statusCode = HttpStatus.badGateway;
         response.headers.contentType = ContentType.text;
@@ -500,7 +574,7 @@ class _Session {
             );
           }
           if (length >= 0) response.contentLength = length;
-          await response.addStream(upstreamResponse);
+          await response.addStream(result.bodyStream);
           return;
         }
         // Range ignored: full body. Slice the requested window.
@@ -516,14 +590,14 @@ class _Session {
           );
           response.contentLength = end - start + 1;
         }
-        await _writeSliced(response, upstreamResponse, start, end);
+        await _writeSliced(response, result.bodyStream, start, end);
         return;
       }
       response.statusCode = upstreamResponse.statusCode;
       if (upstreamResponse.contentLength >= 0) {
         response.contentLength = upstreamResponse.contentLength;
       }
-      await response.addStream(upstreamResponse);
+      await response.addStream(result.bodyStream);
     } finally {
       result.client.close(force: true);
     }
@@ -574,6 +648,15 @@ class _Session {
       first = await _openSegment(start, firstEnd);
     }
     final response = request.response;
+    if (first.playlist != null) {
+      final result = first.playlist!;
+      try {
+        await _servePlaylist(request, result);
+      } finally {
+        result.client.close(force: true);
+      }
+      return;
+    }
     if (first.fullBody != null) {
       // Upstream ignores Range: stream-slice the full body.
       final result = first.fullBody!;
@@ -596,7 +679,7 @@ class _Session {
             response.contentLength = result.response.contentLength;
           }
         }
-        await _writeSliced(response, result.response, start, end);
+        await _writeSliced(response, result.bodyStream, start, end);
       } finally {
         result.client.close(force: true);
       }
@@ -686,10 +769,17 @@ class _Session {
       // header strategy, and re-resolve a fresh signed link.
       // Only when every strategy fails does the player see a
       // diagnosed error — never the error page as media.
-      if (_isNonMedia(upstreamResponse, end - start + 1) ||
+      if (result.isPlaylist) {
+        return _OpenedSegment(
+          headers: upstreamResponse.headers,
+          total: null,
+          playlist: result,
+        );
+      }
+      if (_isNonMedia(result, end - start + 1) ||
           upstreamResponse.statusCode >= 400) {
         final status = upstreamResponse.statusCode;
-        await _captureErrorBody(upstreamResponse);
+        await _captureErrorBody(result);
         result.client.close(force: true);
         if (status != HttpStatus.requestedRangeNotSatisfiable &&
             _advanceStrategy()) {
@@ -726,9 +816,172 @@ class _Session {
       return _OpenedSegment(
         headers: upstreamResponse.headers,
         total: total,
-        stream: upstreamResponse,
+        stream: result.bodyStream,
         client: result.client,
       );
+    }
+  }
+
+  /// Fetch the master playlist fresh (signed variant URIs
+  /// expire) and serve it rewritten. A Range request gets the
+  /// whole playlist with 200: playlists are small and players
+  /// re-request segments, not playlist byte ranges.
+  Future<void> _relayPlaylist(HttpRequest request) async {
+    var result = await _fetch(null);
+    while (!result.isPlaylist &&
+        (_isNonMedia(result, null) || result.response.statusCode >= 400)) {
+      await _captureErrorBody(result);
+      result.client.close(force: true);
+      if (!_advanceStrategy()) break;
+      result = await _fetch(null);
+    }
+    try {
+      if (!result.isPlaylist) {
+        _diagnose('上游返回非媒体数据（$_lastHost）· $_shape$_errorBodySuffix');
+        final response = request.response;
+        response.statusCode = HttpStatus.badGateway;
+        response.headers.contentType = ContentType.text;
+        response.write('DTV 中转：${MediaServerProxy.lastDiagnostic}');
+        return;
+      }
+      await _servePlaylist(request, result);
+    } finally {
+      result.client.close(force: true);
+    }
+  }
+
+  Future<void> _servePlaylist(HttpRequest request, _FetchResult result) async {
+    _isHls = true;
+    final text = utf8.decode(result.bufferedBody!, allowMalformed: true);
+    final rewritten = _rewritePlaylist(text, result.finalUri);
+    final bytes = utf8.encode(rewritten);
+    final response = request.response;
+    response.statusCode = HttpStatus.ok;
+    response.headers.set(
+      HttpHeaders.contentTypeHeader,
+      'application/vnd.apple.mpegurl',
+    );
+    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    response.headers.removeAll(HttpHeaders.contentRangeHeader);
+    response.contentLength = bytes.length;
+    if (request.method != 'HEAD') response.add(bytes);
+  }
+
+  /// Rewrite every URI in a playlist (variant/audio rendition
+  /// lines, segment lines, and URI="…" attributes on
+  /// EXT-X-MEDIA/KEY/MAP/I-FRAME-STREAM-INF/PART/…) to a relay
+  /// sub-resource, resolved against the playlist's final URL
+  /// with its signed query preserved untouched.
+  String _rewritePlaylist(String text, Uri base) {
+    String register(String uri) {
+      if (uri.isEmpty || uri.startsWith('data:')) return uri;
+      final resolved = base.resolve(uri);
+      final key = resolved.toString();
+      var id = _resourceIds[key];
+      if (id == null) {
+        id = '${_resourceSeq++}';
+        _resourceIds[key] = id;
+        _resources[id] = resolved;
+        // A long film registers hundreds of segments up front;
+        // keep far more than one playlist needs, evict oldest.
+        while (_resources.length > 32768) {
+          final oldest = _resources.keys.first;
+          _resourceIds.remove(_resources.remove(oldest).toString());
+        }
+      }
+      final name = resolved.pathSegments.where((e) => e.isNotEmpty).lastOrNull;
+      return '/$token/hls/$id/${Uri.encodeComponent(name ?? 'resource')}';
+    }
+
+    final uriAttr = RegExp(r'URI="([^"]*)"');
+    return text
+        .split('\n')
+        .map((line) {
+          final trimmed = line.trim();
+          if (trimmed.isEmpty) return line;
+          if (trimmed.startsWith('#')) {
+            return line.replaceAllMapped(
+              uriAttr,
+              (m) => 'URI="${register(m.group(1)!)}"',
+            );
+          }
+          return register(trimmed);
+        })
+        .join('\n');
+  }
+
+  /// Serve one playlist sub-resource (variant playlist, audio
+  /// rendition, segment, key, init map): fetched with the
+  /// session's learned header strategy, redirects followed,
+  /// signed query untouched. Nested playlists are rewritten
+  /// again; segments stream through with Range honoured.
+  Future<void> relayResource(HttpRequest request, String id) async {
+    final target = _resources[id];
+    final response = request.response;
+    if (target == null) {
+      response.statusCode = HttpStatus.notFound;
+      return;
+    }
+    final range = request.headers.value(HttpHeaders.rangeHeader);
+    var result = await _fetch(range, target: target);
+    while (!result.isPlaylist &&
+        (_isNonMedia(result, null) || result.response.statusCode >= 400)) {
+      await _captureErrorBody(result);
+      result.client.close(force: true);
+      if (!_advanceStrategy()) break;
+      result = await _fetch(range, target: target);
+    }
+    try {
+      if (result.isPlaylist) {
+        await _servePlaylist(request, result);
+        return;
+      }
+      final upstreamResponse = result.response;
+      if (_isNonMedia(result, null) || upstreamResponse.statusCode >= 400) {
+        _diagnose('上游返回非媒体数据（$_lastHost）· $_shape$_errorBodySuffix');
+        response.statusCode = upstreamResponse.statusCode >= 400
+            ? upstreamResponse.statusCode
+            : HttpStatus.badGateway;
+        response.headers.contentType = ContentType.text;
+        response.write('DTV 中转：${MediaServerProxy.lastDiagnostic}');
+        return;
+      }
+      _copyHeaders(upstreamResponse.headers, response, path: target.path);
+      final parsed = _Range.parse(range);
+      if (parsed != null && upstreamResponse.statusCode == HttpStatus.ok) {
+        // 139-style partial body or Range ignored, same
+        // normalisation as the file path.
+        final length = upstreamResponse.contentLength;
+        final wanted = parsed.end == null
+            ? null
+            : parsed.end! - (parsed.start ?? 0) + 1;
+        if (upstreamResponse.headers.value(HttpHeaders.contentRangeHeader) !=
+                null ||
+            (wanted != null && length == wanted && (parsed.start ?? 0) > 0)) {
+          response.statusCode = HttpStatus.partialContent;
+          if (length >= 0) response.contentLength = length;
+          if (request.method != 'HEAD') {
+            await response.addStream(result.bodyStream);
+          }
+          return;
+        }
+        final start = parsed.start ?? 0;
+        response.statusCode = HttpStatus.partialContent;
+        if (wanted != null) response.contentLength = wanted;
+        if (request.method != 'HEAD') {
+          await _writeSliced(response, result.bodyStream, start, parsed.end);
+        }
+        return;
+      }
+      response.statusCode = upstreamResponse.statusCode;
+      if (upstreamResponse.contentLength >= 0) {
+        response.contentLength = upstreamResponse.contentLength;
+      }
+      if (request.method != 'HEAD') {
+        await response.addStream(result.bodyStream);
+      }
+    } finally {
+      result.client.close(force: true);
     }
   }
 
@@ -759,7 +1012,7 @@ class _Session {
     }
   }
 
-  void _copyHeaders(HttpHeaders from, HttpResponse response) {
+  void _copyHeaders(HttpHeaders from, HttpResponse response, {String? path}) {
     for (final name in const [
       HttpHeaders.contentTypeHeader,
       HttpHeaders.contentRangeHeader,
@@ -781,7 +1034,7 @@ class _Session {
     // the file, so it is what the player should be told).
     final upstreamType =
         from.value(HttpHeaders.contentTypeHeader)?.toLowerCase() ?? '';
-    final mime = _mimeForExtension(upstream.path);
+    final mime = _mimeForExtension(path ?? upstream.path);
     if (mime != null &&
         (upstreamType.isEmpty ||
             upstreamType.contains('octet-stream') ||
@@ -809,6 +1062,8 @@ class _Session {
       'flac': 'audio/flac',
       'm4a': 'audio/mp4',
       'aac': 'audio/aac',
+      'm4s': 'video/iso.segment',
+      'm3u8': 'application/vnd.apple.mpegurl',
       'ogg': 'audio/ogg',
       'wav': 'audio/wav',
     }[ext];
@@ -859,9 +1114,7 @@ class _Session {
   /// GET [upstream] following redirects manually. Authorization is
   /// only sent while the host is still the WebDAV host; cookies
   /// are kept per host across hops.
-  Future<({HttpClient client, HttpClientResponse response})> _fetch(
-    String? range,
-  ) async {
+  Future<_FetchResult> _fetch(String? range, {Uri? target}) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
       ..idleTimeout = const Duration(seconds: 30)
@@ -870,7 +1123,7 @@ class _Session {
       // video bytes do not compress anyway.
       ..autoUncompress = false;
     try {
-      var uri = upstream;
+      var uri = target ?? upstream;
       final cookies = <String, List<Cookie>>{};
       for (var hop = 0; hop <= 10; hop++) {
         final request = await client.getUrl(uri);
@@ -926,7 +1179,36 @@ class _Session {
           uri = uri.resolve(location);
           continue;
         }
-        return (client: client, response: response);
+        // Small text answer: read it whole so an HLS playlist
+        // (139 serves its master playlist as text/plain) is
+        // recognised instead of rejected as an error page, and
+        // an error page body is on hand for the diagnostic.
+        List<int>? buffered;
+        var isPlaylist = false;
+        final mime = response.headers.contentType?.mimeType.toLowerCase() ?? '';
+        if (response.statusCode == HttpStatus.ok &&
+            response.headers.value(HttpHeaders.contentRangeHeader) == null &&
+            response.contentLength > 0 &&
+            response.contentLength <= 2 * 1024 * 1024 &&
+            (mime.startsWith('text/') ||
+                mime.contains('mpegurl') ||
+                mime == 'application/json')) {
+          buffered = await response
+              .fold<List<int>>([], (all, c) => all..addAll(c))
+              .timeout(const Duration(seconds: 20));
+          final head = utf8
+              .decode(buffered.take(64).toList(), allowMalformed: true)
+              .replaceFirst('\uFEFF', '')
+              .trimLeft();
+          isPlaylist = head.startsWith('#EXTM3U');
+        }
+        return _FetchResult(
+          client: client,
+          response: response,
+          finalUri: uri,
+          bufferedBody: buffered,
+          isPlaylist: isPlaylist,
+        );
       }
       throw const HttpException('重定向次数过多');
     } catch (_) {
@@ -1013,6 +1295,27 @@ class _Session {
   }
 }
 
+/// One upstream fetch: final-hop URI (playlist URIs resolve
+/// against it), plus the body buffered whole when it was a
+/// small text answer worth inspecting for #EXTM3U.
+class _FetchResult {
+  const _FetchResult({
+    required this.client,
+    required this.response,
+    required this.finalUri,
+    this.bufferedBody,
+    this.isPlaylist = false,
+  });
+  final HttpClient client;
+  final HttpClientResponse response;
+  final Uri finalUri;
+  final List<int>? bufferedBody;
+  final bool isPlaylist;
+
+  Stream<List<int>> get bodyStream =>
+      bufferedBody != null ? Stream.value(bufferedBody!) : response;
+}
+
 /// One opened segment request: either a partial body stream to
 /// relay, or the untouched full-body response when the upstream
 /// ignores Range.
@@ -1023,12 +1326,16 @@ class _OpenedSegment {
     this.stream,
     this.client,
     this.fullBody,
+    this.playlist,
   });
   final HttpHeaders headers;
   final int? total;
   final Stream<List<int>>? stream;
   final HttpClient? client;
-  final ({HttpClient client, HttpClientResponse response})? fullBody;
+  final _FetchResult? fullBody;
+
+  /// Upstream answered an HLS playlist instead of file bytes.
+  final _FetchResult? playlist;
 }
 
 /// Downloads one segment in the background and hands its chunks
@@ -1113,7 +1420,11 @@ class _SegmentFeed {
             // Range ignored mid-file: slice this segment out of
             // the full body instead of failing the relay.
             _client = opened.fullBody!.client;
-            stream = _sliced(opened.fullBody!.response, start + received, end);
+            stream = _sliced(
+              opened.fullBody!.bodyStream,
+              start + received,
+              end,
+            );
           } else {
             _client = opened.client;
             stream = opened.stream!;
