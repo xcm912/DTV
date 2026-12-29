@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/site.dart';
+import 'horizontal_mouse_scroll.dart';
 import 'remote_action.dart';
 
 class PlaybackLinePicker extends StatelessWidget {
@@ -18,7 +19,9 @@ class PlaybackLinePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return SingleChildScrollView(
+    return HorizontalMouseScroll(
+      builder: (context, controller) => SingleChildScrollView(
+      controller: controller,
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
@@ -64,6 +67,7 @@ class PlaybackLinePicker extends StatelessWidget {
               ),
             ),
         ],
+      ),
       ),
     );
   }

@@ -63,8 +63,10 @@ Map<String, String> mpvPlaybackProperties({
     'framedrop': 'vo',
     'hr-seek': 'yes',
     'hr-seek-framedrop': 'yes',
-    // Software-decode fallback threading (Hi10P / unsupported profiles).
-    'vd-lavc-threads': '4',
+    // Software-decode fallback threading (Hi10P / unsupported profiles);
+    // 4K software decode needs the wider thread pool Arcane's tuned
+    // mpv.conf hints at, smaller sources start faster with 4.
+    'vd-lavc-threads': uhd ? '8' : '4',
     // Network sources: give slow CDNs time before declaring failure.
     'network-timeout': '30',
     // Subtitles: Chinese-first track preference, legacy GBK subtitle files,
@@ -104,9 +106,25 @@ Map<String, String> mpvPlaybackProperties({
           '${(isWindows ? (uhd ? 128 : 64) : 32) * 1024 * 1024}',
       'cache': 'yes',
       'cache-pause': 'yes',
-      'cache-pause-wait': '1',
+      // Wait for a fuller cushion before resuming a stalled 4K
+      // stream: resuming on 1s of cache just stalls again and
+      // the audio clock runs ahead of the dropped video.
+      'cache-pause-wait': uhd ? '3' : '1',
       'cache-secs': '60',
       'demuxer-readahead-secs': '30',
+      // A deeper audio queue rides out network jitter without
+      // the audio/video drift a starved 0.2s default produces.
+      'audio-buffer': '0.5',
+    } else ...{
+      // Explicit live values: the backends now apply the VOD
+      // cache set at player creation (before loadfile, so the
+      // first buffering already uses it), and the widget retunes
+      // live streams here to shed the pause-wait latency.
+      'cache-pause': 'no',
+      'cache-secs': '10',
+      'demuxer-readahead-secs': '5',
+      'demuxer-max-bytes': '${64 * 1024 * 1024}',
+      'demuxer-max-back-bytes': '${16 * 1024 * 1024}',
     },
   };
 }
@@ -151,7 +169,8 @@ Future<void> tuneMpvPlayback(Player player, {required bool isLive}) async {
         .where((track) => track.id == state.track.video.id)
         .firstOrNull;
     final track =
-        selected ?? state.tracks.video.where((track) => track.w != null).firstOrNull;
+        selected ??
+        state.tracks.video.where((track) => track.w != null).firstOrNull;
     double fps = track?.fps ?? 0;
     if (fps <= 0) {
       try {

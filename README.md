@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.46-blue" alt="Version 1.1.46">
+  <img src="https://img.shields.io/badge/version-1.1.47-blue" alt="Version 1.1.47">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.46**：WebDAV 视频播放超时修复——播放改走本地中转代理，带鉴权请求服务器、手动跟随 302 到网盘直链、跨域丢弃鉴权头并转发 Range，115/123/139/189/百度等网盘与夸克/UC 一样可播可拖动。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.47**：WebDAV 移动云盘（139）播放修复与 4K 流畅度——中转代理规范化 Range 回答（139 返回 200 部分内容改写 206、忽略 Range 时本地切片、416 重试），大文件分段并行拉取绕单连接限速；MPV 缓存参数改为播放前生效，4K 软解线程、卡顿恢复等待与音频缓冲调优（参考 Arcane 的 mpv.conf 公开配置思路）。
 
 ---
 

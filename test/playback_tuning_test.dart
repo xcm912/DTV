@@ -12,7 +12,7 @@ void main() {
       if (name == 'framedrop') throw UnsupportedError('older libmpv');
     }, isLive: false, platform: MpvPlatform.windows);
     expect(applied, contains('demuxer-readahead-secs'));
-    expect(applied.last, 'demuxer-readahead-secs');
+    expect(applied.last, 'audio-buffer');
   });
 
   test('VOD buffers compressed packets and live playback avoids extra latency', () {
@@ -22,14 +22,18 @@ void main() {
     expect(vod['video-sync'], 'audio');
     expect(vod['framedrop'], 'vo');
     expect(live['framedrop'], 'vo');
-    expect(live, isNot(contains('cache-secs')));
-    expect(live, isNot(contains('demuxer-readahead-secs')));
+    // Live explicitly sheds the VOD cache set applied at creation.
+    expect(live['cache-pause'], 'no');
+    expect(live['cache-secs'], '10');
   });
 
   test('UHD buffer is bounded and high-fps desktop tuning leaves mobile and live alone', () {
     final uhd = mpvPlaybackProperties(isLive: false, desktop: true,
       width: 3840, height: 2160, fps: 59.94);
     expect(uhd['demuxer-max-bytes'], '${512 * 1024 * 1024}');
+    expect(uhd['vd-lavc-threads'], '8');
+    expect(uhd['cache-pause-wait'], '3');
+    expect(uhd['audio-buffer'], '0.5');
     expect(uhd['interpolation'], 'no');
     expect(uhd, isNot(contains('hwdec'))); // VideoController owns fallback.
     final movie = mpvPlaybackProperties(isLive: false, desktop: true,
@@ -55,7 +59,7 @@ void main() {
     expect(ios['scale'], 'bilinear');
     expect(ios['demuxer-max-bytes'], '${128 * 1024 * 1024}');
     final live = mpvPlaybackProperties(isLive: true, platform: MpvPlatform.windows);
-    expect(live, isNot(contains('cache-pause')));
+    expect(live['cache-pause'], 'no');
 
     var calls = 0;
     await applyMpvPlaybackProperties((_, __) async => calls++,
