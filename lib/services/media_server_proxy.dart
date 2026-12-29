@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-/// Local relay for WebDAV playback (Jason 1.1.46).
+/// Local relay for WebDAV playback (Jason 1.1.46, hardened 1.1.47).
 ///
 /// AList/OpenList WebDAV answers a file GET with a 302 to the cloud
 /// drive's signed CDN link. Quark/UC links tolerate whatever the
@@ -19,10 +19,28 @@ import 'dart:math';
 /// the player's Range forwarded so seeking works. Every relay
 /// request starts again from the WebDAV URL, so an expired signed
 /// link is re-issued instead of reused.
+///
+/// 1.1.47: China Mobile (139) still would not play and 4K files
+/// stalled. 139's CDN is a known non-conformant Range server: it
+/// honours the Range header and returns the partial body, but
+/// with status 200 instead of 206 (AlistGo/alist#4934), so the
+/// player believed it had the stream from byte 0 and broke. The
+/// relay now normalises every Range answer to a real 206 —
+/// rewriting the 139-style 200+Content-Range, slicing a full-body
+/// 200 itself when a drive ignores Range, and retrying without
+/// Range on 416. Large reads are fetched in parallel segments
+/// (each re-resolving the signed link) so a per-connection drive
+/// throttle does not cap 4K bitrates at one connection's speed.
 class MediaServerProxy {
   static Future<HttpServer>? _server;
   static final _sessions = <String, _Session>{};
   static final _random = Random.secure();
+
+  /// Segment size / concurrency for parallel upstream reads.
+  /// Public so tests can shrink the segment to exercise the path
+  /// with a small payload.
+  static int segmentBytes = 8 * 1024 * 1024;
+  static int segmentConcurrency = 4;
 
   /// Register [upstream] with its [headers] (WebDAV auth/UA) and
   /// return the loopback URL the player should open. The original
@@ -80,6 +98,32 @@ class MediaServerProxy {
   }
 }
 
+/// A parsed single Range: `bytes=start-end`, `bytes=start-` or
+/// the suffix form `bytes=-N`.
+class _Range {
+  const _Range({this.start, this.end, this.suffix});
+  final int? start;
+  final int? end;
+  final int? suffix;
+
+  static _Range? parse(String? header) {
+    if (header == null) return null;
+    final match = RegExp(r'bytes=(\d*)-(\d*)').firstMatch(header.trim());
+    if (match == null) return null;
+    final first = match.group(1)!;
+    final second = match.group(2)!;
+    if (first.isEmpty && second.isEmpty) return null;
+    if (first.isEmpty) return _Range(suffix: int.parse(second));
+    return _Range(
+      start: int.parse(first),
+      end: second.isEmpty ? null : int.parse(second),
+    );
+  }
+
+  String get header =>
+      suffix != null ? 'bytes=-$suffix' : 'bytes=$start-${end ?? ''}';
+}
+
 class _Session {
   _Session(this.upstream, this.headers);
   final Uri upstream;
@@ -93,39 +137,122 @@ class _Session {
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
   Future<void> relay(HttpRequest request) async {
-    final range = request.headers.value(HttpHeaders.rangeHeader);
-    final headOnly = request.method == 'HEAD';
+    final range = _Range.parse(request.headers.value(HttpHeaders.rangeHeader));
+    if (request.method == 'HEAD') {
+      await _relayHead(request);
+      return;
+    }
+    // Resolve a suffix range to an absolute start when the total
+    // length is knowable; players use it for tail metadata (mkv
+    // cues) and some drive CDNs mishandle the suffix form.
+    var start = range?.start ?? 0;
+    int? endCap = range?.end;
+    if (range?.suffix != null) {
+      final total = await _probeTotal();
+      if (total == null) {
+        await _relaySingle(request, range);
+        return;
+      }
+      start = max(0, total - range!.suffix!);
+      endCap = total - 1;
+    }
+    final wanted = endCap == null ? null : endCap - start + 1;
+    if (wanted != null && wanted <= MediaServerProxy.segmentBytes) {
+      await _relaySingle(request, _Range(start: start, end: endCap));
+      return;
+    }
+    await _relaySegmented(request, start, endCap, ranged: range != null);
+  }
+
+  Future<void> _relayHead(HttpRequest request) async {
     // Some drive CDNs reject HEAD; probe with a 1-byte ranged GET
     // and answer with the total length instead.
-    final upstreamRange = range ?? (headOnly ? 'bytes=0-0' : null);
-    final result = await _fetch(upstreamRange);
+    var result = await _fetch('bytes=0-0');
+    if (result.response.statusCode >= 400) {
+      result.client.close(force: true);
+      result = await _fetch(null);
+    }
     final upstreamResponse = result.response;
     final response = request.response;
     try {
-      response.statusCode = upstreamResponse.statusCode;
-      for (final name in const [
-        HttpHeaders.contentTypeHeader,
-        HttpHeaders.contentRangeHeader,
-        HttpHeaders.acceptRangesHeader,
-        HttpHeaders.etagHeader,
-        HttpHeaders.lastModifiedHeader,
-      ]) {
-        final value = upstreamResponse.headers.value(name);
-        if (value != null) response.headers.set(name, value);
-      }
-      response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-      response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+      _copyHeaders(upstreamResponse.headers, response);
       final total = _totalLength(upstreamResponse);
-      if (headOnly) {
-        if (total != null) {
-          response.statusCode = HttpStatus.ok;
-          response.headers.removeAll(HttpHeaders.contentRangeHeader);
-          response.contentLength = total;
-        } else if (upstreamResponse.contentLength >= 0) {
+      if (total != null && upstreamResponse.statusCode < 400) {
+        response.statusCode = HttpStatus.ok;
+        response.headers.removeAll(HttpHeaders.contentRangeHeader);
+        response.contentLength = total;
+      } else {
+        response.statusCode = upstreamResponse.statusCode;
+        if (upstreamResponse.contentLength >= 0) {
           response.contentLength = upstreamResponse.contentLength;
         }
+      }
+    } finally {
+      result.client.close(force: true);
+    }
+  }
+
+  Future<int?> _probeTotal() async {
+    try {
+      final result = await _fetch('bytes=0-0');
+      try {
+        return _totalLength(result.response);
+      } finally {
+        result.client.close(force: true);
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// One upstream request, with the answer normalised so the
+  /// player always sees a standards-shaped Range reply.
+  Future<void> _relaySingle(HttpRequest request, _Range? range) async {
+    var result = await _fetch(range?.header);
+    var upstreamResponse = result.response;
+    if (range != null &&
+        upstreamResponse.statusCode ==
+            HttpStatus.requestedRangeNotSatisfiable) {
+      // Drive rejects the Range form; fetch the whole file and
+      // slice it here instead of failing playback.
+      result.client.close(force: true);
+      result = await _fetch(null);
+      upstreamResponse = result.response;
+    }
+    final response = request.response;
+    try {
+      _copyHeaders(upstreamResponse.headers, response);
+      final contentRange = _parseContentRange(
+        upstreamResponse.headers.value(HttpHeaders.contentRangeHeader),
+      );
+      final total = _totalLength(upstreamResponse);
+      if (range != null && upstreamResponse.statusCode == HttpStatus.ok) {
+        if (contentRange != null) {
+          // 139-style: partial body, wrong status. Rewrite to 206.
+          response.statusCode = HttpStatus.partialContent;
+          if (upstreamResponse.contentLength >= 0) {
+            response.contentLength = upstreamResponse.contentLength;
+          }
+          await response.addStream(upstreamResponse);
+          return;
+        }
+        // Range ignored: full body. Slice the requested window.
+        final start = range.suffix != null
+            ? (total == null ? 0 : max(0, total - range.suffix!))
+            : (range.start ?? 0);
+        final end = range.end ?? (total == null ? null : total - 1);
+        response.statusCode = HttpStatus.partialContent;
+        if (total != null && end != null) {
+          response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $start-$end/$total',
+          );
+          response.contentLength = end - start + 1;
+        }
+        await _writeSliced(response, upstreamResponse, start, end);
         return;
       }
+      response.statusCode = upstreamResponse.statusCode;
       if (upstreamResponse.contentLength >= 0) {
         response.contentLength = upstreamResponse.contentLength;
       }
@@ -135,12 +262,255 @@ class _Session {
     }
   }
 
+  /// Large/open-ended read: fetch [segmentBytes] windows with a
+  /// few connections in flight and write them in order. Each
+  /// segment re-resolves the signed link from the WebDAV URL, so
+  /// an expiring link or a dropped connection only costs one
+  /// segment retry, and per-connection drive throttles (the 4K
+  /// stall) are spread across connections.
+  Future<void> _relaySegmented(
+    HttpRequest request,
+    int start,
+    int? endCap, {
+    required bool ranged,
+  }) async {
+    final segment = MediaServerProxy.segmentBytes;
+    var firstEnd = endCap == null
+        ? start + segment - 1
+        : min(endCap, start + segment - 1);
+    ({List<int> bytes, int? total, HttpHeaders headers,
+        ({HttpClient client, HttpClientResponse response})? fullBody}) first;
+    try {
+      first = await _fetchSegment(start, firstEnd);
+    } catch (_) {
+      // Some CDNs 416 a segment whose end runs past EOF instead
+      // of clamping it. Probe the total and retry clamped.
+      final total = await _probeTotal();
+      if (total == null || total <= start) rethrow;
+      endCap = total - 1;
+      firstEnd = min(endCap, start + segment - 1);
+      first = await _fetchSegment(start, firstEnd);
+    }
+    final response = request.response;
+    if (first.fullBody != null) {
+      // Upstream ignores Range: stream-slice the full body.
+      final result = first.fullBody!;
+      try {
+        _copyHeaders(result.response.headers, response);
+        final total = _totalLength(result.response);
+        final end = endCap ?? (total == null ? null : total - 1);
+        if (ranged) {
+          response.statusCode = HttpStatus.partialContent;
+          if (total != null && end != null) {
+            response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $start-$end/$total',
+            );
+            response.contentLength = end - start + 1;
+          }
+        } else {
+          response.statusCode = HttpStatus.ok;
+          if (result.response.contentLength >= 0) {
+            response.contentLength = result.response.contentLength;
+          }
+        }
+        await _writeSliced(response, result.response, start, end);
+      } finally {
+        result.client.close(force: true);
+      }
+      return;
+    }
+    final total = first.total;
+    final lastByte = endCap ?? (total == null ? null : total - 1);
+    _copyHeaders(first.headers, response);
+    response.statusCode = ranged ? HttpStatus.partialContent : HttpStatus.ok;
+    if (ranged && lastByte != null) {
+      response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes $start-$lastByte/${total ?? '*'}',
+      );
+    }
+    if (lastByte != null) response.contentLength = lastByte - start + 1;
+
+    final pending = <int, Future<List<int>>>{};
+    var nextFetch = start + segment;
+    var writeAt = start;
+    try {
+      response.add(first.bytes);
+      await response.flush();
+      writeAt += first.bytes.length;
+      while (first.bytes.length >= segment &&
+          (lastByte == null || writeAt <= lastByte)) {
+        while (pending.length < MediaServerProxy.segmentConcurrency &&
+            (lastByte == null || nextFetch <= lastByte)) {
+          final segStart = nextFetch;
+          final segEnd = lastByte == null
+              ? segStart + segment - 1
+              : min(lastByte, segStart + segment - 1);
+          pending[segStart] = _segmentBytes(segStart, segEnd);
+          nextFetch = segEnd + 1;
+          if (lastByte == null) break; // unknown EOF: one at a time
+        }
+        final future = pending.remove(writeAt);
+        if (future == null) break;
+        final bytes = await future;
+        if (bytes.isEmpty) break;
+        response.add(bytes);
+        await response.flush();
+        writeAt += bytes.length;
+        if (bytes.length < segment) break; // short read: EOF
+      }
+    } catch (_) {
+      // Player went away (seek/close) or a segment failed after
+      // retry: stop launching work; pending futures settle alone.
+      for (final future in pending.values) {
+        unawaited(future.catchError((Object _) => <int>[]));
+      }
+      rethrow;
+    } finally {
+      for (final future in pending.values) {
+        unawaited(future.catchError((Object _) => <int>[]));
+      }
+    }
+  }
+
+  /// Fetch one segment's bytes, retrying once on a fresh signed
+  /// link. Returns the bytes plus, for the first segment, either
+  /// the total length or the untouched full-body response when
+  /// the upstream ignores Range.
+  Future<
+    ({
+      List<int> bytes,
+      int? total,
+      HttpHeaders headers,
+      ({HttpClient client, HttpClientResponse response})? fullBody,
+    })
+  >
+  _fetchSegment(int start, int end) async {
+    final result = await _fetch('bytes=$start-$end');
+    final upstreamResponse = result.response;
+    final contentRange = _parseContentRange(
+      upstreamResponse.headers.value(HttpHeaders.contentRangeHeader),
+    );
+    final partial =
+        upstreamResponse.statusCode == HttpStatus.partialContent ||
+        (upstreamResponse.statusCode == HttpStatus.ok && contentRange != null);
+    if (!partial) {
+      if (upstreamResponse.statusCode == HttpStatus.ok && start == 0) {
+        return (
+          bytes: const <int>[],
+          total: _totalLength(upstreamResponse),
+          headers: upstreamResponse.headers,
+          fullBody: result,
+        );
+      }
+      if (upstreamResponse.statusCode == HttpStatus.ok) {
+        // Range ignored mid-file: hand the full body back for
+        // slicing rather than buffering a whole 4K file.
+        return (
+          bytes: const <int>[],
+          total: _totalLength(upstreamResponse),
+          headers: upstreamResponse.headers,
+          fullBody: result,
+        );
+      }
+      final status = upstreamResponse.statusCode;
+      result.client.close(force: true);
+      throw HttpException('上游返回 $status');
+    }
+    try {
+      final bytes = await upstreamResponse.fold<List<int>>(
+        [],
+        (all, chunk) => all..addAll(chunk),
+      );
+      return (
+        bytes: bytes,
+        total: _totalLength(upstreamResponse),
+        headers: upstreamResponse.headers,
+        fullBody: null,
+      );
+    } finally {
+      result.client.close(force: true);
+    }
+  }
+
+  Future<List<int>> _segmentBytes(int start, int end) async {
+    try {
+      final segment = await _fetchSegment(start, end);
+      if (segment.fullBody != null) {
+        segment.fullBody!.client.close(force: true);
+        throw const HttpException('上游忽略 Range');
+      }
+      return segment.bytes;
+    } catch (_) {
+      // One retry on a freshly resolved signed link.
+      final segment = await _fetchSegment(start, end);
+      if (segment.fullBody != null) {
+        segment.fullBody!.client.close(force: true);
+        throw const HttpException('上游忽略 Range');
+      }
+      return segment.bytes;
+    }
+  }
+
+  Future<void> _writeSliced(
+    HttpResponse response,
+    Stream<List<int>> body,
+    int start,
+    int? end,
+  ) async {
+    var skipped = 0;
+    var written = 0;
+    final take = end == null ? null : end - start + 1;
+    await for (final chunk in body) {
+      var data = chunk;
+      if (skipped < start) {
+        final skip = min(start - skipped, data.length);
+        skipped += skip;
+        data = data.sublist(skip);
+      }
+      if (data.isEmpty) continue;
+      if (take != null && written + data.length > take) {
+        data = data.sublist(0, take - written);
+      }
+      if (data.isEmpty) break;
+      response.add(data);
+      written += data.length;
+      if (take != null && written >= take) break;
+    }
+  }
+
+  void _copyHeaders(HttpHeaders from, HttpResponse response) {
+    for (final name in const [
+      HttpHeaders.contentTypeHeader,
+      HttpHeaders.contentRangeHeader,
+      HttpHeaders.acceptRangesHeader,
+      HttpHeaders.etagHeader,
+      HttpHeaders.lastModifiedHeader,
+    ]) {
+      final value = from.value(name);
+      if (value != null) response.headers.set(name, value);
+    }
+    response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+  }
+
+  ({int start, int end, int? total})? _parseContentRange(String? header) {
+    if (header == null) return null;
+    final match = RegExp(r'bytes\s+(\d+)-(\d+)/(\d+|\*)').firstMatch(header);
+    if (match == null) return null;
+    return (
+      start: int.parse(match.group(1)!),
+      end: int.parse(match.group(2)!),
+      total: match.group(3) == '*' ? null : int.parse(match.group(3)!),
+    );
+  }
+
   int? _totalLength(HttpClientResponse response) {
-    final contentRange = response.headers.value(HttpHeaders.contentRangeHeader);
-    final match = contentRange == null
-        ? null
-        : RegExp(r'/(\d+)\s*$').firstMatch(contentRange);
-    if (match != null) return int.tryParse(match.group(1)!);
+    final contentRange = _parseContentRange(
+      response.headers.value(HttpHeaders.contentRangeHeader),
+    );
+    if (contentRange?.total != null) return contentRange!.total;
     return response.contentLength >= 0 ? response.contentLength : null;
   }
 
@@ -152,7 +522,11 @@ class _Session {
   ) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
-      ..idleTimeout = const Duration(seconds: 30);
+      ..idleTimeout = const Duration(seconds: 30)
+      // Never let Dart negotiate gzip: a decompressed body no
+      // longer matches the upstream Content-Length we relay, and
+      // video bytes do not compress anyway.
+      ..autoUncompress = false;
     try {
       var uri = upstream;
       final cookies = <String, List<Cookie>>{};
@@ -167,6 +541,7 @@ class _Session {
         if (request.headers.value(HttpHeaders.userAgentHeader) == null) {
           request.headers.set(HttpHeaders.userAgentHeader, _desktopUa);
         }
+        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
         if (!sameHost) _applyDriveHeaders(request, uri);
         final jar = cookies[uri.host];
         if (jar != null && jar.isNotEmpty) {
@@ -215,8 +590,13 @@ class _Session {
       referer = 'https://115.com/';
     } else if (host.endsWith('.189.cn')) {
       referer = 'https://cloud.189.cn/';
-    } else if (host.endsWith('.139.com')) {
+    } else if (host.endsWith('.139.com') ||
+        host.contains('caiyun') ||
+        host.endsWith('.10086.cn')) {
+      // China Mobile download hosts are not all under 139.com
+      // (caiyun / 10086.cn CDN names appear too).
       referer = 'https://yun.139.com/';
+      request.headers.set('Origin', 'https://yun.139.com');
     } else if (host.endsWith('.baidu.com') || host.contains('baidupcs')) {
       referer = 'https://pan.baidu.com/';
       // Baidu PCS links are issued for the netdisk client UA and
