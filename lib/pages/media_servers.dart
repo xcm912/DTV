@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
@@ -392,37 +394,78 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
 
   void _retry() => setState(() => _future = _client.list(widget.url));
 
-  Future<void> _play(DavEntry entry) async {
-    // Relay through the local proxy: AList answers with a 302 to
-    // the drive CDN, and most drives (115/123/139/189/Baidu)
-    // reject the player carrying WebDAV auth across that redirect.
-    // The proxy follows it correctly and forwards Range for
-    // seeking; direct playback stays as the fallback.
-    String url = entry.href;
-    var headers = _client.authHeaders;
+  /// Relay URL for [entry]; direct URL + auth as fallback.
+  Future<({Uri url, Map<String, String> headers})> _relay(
+    DavEntry entry,
+  ) async {
     try {
-      url = (await MediaServerProxy.open(
+      final url = await MediaServerProxy.open(
         Uri.parse(entry.href),
         _client.authHeaders,
-      )).toString();
-      headers = const {};
+        knownLength: entry.size,
+      );
+      return (url: url, headers: const <String, String>{});
     } catch (_) {
-      // Keep the direct URL + auth headers.
+      return (url: Uri.parse(entry.href), headers: _client.authHeaders);
     }
+  }
+
+  Future<void> _play(DavEntry entry, List<DavEntry> entries) async {
+    // Relay through the local proxy: AList answers with a 302 to
+    // the drive CDN, and most drives reject the player carrying
+    // WebDAV auth across that redirect. The proxy follows it
+    // correctly and forwards Range for seeking.
+    if (entry.kind == DavKind.audio) {
+      // Same-folder music plays as a playlist: previous/next,
+      // auto-advance, tap a track in the 播放列表 sheet, loop
+      // toggle in the player page.
+      final tracks = entries.where((e) => e.kind == DavKind.audio).toList();
+      final initial = tracks.indexWhere((e) => e.href == entry.href);
+      final first = await _relay(entry);
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PlayPage(
+            videoUrl: first.url.toString(),
+            title: '音乐',
+            isLive: false,
+            httpHeaders: first.headers,
+            episodeTitles: [for (final t in tracks) t.name],
+            initialEpisode: initial < 0 ? 0 : initial,
+            playlistLabel: '播放列表',
+            loopPlaylist: true,
+            resolveEpisode: (index) async {
+              final relay = await _relay(tracks[index]);
+              return (url: relay.url, headers: relay.headers);
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    final relay = await _relay(entry);
+    // Surface an upstream refusal (139-style) as a readable
+    // message instead of only a player timeout.
+    final diagnostic = await MediaServerProxy.probe(relay.url);
     if (!mounted) return;
+    if (diagnostic != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(diagnostic)));
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PlayPage(
-          videoUrl: url,
+          videoUrl: relay.url.toString(),
           title: entry.name,
           isLive: false,
-          httpHeaders: headers,
+          httpHeaders: relay.headers,
         ),
       ),
     );
   }
 
-  void _open(DavEntry entry) {
+  void _open(DavEntry entry, List<DavEntry> entries) {
     switch (entry.kind) {
       case DavKind.directory:
         Navigator.of(context).push(
@@ -436,21 +479,18 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
         );
       case DavKind.video:
       case DavKind.audio:
-        _play(entry);
+        _play(entry, entries);
       case DavKind.image:
+        // Same-folder photos browse continuously: swipe, arrow
+        // keys / TV remote, mouse wheel, on-screen buttons.
+        final images = entries.where((e) => e.kind == DavKind.image).toList();
+        final initial = images.indexWhere((e) => e.href == entry.href);
         Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (_) => Scaffold(
-              appBar: AppBar(title: Text(entry.name)),
-              body: Center(
-                child: InteractiveViewer(
-                  child: Image.network(
-                    entry.href,
-                    headers: _client.authHeaders,
-                    errorBuilder: (_, _, _) => const Text('图片加载失败，请检查网络后重试'),
-                  ),
-                ),
-              ),
+            builder: (_) => DavPhotoViewerPage(
+              images: images,
+              initialIndex: initial < 0 ? 0 : initial,
+              headers: _client.authHeaders,
             ),
           ),
         );
@@ -505,12 +545,169 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
                   trailing: entry.isDirectory
                       ? const Icon(LucideIcons.chevronRight)
                       : null,
-                  onTap: () => _open(entry),
+                  onTap: () => _open(entry, entries),
                 ),
               );
             },
           );
         },
+      ),
+    );
+  }
+}
+
+/// Full-screen photo viewer over one folder's images: previous /
+/// next without leaving the page (Jason 1.1.49). Touch swipe,
+/// Windows arrow keys + mouse wheel + buttons, TV remote arrows.
+class DavPhotoViewerPage extends StatefulWidget {
+  const DavPhotoViewerPage({
+    super.key,
+    required this.images,
+    required this.initialIndex,
+    required this.headers,
+  });
+  final List<DavEntry> images;
+  final int initialIndex;
+  final Map<String, String> headers;
+  @override
+  State<DavPhotoViewerPage> createState() => _DavPhotoViewerPageState();
+}
+
+class _DavPhotoViewerPageState extends State<DavPhotoViewerPage> {
+  late final _controller = PageController(initialPage: widget.initialIndex);
+  late int _index = widget.initialIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _precache(_index));
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _precache(int index) {
+    for (final i in [index - 1, index + 1]) {
+      if (i >= 0 && i < widget.images.length && mounted) {
+        precacheImage(
+          NetworkImage(widget.images[i].href, headers: widget.headers),
+          context,
+        ).catchError((Object _) {});
+      }
+    }
+  }
+
+  void _go(int delta) {
+    final next = (_index + delta).clamp(0, widget.images.length - 1);
+    if (next == _index) return;
+    _controller.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+      _go(1);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+      _go(-1);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.images[_index];
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(entry.name, overflow: TextOverflow.ellipsis),
+        actions: [
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Text(
+                '${_index + 1} / ${widget.images.length}',
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: Focus(
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: Listener(
+          onPointerSignal: (signal) {
+            if (signal is PointerScrollEvent) {
+              if (signal.scrollDelta.dy > 0) _go(1);
+              if (signal.scrollDelta.dy < 0) _go(-1);
+            }
+          },
+          child: Stack(
+            children: [
+              PageView.builder(
+                controller: _controller,
+                itemCount: widget.images.length,
+                onPageChanged: (index) {
+                  setState(() => _index = index);
+                  _precache(index);
+                },
+                itemBuilder: (_, index) => InteractiveViewer(
+                  child: Center(
+                    child: Image.network(
+                      widget.images[index].href,
+                      headers: widget.headers,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => const Text(
+                        '图片加载失败，请检查网络后重试',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (_index > 0)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: IconButton(
+                    icon: const Icon(
+                      LucideIcons.chevronLeft,
+                      color: Colors.white,
+                      size: 36,
+                    ),
+                    tooltip: '上一张',
+                    onPressed: () => _go(-1),
+                  ),
+                ),
+              if (_index + 1 < widget.images.length)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    icon: const Icon(
+                      LucideIcons.chevronRight,
+                      color: Colors.white,
+                      size: 36,
+                    ),
+                    tooltip: '下一张',
+                    onPressed: () => _go(1),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
