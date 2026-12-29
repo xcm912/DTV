@@ -18,6 +18,7 @@ Jason 真机反馈：Win 版打开使用几分钟后，桌面左侧约三分之�
 - **残留样式清理**：窗口恢复可见可点后，若还残留插件或旧版留下的穿透样式，定时器/恢复消息时摘掉，避免空白又挡点击。
 - **恢复强重绘**：恢复/显示时整窗 `RedrawWindow(RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW)` 加 Flutter `ForceRedraw`，不以透明矩形回来；不透明擦除背景保留。
 - 鼠标捕获释放守卫（拖动/菜单后捕获残留）保持不变。
+- 打包链接修复：首次打包（#106）Windows 原生守卫测试工程单独编译守卫源文件时缺 `dwmapi.lib` 链接（`DwmGetWindowAttribute` 未解析，主程序 CMake 已链），守卫源文件加 MSVC `#pragma comment(lib, "dwmapi.lib")`、测试工程 CMake 显式链 dwmapi，版本号不变。
 
 ## 平台影响
 

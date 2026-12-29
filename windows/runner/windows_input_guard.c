@@ -2,6 +2,13 @@
 
 #include <dwmapi.h>
 
+#if defined(_MSC_VER)
+/* DwmGetWindowAttribute lives in dwmapi.lib. The runner CMake links it, but
+   the standalone Windows input test project compiles this file on its own;
+   the pragma makes every MSVC consumer link it without build changes. */
+#pragma comment(lib, "dwmapi.lib")
+#endif
+
 #ifndef DWMWA_CLOAKED
 #define DWMWA_CLOAKED 14
 #endif
