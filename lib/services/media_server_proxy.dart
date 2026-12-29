@@ -53,6 +53,17 @@ class MediaServerProxy {
   /// instead of a bare player timeout.
   static String? lastDiagnostic;
 
+  /// Shape of the most recent upstream answer (status, host,
+  /// Content-Range presence, length, requested Range). Shown on
+  /// the player failure page for relay URLs: Jason's a139 failed
+  /// with only 「视频连接超时」 and no diagnostic (1.1.50), because
+  /// the one-byte probe had passed and the failure came later.
+  static String? lastUpstreamShape;
+
+  /// Test hooks: shrink the 139 first chunk / stall timeout.
+  static int firstChunk139Bytes = 256 * 1024;
+  static Duration upstreamStallTimeout = const Duration(seconds: 20);
+
   /// Register [upstream] with its [headers] (WebDAV auth/UA) and
   /// return the loopback URL the player should open. The original
   /// file name is kept as the last path segment so format
@@ -69,6 +80,8 @@ class MediaServerProxy {
     while (_sessions.length >= 16) {
       _sessions.remove(_sessions.keys.first);
     }
+    lastDiagnostic = null;
+    lastUpstreamShape = null;
     final token = base64UrlEncode(
       List.generate(24, (_) => _random.nextInt(256)),
     ).replaceAll('=', '');
@@ -85,15 +98,31 @@ class MediaServerProxy {
     final session = parts.isEmpty ? null : _sessions[parts.first];
     if (session == null) return null;
     try {
-      final result = await session._fetch('bytes=0-0');
+      final result = await session
+          ._fetch('bytes=0-0')
+          .timeout(const Duration(seconds: 20));
       final status = result.response.statusCode;
+      final type =
+          result.response.headers.contentType?.mimeType.toLowerCase() ?? '';
+      final length = result.response.contentLength;
       result.client.close(force: true);
       if (status >= 400) {
-        return session._diagnose('上游返回 $status（${session._lastHost}）');
+        return session._diagnose(
+          '上游返回 $status（${session._lastHost}）· ${session._shape}',
+        );
+      }
+      if (type == 'text/html' || length == 0) {
+        // A login/error page or empty body dressed as success:
+        // the player would only report a timeout.
+        return session._diagnose(
+          '上游返回的不是视频数据（${session._lastHost}）· ${session._shape}',
+        );
       }
       return null;
     } catch (error) {
-      return session._diagnose('上游连接失败（${session._lastHost}）：$error');
+      return session._diagnose(
+        '上游连接失败（${session._lastHost}）：$error · ${session._shape}',
+      );
     }
   }
 
@@ -129,7 +158,9 @@ class MediaServerProxy {
         );
         response.statusCode = upstreamStatus ?? HttpStatus.badGateway;
         response.headers.contentType = ContentType.text;
-        response.write('DTV 中转失败：${lastDiagnostic ?? '上游无响应'}');
+        response.write(
+          'DTV 中转失败：${lastDiagnostic ?? lastUpstreamShape ?? '上游无响应'}',
+        );
       } catch (_) {}
     } finally {
       try {
@@ -166,8 +197,38 @@ class _Range {
 }
 
 class _Session {
-  _Session(this.upstream, this.headers, {this.knownLength});
+  _Session(this.upstream, this.headers, {this.knownLength})
+    : _is139 = upstream.pathSegments.any(
+        (s) => s.toLowerCase().contains('139'),
+      );
   final Uri upstream;
+
+  /// China Mobile (139) drive, recognised from the AList mount
+  /// path (Jason's `a139`) up front and from the redirect host
+  /// (caiyun/139.com/10086.cn) once seen. 139 gets a gentler
+  /// policy (1.1.50): its signed links are short-lived and its
+  /// CDN answers Range non-conformantly, so six parallel segment
+  /// connections re-resolving the link can be refused or stall
+  /// past the player's first-byte timeout while a single
+  /// connection plays (other players use one connection).
+  bool _is139;
+
+  /// Shape of the last upstream answer, for diagnostics.
+  String _shape = '尚未请求上游';
+
+  int get _segmentSize => _is139
+      ? min(MediaServerProxy.segmentBytes, 512 * 1024)
+      : MediaServerProxy.segmentBytes;
+  int get _concurrency => _is139 ? 1 : MediaServerProxy.segmentConcurrency;
+
+  static bool _is139Host(String host) {
+    final h = host.toLowerCase();
+    return h.endsWith('.139.com') ||
+        h.contains('caiyun') ||
+        h.endsWith('.10086.cn') ||
+        h.contains('cmcc') ||
+        h.contains('chinamobile');
+  }
 
   /// File size from the WebDAV listing, when known. 139's CDN
   /// answers a Range request with 200 and only the partial
@@ -211,7 +272,7 @@ class _Session {
       endCap = total - 1;
     }
     final wanted = endCap == null ? null : endCap - start + 1;
-    if (wanted != null && wanted <= MediaServerProxy.segmentBytes) {
+    if (wanted != null && wanted <= _segmentSize) {
       await _relaySingle(request, _Range(start: start, end: endCap));
       return;
     }
@@ -277,7 +338,7 @@ class _Session {
     final response = request.response;
     try {
       if (upstreamResponse.statusCode >= 400) {
-        _diagnose('上游返回 ${upstreamResponse.statusCode}（$_lastHost）');
+        _diagnose('上游返回 ${upstreamResponse.statusCode}（$_lastHost）· $_shape');
         response.statusCode = upstreamResponse.statusCode;
         response.headers.contentType = ContentType.text;
         response.write('DTV 中转：${MediaServerProxy.lastDiagnostic}');
@@ -343,10 +404,18 @@ class _Session {
     int? endCap, {
     required bool ranged,
   }) async {
-    final segment = MediaServerProxy.segmentBytes;
+    final segment = _segmentSize;
+    // 139 first chunk is small: the first segment is buffered
+    // whole before the player sees a byte, and a throttled 139
+    // link can take longer than the player's startup timeout
+    // to deliver 512KiB. 256KiB gets playback started, the
+    // serial segments behind it keep it fed.
+    final firstSize = _is139
+        ? min(segment, MediaServerProxy.firstChunk139Bytes)
+        : segment;
     var firstEnd = endCap == null
-        ? start + segment - 1
-        : min(endCap, start + segment - 1);
+        ? start + firstSize - 1
+        : min(endCap, start + firstSize - 1);
     ({
       List<int> bytes,
       int? total,
@@ -366,7 +435,7 @@ class _Session {
       final total = await _probeTotal();
       if (total == null || total <= start) rethrow;
       endCap = total - 1;
-      firstEnd = min(endCap, start + segment - 1);
+      firstEnd = min(endCap, start + firstSize - 1);
       first = await _fetchSegment(start, firstEnd);
     }
     final response = request.response;
@@ -411,10 +480,10 @@ class _Session {
     if (lastByte != null) response.contentLength = lastByte - start + 1;
 
     final pending = <int, Future<List<int>>>{};
-    var nextFetch = start + segment;
+    var nextFetch = start + first.bytes.length;
     var writeAt = start;
     void fillPending() {
-      while (pending.length < MediaServerProxy.segmentConcurrency &&
+      while (pending.length < _concurrency &&
           (lastByte == null || nextFetch <= lastByte)) {
         final segStart = nextFetch;
         final segEnd = lastByte == null
@@ -430,11 +499,13 @@ class _Session {
       // Start the next segments downloading before writing the
       // first one out, so upstream transfer overlaps the player
       // consuming bytes instead of alternating download/write.
-      if (first.bytes.length >= segment) fillPending();
+      if (first.bytes.length >= firstSize) fillPending();
       response.add(first.bytes);
       await response.flush();
       writeAt += first.bytes.length;
-      while (first.bytes.length >= segment &&
+      var lastSize = first.bytes.length;
+      var lastExpected = firstSize;
+      while (lastSize >= lastExpected &&
           (lastByte == null || writeAt <= lastByte)) {
         fillPending();
         final future = pending.remove(writeAt);
@@ -444,7 +515,8 @@ class _Session {
         response.add(bytes);
         await response.flush();
         writeAt += bytes.length;
-        if (bytes.length < segment) break; // short read: EOF
+        lastSize = bytes.length;
+        lastExpected = segment;
       }
     } catch (_) {
       // Player went away (seek/close) or a segment failed after
@@ -507,11 +579,15 @@ class _Session {
       }
       final status = upstreamResponse.statusCode;
       result.client.close(force: true);
-      throw HttpException(_diagnose('上游返回 $status（$_lastHost）'));
+      throw HttpException(_diagnose('上游返回 $status（$_lastHost）· $_shape'));
     }
     try {
       final builder = BytesBuilder(copy: false);
-      await for (final chunk in upstreamResponse) {
+      // A throttled/stalled drive must fail with a diagnosis,
+      // not hang until the player reports a bare timeout.
+      await for (final chunk in upstreamResponse.timeout(
+        MediaServerProxy.upstreamStallTimeout,
+      )) {
         builder.add(chunk);
       }
       final bytes = builder.takeBytes();
@@ -521,27 +597,34 @@ class _Session {
         headers: upstreamResponse.headers,
         fullBody: null,
       );
+    } on TimeoutException {
+      throw HttpException(
+        _diagnose(
+          '上游传输停滞（$_lastHost，'
+          '${MediaServerProxy.upstreamStallTimeout.inSeconds}秒无数据）· $_shape',
+        ),
+      );
     } finally {
       result.client.close(force: true);
     }
   }
 
   Future<List<int>> _segmentBytes(int start, int end) async {
-    try {
-      final segment = await _fetchSegment(start, end);
-      if (segment.fullBody != null) {
-        segment.fullBody!.client.close(force: true);
-        throw const HttpException('上游忽略 Range');
+    // Retries re-resolve the signed link from the WebDAV URL;
+    // 139 links expire/refuse often enough to earn one extra.
+    final attempts = _is139 ? 3 : 2;
+    for (var attempt = 1; ; attempt++) {
+      try {
+        final segment = await _fetchSegment(start, end);
+        if (segment.fullBody != null) {
+          segment.fullBody!.client.close(force: true);
+          throw const HttpException('上游忽略 Range');
+        }
+        return segment.bytes;
+      } catch (_) {
+        if (attempt >= attempts) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 400));
       }
-      return segment.bytes;
-    } catch (_) {
-      // One retry on a freshly resolved signed link.
-      final segment = await _fetchSegment(start, end);
-      if (segment.fullBody != null) {
-        segment.fullBody!.client.close(force: true);
-        throw const HttpException('上游忽略 Range');
-      }
-      return segment.bytes;
     }
   }
 
@@ -700,7 +783,22 @@ class _Session {
           request.headers.set(HttpHeaders.rangeHeader, range);
         }
         _lastHost = uri.host;
-        final response = await request.close();
+        if (_is139Host(uri.host)) _is139 = true;
+        final response = await request.close().timeout(
+          const Duration(seconds: 25),
+          onTimeout: () => throw HttpException(
+            _diagnose('上游响应超时（${uri.host}，25秒无响应，Range ${range ?? '无'}）'),
+          ),
+        );
+        if (!_isRedirect(response.statusCode)) {
+          _shape =
+              '状态${response.statusCode} 主机${uri.host} '
+              'Content-Range${response.headers.value(HttpHeaders.contentRangeHeader) ?? '无'} '
+              '长度${response.contentLength} '
+              '类型${response.headers.contentType?.mimeType ?? '无'} '
+              '请求Range ${range ?? '无'}${_is139 ? ' 139策略' : ''}';
+          MediaServerProxy.lastUpstreamShape = _shape;
+        }
         final setCookies = response.cookies;
         if (setCookies.isNotEmpty) {
           cookies.putIfAbsent(uri.host, () => []).addAll(setCookies);
@@ -740,9 +838,7 @@ class _Session {
       referer = 'https://115.com/';
     } else if (host.endsWith('.189.cn')) {
       referer = 'https://cloud.189.cn/';
-    } else if (host.endsWith('.139.com') ||
-        host.contains('caiyun') ||
-        host.endsWith('.10086.cn')) {
+    } else if (_is139Host(host)) {
       // China Mobile download hosts are not all under 139.com
       // (caiyun / 10086.cn CDN names appear too).
       referer = 'https://yun.139.com/';
