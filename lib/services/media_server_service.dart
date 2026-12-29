@@ -302,8 +302,17 @@ const davAudioExtensions = {
 };
 
 /// Lowercase extension of a file name, '' when there is none.
-String davFileExtension(String name) =>
-    name.contains('.') ? name.split('.').last.toLowerCase() : '';
+/// Trailing spaces/dots (some drives store `song.flac `) and a
+/// query/fragment tail on an href must not hide the extension.
+String davFileExtension(String name) {
+  var cleaned = name.trim();
+  final cut = cleaned.indexOf(RegExp(r'[?#]'));
+  if (cut >= 0) cleaned = cleaned.substring(0, cut);
+  cleaned = cleaned.replaceAll(RegExp(r'[\s.]+$'), '');
+  final dot = cleaned.lastIndexOf('.');
+  if (dot <= 0 || dot == cleaned.length - 1) return '';
+  return cleaned.substring(dot + 1).trim().toLowerCase();
+}
 
 class DavEntry {
   const DavEntry({
@@ -324,7 +333,13 @@ class DavEntry {
   DavKind get kind {
     if (isDirectory) return DavKind.directory;
     final type = (contentType ?? '').toLowerCase();
-    final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+    // Extension from the display name, falling back to the href
+    // tail when the server's displayname drops it.
+    var ext = davFileExtension(name);
+    if (ext.isEmpty) {
+      final segment = Uri.tryParse(href)?.pathSegments.lastOrNull ?? '';
+      ext = davFileExtension(segment);
+    }
     const video = {
       'mp4',
       'mkv',
@@ -340,10 +355,16 @@ class DavEntry {
       'rmvb',
     };
     const image = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic'};
-    if (type.startsWith('video/') || video.contains(ext)) return DavKind.video;
+    // Audio wins over a conflicting video signal (1.1.51): Jason's
+    // a139 failure page showed an audio/flac stream opened in the
+    // video player — the listing's video type/extension was
+    // checked first, so a track the server labels audio (or a
+    // .flac name with a video content type) never reached the
+    // bottom audio bar. Music must always go to the audio bar.
     if (type.startsWith('audio/') || davAudioExtensions.contains(ext)) {
       return DavKind.audio;
     }
+    if (type.startsWith('video/') || video.contains(ext)) return DavKind.video;
     if (type.startsWith('image/') || image.contains(ext)) return DavKind.image;
     return DavKind.other;
   }
