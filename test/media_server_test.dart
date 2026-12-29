@@ -574,5 +574,91 @@ void main() {
       expect(bytes, payload);
       expect(maxInFlight, greaterThan(1));
     });
+
+    // 139 variant: 200 + partial Content-Length and NO
+    // Content-Range at all. Without the known listing size the
+    // first segment masquerades as the whole file (1.1.49).
+    test('139-style 200 partial without Content-Range uses known length',
+        () async {
+      final payload = List.generate(100000, (i) => i % 251);
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        var start = 0, end = payload.length - 1;
+        if (range != null) {
+          final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range)!;
+          start = int.parse(m.group(1)!);
+          if (m.group(2)!.isNotEmpty) {
+            end = int.parse(m.group(2)!);
+            if (end >= payload.length) end = payload.length - 1;
+          }
+        }
+        request.response.statusCode = 200;
+        request.response.headers.contentType =
+            ContentType('application', 'octet-stream');
+        request.response.contentLength = end - start + 1;
+        request.response.add(payload.sublist(start, end + 1));
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final oldSegment = MediaServerProxy.segmentBytes;
+      MediaServerProxy.segmentBytes = 4096;
+      addTearDown(() => MediaServerProxy.segmentBytes = oldSegment);
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${cdn.port}/movie.mkv'),
+        const {},
+        knownLength: payload.length,
+      );
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      // Open-ended read crosses many segments; whole file arrives.
+      var request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      var response = await request.close();
+      expect(response.statusCode, 206);
+      expect(
+        response.headers.value(HttpHeaders.contentRangeHeader),
+        'bytes 0-${payload.length - 1}/${payload.length}',
+      );
+      expect(response.headers.contentType?.mimeType, 'video/x-matroska');
+      var bytes = await response.fold<List<int>>(
+        [],
+        (all, c) => all..addAll(c),
+      );
+      expect(bytes, payload);
+      // Bounded mid-file window and HEAD total.
+      request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=50000-50099');
+      response = await request.close();
+      expect(response.statusCode, 206);
+      bytes = await response.fold<List<int>>([], (all, c) => all..addAll(c));
+      expect(bytes, payload.sublist(50000, 50100));
+      final head = await (await client.headUrl(proxyUrl)).close();
+      await head.drain<void>();
+      expect(head.contentLength, payload.length);
+      expect(await MediaServerProxy.probe(proxyUrl), isNull);
+    });
+
+    test('upstream refusal surfaces a readable diagnostic', () async {
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        request.response.statusCode = 403;
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${cdn.port}/movie.mkv'),
+        const {},
+        knownLength: 1000,
+      );
+      final diagnostic = await MediaServerProxy.probe(proxyUrl);
+      expect(diagnostic, contains('403'));
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final response = await (await client.getUrl(proxyUrl)).close();
+      final body = await response.transform(utf8.decoder).join();
+      expect(response.statusCode, 403);
+      expect(body, contains('403'));
+    });
   });
 }

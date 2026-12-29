@@ -30,15 +30,17 @@ void main() {
   test('UHD buffer is bounded and high-fps desktop tuning leaves mobile and live alone', () {
     final uhd = mpvPlaybackProperties(isLive: false, desktop: true,
       width: 3840, height: 2160, fps: 59.94);
-    expect(uhd['demuxer-max-bytes'], '${512 * 1024 * 1024}');
-    expect(uhd['vd-lavc-threads'], '8');
+    expect(uhd['demuxer-max-bytes'], '${768 * 1024 * 1024}');
+    expect(uhd['vd-lavc-threads'], '0');
     expect(uhd['cache-pause-wait'], '3');
-    expect(uhd['audio-buffer'], '0.5');
+    expect(uhd['audio-buffer'], '1.0');
+    expect(uhd['cache-secs'], '120');
+    expect(uhd['demuxer-readahead-secs'], '60');
     expect(uhd['interpolation'], 'no');
     expect(uhd, isNot(contains('hwdec'))); // VideoController owns fallback.
     final movie = mpvPlaybackProperties(isLive: false, desktop: true,
       width: 3840, height: 2160, fps: 24);
-    expect(movie['scale'], 'spline36'); // quality scaler below 50fps
+    expect(movie['scale'], 'bilinear'); // 4K downscale cost at any fps
     // The bilinear light mode is only for non-live desktop UHD >= 50fps.
     expect(mpvPlaybackProperties(isLive: true, desktop: true, width: 3840, fps: 60)['scale'],
         'spline36');

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.48-blue" alt="Version 1.1.48">
+  <img src="https://img.shields.io/badge/version-1.1.49-blue" alt="Version 1.1.49">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -74,7 +74,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 配置订阅 | 订阅 URL，支持自动更新 | 一份订阅批量导入源与配置；TV/桌面可手机扫码填链接 |
 | TVBox Python 源 | 导入 `.py` 文件（支持多选批量）/ 在线添加 URL / 手机扫码 | 内嵌 CPython 运行 Spider 源；导入做大小与 Spider 类校验；只加信任的源 |
 | 猫爪 JS 源 | 导入 `.js` 单文件 / 在线接口添加 | 设置 → 增强功能 → 猫爪js源；接入全局搜索与详情，支持分类/筛选/分页/多线路；内置 Node 运行时 |
-| WebDAV | 添加服务器地址/账号（扫码填写） | 设置 → 增强功能 → WebDAV；目录浏览，影视/音乐播放、照片查看，多服务器管理 |
+| WebDAV | 添加服务器地址/账号（扫码填写） | 设置 → 增强功能 → WebDAV；目录浏览，影视播放、音乐同目录合集播放、照片同文件夹连续查看，多服务器管理 |
 | Emby 影音库 | 添加服务器地址/账号（扫码填写） | 设置 → 增强功能 → Emby；浏览电影/剧集/季/集与海报墙、搜索，直链优先播放 |
 | 海阔规则 | 规则导入 | 小程序规则运行（分类、搜索、详情、播放），含口令与云地址处理 |
 | 网页源 | 站点发现/添加 | 网页解析类源，独立 SDK 与发现脚本 |
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.48**：Win 不可见窗口挡桌面复发修复——撤销 1.1.42 的 layered 点击穿透样式切换（本身可能复活矩形、空白化表面且漏判 cloaked），改命中测试不变式：最小化/隐藏/Win+D cloaked 时点击直达桌面，恢复强重绘。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.49**：WebDAV 照片同文件夹连续看（滑动/方向键/滚轮/遥控翻页）、音乐同目录合集播放（自动下一首/点选/循环）；a139 无 Content-Range 部分内容回答修复与上游诊断；4K 分段与 MPV 参数再调优。
 
 ---
 

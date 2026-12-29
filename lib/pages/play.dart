@@ -31,6 +31,12 @@ class PlayPage extends ConsumerStatefulWidget {
   final double? playbackSpeed;
   final ValueChanged<double>? onPlaybackSpeedChanged;
 
+  /// Label for the episode/playlist picker (music uses 播放列表).
+  final String playlistLabel;
+
+  /// Wrap to the first item after the last (music 合集播放).
+  final bool loopPlaylist;
+
   const PlayPage({
     super.key,
     required this.videoUrl,
@@ -51,6 +57,8 @@ class PlayPage extends ConsumerStatefulWidget {
     this.episodeFormat,
     this.playbackSpeed,
     this.onPlaybackSpeedChanged,
+    this.playlistLabel = '选集',
+    this.loopPlaylist = false,
   });
 
   @override
@@ -63,6 +71,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
   late int _episode = widget.initialEpisode;
   int _playbackAttempt = 0;
   bool _autoPlay = true;
+  late bool _loop = widget.loopPlaylist;
   bool _reloading = false;
   int? _finishedAttempt;
   String? _reloadError;
@@ -94,7 +103,10 @@ class _PlayPageState extends ConsumerState<PlayPage> {
     super.dispose();
   }
 
-  bool get _hasNext => widget.resolveEpisode != null && _episode + 1 < widget.episodeTitles.length;
+  bool get _hasNext =>
+      widget.resolveEpisode != null &&
+      widget.episodeTitles.length > 1 &&
+      (_loop || _episode + 1 < widget.episodeTitles.length);
 
   Future<void> _loadEpisode(int index) async {
     final resolve = widget.resolveEpisode;
@@ -133,7 +145,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
 
   void _next(int current, int attempt) {
     if (current == _episode && attempt == _playbackAttempt && _hasNext) {
-      _loadEpisode(current + 1);
+      _loadEpisode((current + 1) % widget.episodeTitles.length);
     }
   }
 
@@ -206,6 +218,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                         hasNextEpisode: _hasNext,
                         onNextEpisode: _hasNext ? () => _next(current, attempt) : null,
                         episodeTitles: widget.episodeTitles,
+                        episodePickerLabel: widget.playlistLabel,
                         episodeIndex: current,
                         onEpisodeSelected: widget.resolveEpisode == null ? null : _loadEpisode,
                         onEnded: widget.isLive || widget.episodeTitles.isEmpty ? null : () {
@@ -249,8 +262,12 @@ class _PlayPageState extends ConsumerState<PlayPage> {
               child: Text(minutes == 0 ? '关闭定时' : '$minutes 分钟后关闭')),
         ],
       ),
-    if (widget.episodeTitles.length > 1)
+    if (widget.episodeTitles.length > 1) ...[
       TvFocusBorder(borderRadius: 20, child: FilterChip(label: const Text('自动连播'), selected: _autoPlay,
         onSelected: (value) => setState(() => _autoPlay = value))),
+      const SizedBox(width: 8),
+      TvFocusBorder(borderRadius: 20, child: FilterChip(label: const Text('循环播放'), selected: _loop,
+        onSelected: (value) => setState(() => _loop = value))),
+    ],
   ]);
 }
