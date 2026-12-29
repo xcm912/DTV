@@ -31,6 +31,56 @@ echo "iOS build verification mode: $verify"
 xcodebuild -version
 flutter --version
 flutter pub get --enforce-lockfile
+
+# media_kit_video / media_kit_libs_ios_video podspecs download the mpv
+# headers and xcframeworks from GitHub via system("make") during
+# `pod install`, and ignore make's exit status: a failed download (build
+# #111) silently continues and Swift then fails with a cascade of
+# "Cannot find 'mpv_node' ... in scope". Pre-fetch both here with retries
+# and verify the artifacts exist, so pod install's make is a no-op and a
+# download failure stops the build early with a readable message.
+python3 - <<'PY'
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import unquote, urljoin, urlsplit
+
+config = Path('.dart_tool/package_config.json').resolve()
+packages = {p['name']: p for p in json.loads(config.read_text())['packages']}
+
+def root_of(name):
+    uri = urljoin(config.as_uri(), packages[name]['rootUri'])
+    return Path(unquote(urlsplit(uri).path))
+
+def run_make(cwd, args, label):
+    for attempt in range(1, 4):
+        result = subprocess.run(['make', *args], cwd=cwd)
+        if result.returncode == 0:
+            return
+        print(f'{label}: make failed (attempt {attempt}/3)', file=sys.stderr)
+        if attempt < 3:
+            time.sleep(10 * attempt)
+    sys.exit(f'error: {label}: mpv download failed after 3 attempts; '
+             'check network access to github.com')
+
+libs_ios = root_of('media_kit_libs_ios_video') / 'ios'
+run_make(libs_ios, [], 'media_kit_libs_ios_video')
+mpv_framework = libs_ios / 'Frameworks' / 'Mpv.xcframework'
+if not mpv_framework.is_dir():
+    sys.exit(f'error: {mpv_framework} missing after make')
+
+video = root_of('media_kit_video')
+headers = video / 'ios' / 'Headers'
+run_make(video / 'common' / 'darwin',
+         [f'HEADERS_DESTDIR={headers}'], 'media_kit_video headers')
+for header in ('client.h', 'render.h', 'render_gl.h'):
+    if not (headers / 'mpv' / header).is_file():
+        sys.exit(f'error: mpv header {header} missing after make')
+print('media_kit mpv headers and frameworks ready')
+PY
+
 python3 scripts/prepare_catpaw.py --ios
 if [[ "$verify" == full ]]; then
   DTV_CATPAW_TEST_RUNTIME="$PWD/ios/RunnerTests/CatPawRuntime" \
