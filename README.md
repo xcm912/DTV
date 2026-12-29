@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.50-blue" alt="Version 1.1.50">
+  <img src="https://img.shields.io/badge/version-1.1.51-blue" alt="Version 1.1.51">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.50**：WebDAV 音乐改底部音频播放器（点歌不进影视播放页，列表下方出播放条：播放/暂停、上一首/下一首、进度拖动、循环、播放列表；flac/mp3/m4a/aac/wav/ogg/opus/ape/wma 等格式齐全，冷门格式自动走 MPV 内核）；a139 单连接策略与失败页上游诊断。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.51**：a139 两张诊断截图深挖——139 CDN 回 text/plain 错误页时中转自动换 Referer/Origin/UA 策略重新取链重试、诊断带脱敏响应体；分段流式供数、短段续传，音频文件一律进底部音频条不进影视页。
 
 ---
 
