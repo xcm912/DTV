@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:developer' as developer;
 import 'dart:math';
+import 'dart:typed_data';
 
 /// Local relay for WebDAV playback (Jason 1.1.46, hardened 1.1.47).
 ///
@@ -39,14 +41,27 @@ class MediaServerProxy {
   /// Segment size / concurrency for parallel upstream reads.
   /// Public so tests can shrink the segment to exercise the path
   /// with a small payload.
-  static int segmentBytes = 8 * 1024 * 1024;
-  static int segmentConcurrency = 4;
+  // 2 MiB segments: an 8 MiB segment had to download in full
+  // before the player saw its first byte, which read as 4K
+  // stalling between segments. Smaller segments + more of them
+  // in flight keep the pipe full with less head-of-line wait.
+  static int segmentBytes = 2 * 1024 * 1024;
+  static int segmentConcurrency = 6;
+
+  /// Last upstream diagnostic (host + status, never the signed
+  /// URL) so a failed drive can be identified from the UI/log
+  /// instead of a bare player timeout.
+  static String? lastDiagnostic;
 
   /// Register [upstream] with its [headers] (WebDAV auth/UA) and
   /// return the loopback URL the player should open. The original
   /// file name is kept as the last path segment so format
   /// detection by extension keeps working.
-  static Future<Uri> open(Uri upstream, Map<String, String> headers) async {
+  static Future<Uri> open(
+    Uri upstream,
+    Map<String, String> headers, {
+    int? knownLength,
+  }) async {
     final server = await (_server ??= _start());
     _sessions.removeWhere(
       (_, s) => DateTime.now().difference(s.used) > const Duration(hours: 2),
@@ -57,9 +72,29 @@ class MediaServerProxy {
     final token = base64UrlEncode(
       List.generate(24, (_) => _random.nextInt(256)),
     ).replaceAll('=', '');
-    _sessions[token] = _Session(upstream, headers);
+    _sessions[token] = _Session(upstream, headers, knownLength: knownLength);
     final name = upstream.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
     return Uri.http('127.0.0.1:${server.port}', '/$token/${name ?? 'media'}');
+  }
+
+  /// One-byte upstream probe for a relay URL opened by [open].
+  /// Returns a readable diagnostic when the drive refuses the
+  /// request (status + host), null when it answers normally.
+  static Future<String?> probe(Uri relayUrl) async {
+    final parts = relayUrl.pathSegments;
+    final session = parts.isEmpty ? null : _sessions[parts.first];
+    if (session == null) return null;
+    try {
+      final result = await session._fetch('bytes=0-0');
+      final status = result.response.statusCode;
+      result.client.close(force: true);
+      if (status >= 400) {
+        return session._diagnose('上游返回 $status（${session._lastHost}）');
+      }
+      return null;
+    } catch (error) {
+      return session._diagnose('上游连接失败（${session._lastHost}）：$error');
+    }
   }
 
   static Future<HttpServer> _start() async {
@@ -85,10 +120,16 @@ class MediaServerProxy {
       await session.relay(request);
     } catch (_) {
       try {
-        if (!response.headers.chunkedTransferEncoding &&
-            response.contentLength < 0) {
-          response.statusCode = HttpStatus.badGateway;
-        }
+        // Headers may already be sent mid-stream; setting the
+        // status then throws and is ignored. Preserve an
+        // upstream refusal status when we have one.
+        final upstreamStatus = int.tryParse(
+          RegExp(r'上游返回 (\d+)').firstMatch(lastDiagnostic ?? '')?.group(1) ??
+              '',
+        );
+        response.statusCode = upstreamStatus ?? HttpStatus.badGateway;
+        response.headers.contentType = ContentType.text;
+        response.write('DTV 中转失败：${lastDiagnostic ?? '上游无响应'}');
       } catch (_) {}
     } finally {
       try {
@@ -125,8 +166,21 @@ class _Range {
 }
 
 class _Session {
-  _Session(this.upstream, this.headers);
+  _Session(this.upstream, this.headers, {this.knownLength});
   final Uri upstream;
+
+  /// File size from the WebDAV listing, when known. 139's CDN
+  /// answers a Range request with 200 and only the partial
+  /// Content-Length (no Content-Range at all), so without the
+  /// known total the first segment looks like the whole file.
+  final int? knownLength;
+  String _lastHost = '';
+
+  String _diagnose(String message) {
+    MediaServerProxy.lastDiagnostic = message;
+    developer.log(message, name: 'DTV.MediaServerProxy');
+    return message;
+  }
 
   /// Headers for the WebDAV host (Authorization / User-Agent).
   final Map<String, String> headers;
@@ -196,6 +250,7 @@ class _Session {
     try {
       final result = await _fetch('bytes=0-0');
       try {
+        if (result.response.statusCode >= 400) return null;
         return _totalLength(result.response);
       } finally {
         result.client.close(force: true);
@@ -221,18 +276,32 @@ class _Session {
     }
     final response = request.response;
     try {
+      if (upstreamResponse.statusCode >= 400) {
+        _diagnose('上游返回 ${upstreamResponse.statusCode}（$_lastHost）');
+        response.statusCode = upstreamResponse.statusCode;
+        response.headers.contentType = ContentType.text;
+        response.write('DTV 中转：${MediaServerProxy.lastDiagnostic}');
+        return;
+      }
       _copyHeaders(upstreamResponse.headers, response);
-      final contentRange = _parseContentRange(
-        upstreamResponse.headers.value(HttpHeaders.contentRangeHeader),
-      );
       final total = _totalLength(upstreamResponse);
       if (range != null && upstreamResponse.statusCode == HttpStatus.ok) {
-        if (contentRange != null) {
-          // 139-style: partial body, wrong status. Rewrite to 206.
+        if (_isPartialBody(upstreamResponse, range)) {
+          // 139-style: partial body, wrong status, often no
+          // Content-Range either. Rewrite to a real 206 and
+          // synthesise the range from the known total.
           response.statusCode = HttpStatus.partialContent;
-          if (upstreamResponse.contentLength >= 0) {
-            response.contentLength = upstreamResponse.contentLength;
+          final start = range.suffix != null
+              ? (total == null ? 0 : max(0, total - range.suffix!))
+              : (range.start ?? 0);
+          final length = upstreamResponse.contentLength;
+          if (total != null && length > 0) {
+            response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $start-${start + length - 1}/$total',
+            );
           }
+          if (length >= 0) response.contentLength = length;
           await response.addStream(upstreamResponse);
           return;
         }
@@ -278,11 +347,20 @@ class _Session {
     var firstEnd = endCap == null
         ? start + segment - 1
         : min(endCap, start + segment - 1);
-    ({List<int> bytes, int? total, HttpHeaders headers,
-        ({HttpClient client, HttpClientResponse response})? fullBody}) first;
+    ({
+      List<int> bytes,
+      int? total,
+      HttpHeaders headers,
+      ({HttpClient client, HttpClientResponse response})? fullBody,
+    })
+    first;
     try {
       first = await _fetchSegment(start, firstEnd);
-    } catch (_) {
+    } catch (error) {
+      if (error is HttpException && !error.message.contains('416')) {
+        // A refusal (403/404) will not heal by clamping.
+        rethrow;
+      }
       // Some CDNs 416 a segment whose end runs past EOF instead
       // of clamping it. Probe the total and retry clamped.
       final total = await _probeTotal();
@@ -335,22 +413,30 @@ class _Session {
     final pending = <int, Future<List<int>>>{};
     var nextFetch = start + segment;
     var writeAt = start;
+    void fillPending() {
+      while (pending.length < MediaServerProxy.segmentConcurrency &&
+          (lastByte == null || nextFetch <= lastByte)) {
+        final segStart = nextFetch;
+        final segEnd = lastByte == null
+            ? segStart + segment - 1
+            : min(lastByte, segStart + segment - 1);
+        pending[segStart] = _segmentBytes(segStart, segEnd);
+        nextFetch = segEnd + 1;
+        if (lastByte == null) break; // unknown EOF: one at a time
+      }
+    }
+
     try {
+      // Start the next segments downloading before writing the
+      // first one out, so upstream transfer overlaps the player
+      // consuming bytes instead of alternating download/write.
+      if (first.bytes.length >= segment) fillPending();
       response.add(first.bytes);
       await response.flush();
       writeAt += first.bytes.length;
       while (first.bytes.length >= segment &&
           (lastByte == null || writeAt <= lastByte)) {
-        while (pending.length < MediaServerProxy.segmentConcurrency &&
-            (lastByte == null || nextFetch <= lastByte)) {
-          final segStart = nextFetch;
-          final segEnd = lastByte == null
-              ? segStart + segment - 1
-              : min(lastByte, segStart + segment - 1);
-          pending[segStart] = _segmentBytes(segStart, segEnd);
-          nextFetch = segEnd + 1;
-          if (lastByte == null) break; // unknown EOF: one at a time
-        }
+        fillPending();
         final future = pending.remove(writeAt);
         if (future == null) break;
         final bytes = await future;
@@ -394,7 +480,12 @@ class _Session {
     );
     final partial =
         upstreamResponse.statusCode == HttpStatus.partialContent ||
-        (upstreamResponse.statusCode == HttpStatus.ok && contentRange != null);
+        (upstreamResponse.statusCode == HttpStatus.ok &&
+            (contentRange != null ||
+                _isPartialBody(
+                  upstreamResponse,
+                  _Range(start: start, end: end),
+                )));
     if (!partial) {
       if (upstreamResponse.statusCode == HttpStatus.ok && start == 0) {
         return (
@@ -416,13 +507,14 @@ class _Session {
       }
       final status = upstreamResponse.statusCode;
       result.client.close(force: true);
-      throw HttpException('上游返回 $status');
+      throw HttpException(_diagnose('上游返回 $status（$_lastHost）'));
     }
     try {
-      final bytes = await upstreamResponse.fold<List<int>>(
-        [],
-        (all, chunk) => all..addAll(chunk),
-      );
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in upstreamResponse) {
+        builder.add(chunk);
+      }
+      final bytes = builder.takeBytes();
       return (
         bytes: bytes,
         total: _totalLength(upstreamResponse),
@@ -493,6 +585,39 @@ class _Session {
     }
     response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    // Some drive CDNs label video as octet-stream (or an HTML
+    // error type); players that sniff Content-Type then refuse
+    // a stream that is actually fine. Trust the extension.
+    final upstreamType =
+        from.value(HttpHeaders.contentTypeHeader)?.toLowerCase() ?? '';
+    if (upstreamType.isEmpty ||
+        upstreamType.contains('octet-stream') ||
+        upstreamType.contains('text/html')) {
+      final mime = _mimeForExtension(upstream.path);
+      if (mime != null) {
+        response.headers.set(HttpHeaders.contentTypeHeader, mime);
+      }
+    }
+  }
+
+  static String? _mimeForExtension(String path) {
+    final ext = path.contains('.') ? path.split('.').last.toLowerCase() : '';
+    return const {
+      'mp4': 'video/mp4',
+      'm4v': 'video/mp4',
+      'mkv': 'video/x-matroska',
+      'webm': 'video/webm',
+      'mov': 'video/quicktime',
+      'avi': 'video/x-msvideo',
+      'ts': 'video/mp2t',
+      'flv': 'video/x-flv',
+      'mp3': 'audio/mpeg',
+      'flac': 'audio/flac',
+      'm4a': 'audio/mp4',
+      'aac': 'audio/aac',
+      'ogg': 'audio/ogg',
+      'wav': 'audio/wav',
+    }[ext];
   }
 
   ({int start, int end, int? total})? _parseContentRange(String? header) {
@@ -511,7 +636,30 @@ class _Session {
       response.headers.value(HttpHeaders.contentRangeHeader),
     );
     if (contentRange?.total != null) return contentRange!.total;
+    // A partial body without Content-Range (139) reports only
+    // the segment length; the listing size is the real total.
+    if (knownLength != null && knownLength! > 0) return knownLength;
+    if (response.statusCode == HttpStatus.partialContent) return null;
     return response.contentLength >= 0 ? response.contentLength : null;
+  }
+
+  /// True when a 200 answer to a Range request actually carries
+  /// only the requested window: its Content-Length equals the
+  /// window size and is smaller than the known file size (or
+  /// the window starts mid-file, where a full body would be
+  /// longer than the window). A range-ignoring upstream returns
+  /// the whole file, whose length differs from the window.
+  bool _isPartialBody(HttpClientResponse response, _Range range) {
+    final length = response.contentLength;
+    if (length <= 0) return false;
+    final wanted =
+        range.suffix ??
+        (range.end == null
+            ? (knownLength == null ? null : knownLength! - (range.start ?? 0))
+            : range.end! - (range.start ?? 0) + 1);
+    if (wanted == null || length != wanted) return false;
+    if (knownLength != null) return length < knownLength!;
+    return (range.start ?? 0) > 0 || range.suffix != null;
   }
 
   /// GET [upstream] following redirects manually. Authorization is
@@ -542,6 +690,7 @@ class _Session {
           request.headers.set(HttpHeaders.userAgentHeader, _desktopUa);
         }
         request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        request.headers.set(HttpHeaders.acceptHeader, '*/*');
         if (!sameHost) _applyDriveHeaders(request, uri);
         final jar = cookies[uri.host];
         if (jar != null && jar.isNotEmpty) {
@@ -550,6 +699,7 @@ class _Session {
         if (range != null) {
           request.headers.set(HttpHeaders.rangeHeader, range);
         }
+        _lastHost = uri.host;
         final response = await request.close();
         final setCookies = response.cookies;
         if (setCookies.isNotEmpty) {
