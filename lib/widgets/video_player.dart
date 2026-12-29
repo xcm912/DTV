@@ -14,6 +14,7 @@ import '../services/player_kernel.dart';
 import '../services/iduanju_device.dart';
 import '../services/resilient_video_controller.dart';
 import '../services/live_playback_service.dart';
+import '../services/media_server_proxy.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../providers/settings_provider.dart';
 import '../providers/android_tv_provider.dart';
@@ -1552,6 +1553,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Widget? _playbackPlaceholder() {
     final error = widget.resolveError ?? _errorMessage;
     if (error != null) {
+      // WebDAV relay failures carry an upstream diagnosis
+      // (status/host/Range shape); show it on the failure page
+      // itself, not only in a transient snackbar (a139, 1.1.50).
+      final isRelay = Uri.tryParse(widget.url)?.host == '127.0.0.1';
+      final diagnostic = isRelay
+          ? (MediaServerProxy.lastDiagnostic ??
+                MediaServerProxy.lastUpstreamShape)
+          : null;
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1563,6 +1572,17 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               style: const TextStyle(color: Colors.white70, fontSize: 13),
               textAlign: TextAlign.center,
             ),
+            if (diagnostic != null) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  '诊断：$diagnostic',
+                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             TextButton(
               onPressed: _retryPlayback,

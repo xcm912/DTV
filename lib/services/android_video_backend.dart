@@ -17,7 +17,8 @@ import 'windows_video_backend.dart' show mediaKitPlayer, mediaKitStretchView;
 class AndroidVideoBackend extends VideoPlayerPlatform {
   AndroidVideoBackend(this._native, this._createMpv);
 
-  static bool get isInstalled => VideoPlayerPlatform.instance is AndroidVideoBackend;
+  static bool get isInstalled =>
+      VideoPlayerPlatform.instance is AndroidVideoBackend;
 
   static void initialize() {
     VideoPlayerPlatform.instance = AndroidVideoBackend(
@@ -54,20 +55,45 @@ class AndroidVideoBackend extends VideoPlayerPlatform {
     await Future.wait([_native.init(), for (final id in ids) dispose(id)]);
   }
 
+  /// Scheme the WebDAV audio player uses to force one track onto
+  /// MPV (ape/wma/dsf… that ExoPlayer cannot decode) without
+  /// changing the user's kernel choice for video. Mirrors the iOS
+  /// compatibility scheme; video playback never generates it.
+  static const mpvScheme = 'dtv-video-compatibility';
+
   @override
   Future<int?> createWithOptions(VideoCreationOptions options) async {
-    if (PlayerKernelStore.current != PlayerKernel.mpv) {
+    final source = options.dataSource;
+    final uri = Uri.tryParse(source.uri ?? '');
+    final forceMpv =
+        source.sourceType == DataSourceType.network && uri?.scheme == mpvScheme;
+    if (!forceMpv && PlayerKernelStore.current != PlayerKernel.mpv) {
       return _native.createWithOptions(options);
     }
     final backend = _mpv ??= _createMpv();
-    final player = await backend.createWithOptions(options);
+    final player = await backend.createWithOptions(
+      forceMpv
+          ? VideoCreationOptions(
+              viewType: options.viewType,
+              dataSource: DataSource(
+                sourceType: DataSourceType.network,
+                uri: uri!.queryParameters['url'],
+                formatHint: source.formatHint,
+                httpHeaders: source.httpHeaders,
+              ),
+            )
+          : options,
+    );
     if (player == null) return null;
     final id = _nextMpvId--;
     _mpvIds[id] = player;
     final mpv = mpvPlayer(id)?.platform;
     if (mpv is NativePlayer) {
-      await applyMpvPlaybackProperties(mpv.setProperty,
-          isLive: false, platform: MpvPlatform.android);
+      await applyMpvPlaybackProperties(
+        mpv.setProperty,
+        isLive: false,
+        platform: MpvPlatform.android,
+      );
     }
     return id;
   }
@@ -97,10 +123,12 @@ class AndroidVideoBackend extends VideoPlayerPlatform {
   }
 
   @override
-  Future<void> play(int playerId) => _platform(playerId).play(_playerId(playerId));
+  Future<void> play(int playerId) =>
+      _platform(playerId).play(_playerId(playerId));
 
   @override
-  Future<void> pause(int playerId) => _platform(playerId).pause(_playerId(playerId));
+  Future<void> pause(int playerId) =>
+      _platform(playerId).pause(_playerId(playerId));
 
   @override
   Future<void> setLooping(int playerId, bool looping) =>

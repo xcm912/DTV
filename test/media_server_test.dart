@@ -639,6 +639,105 @@ void main() {
       expect(await MediaServerProxy.probe(proxyUrl), isNull);
     });
 
+    // 1.1.50: a139 gets a single-connection policy with a small
+    // first chunk (six parallel re-resolutions could be refused
+    // or stall past the player's first-byte timeout), and the
+    // upstream shape is recorded for the failure page.
+    test('a139 path uses serial segments and small first chunk', () async {
+      final payload = List.generate(100000, (i) => i % 251);
+      var inFlight = 0;
+      var maxInFlight = 0;
+      String? firstRange;
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        firstRange ??= range;
+        var start = 0, end = payload.length - 1;
+        if (range != null) {
+          final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range)!;
+          start = int.parse(m.group(1)!);
+          if (m.group(2)!.isNotEmpty) {
+            end = int.parse(m.group(2)!);
+            if (end >= payload.length) end = payload.length - 1;
+          }
+        }
+        // 139-style: 200, partial length, no Content-Range.
+        request.response.statusCode = 200;
+        request.response.contentLength = end - start + 1;
+        request.response.add(payload.sublist(start, end + 1));
+        await request.response.close();
+        inFlight--;
+      });
+      addTearDown(() => cdn.close(force: true));
+      final oldSegment = MediaServerProxy.segmentBytes;
+      final oldFirst = MediaServerProxy.firstChunk139Bytes;
+      MediaServerProxy.segmentBytes = 4096;
+      MediaServerProxy.firstChunk139Bytes = 1024;
+      addTearDown(() {
+        MediaServerProxy.segmentBytes = oldSegment;
+        MediaServerProxy.firstChunk139Bytes = oldFirst;
+      });
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${cdn.port}/a139/movie.mkv'),
+        const {},
+        knownLength: payload.length,
+      );
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final response = await request.close();
+      final bytes = await response.fold<List<int>>(
+        [],
+        (all, c) => all..addAll(c),
+      );
+      expect(response.statusCode, 206);
+      expect(bytes, payload);
+      expect(maxInFlight, 1);
+      expect(firstRange, 'bytes=0-1023');
+      expect(MediaServerProxy.lastUpstreamShape, contains('139策略'));
+      expect(MediaServerProxy.lastUpstreamShape, contains('状态200'));
+    });
+
+    test('stalled upstream fails with a recorded diagnostic', () async {
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        request.response.statusCode = 206;
+        request.response.headers.set('content-range', 'bytes 0-9999/10000');
+        request.response.contentLength = 10000;
+        request.response.add(List.filled(100, 7));
+        await request.response.flush();
+        // Then hang: no more data ever arrives.
+        await Future<void>.delayed(const Duration(seconds: 30));
+        try {
+          await request.response.close();
+        } catch (_) {}
+      });
+      addTearDown(() => cdn.close(force: true));
+      final oldStall = MediaServerProxy.upstreamStallTimeout;
+      MediaServerProxy.upstreamStallTimeout = const Duration(milliseconds: 300);
+      addTearDown(() => MediaServerProxy.upstreamStallTimeout = oldStall);
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${cdn.port}/a139/movie.mkv'),
+        const {},
+        knownLength: 10000,
+      );
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final response = await request.close();
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .catchError((Object _) => '');
+      expect(response.statusCode, greaterThanOrEqualTo(400));
+      expect('${MediaServerProxy.lastDiagnostic}$body', contains('停滞'));
+    });
+
     test('upstream refusal surfaces a readable diagnostic', () async {
       final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       cdn.listen((request) async {

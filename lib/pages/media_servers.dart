@@ -9,6 +9,7 @@ import '../services/media_server_proxy.dart';
 import '../services/media_server_service.dart';
 import '../services/qr_input_service.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/dav_audio_player.dart';
 import '../widgets/enhanced_source_ui.dart';
 import '../widgets/friendly_error.dart';
 import '../widgets/qr_input_panel.dart';
@@ -251,6 +252,7 @@ class _ServerListPage extends ConsumerWidget {
     required this.servers,
     required this.store,
     required this.open,
+    this.bottomBar,
   });
 
   final String title;
@@ -261,83 +263,96 @@ class _ServerListPage extends ConsumerWidget {
   final MediaServerStore store;
   final void Function(BuildContext, MediaServer) open;
 
+  /// Bottom bar kept under the list (WebDAV audio player, so
+  /// music keeps its controls when backing out to the servers).
+  final Widget? bottomBar;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return SourcePageShell(
       title: title,
       palette: palette,
-      body: servers.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text(_serverError(error))),
-        data: (list) => ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            SourceIntro(
-              title: title,
-              description: description,
-              icon: icon,
-              palette: palette,
-              count: list.length,
-              enabled: list.where((s) => s.enabled).length,
-              actions: [
-                FilledButton.icon(
-                  onPressed: () async {
-                    final draft = await _editServerDialog(
-                      context,
-                      title: '添加$title',
-                    );
-                    if (draft == null) return;
-                    await store.add(draft);
-                  },
-                  icon: const Icon(LucideIcons.plus),
-                  label: const Text('添加服务器'),
-                ),
-              ],
-            ),
-            if (list.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('还没有服务器，点「添加服务器」填入地址和账号。'),
-              ),
-            for (final server in list)
-              Card(
-                child: SourceListTile(
-                  leading: SourceIcon(icon: icon, palette: palette),
-                  title: Text(server.name),
-                  subtitle: Text(
-                    '${server.baseUrl}\n${server.username}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+      body: Column(
+        children: [
+          Expanded(
+            child: servers.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, _) => Center(child: Text(_serverError(error))),
+              data: (list) => ListView(
+                padding: const EdgeInsets.all(20),
+                children: [
+                  SourceIntro(
+                    title: title,
+                    description: description,
+                    icon: icon,
+                    palette: palette,
+                    count: list.length,
+                    enabled: list.where((s) => s.enabled).length,
+                    actions: [
+                      FilledButton.icon(
+                        onPressed: () async {
+                          final draft = await _editServerDialog(
+                            context,
+                            title: '添加$title',
+                          );
+                          if (draft == null) return;
+                          await store.add(draft);
+                        },
+                        icon: const Icon(LucideIcons.plus),
+                        label: const Text('添加服务器'),
+                      ),
+                    ],
                   ),
-                  onTap: server.enabled ? () => open(context, server) : null,
-                  actions: [
-                    Switch(
-                      value: server.enabled,
-                      onChanged: (value) =>
-                          store.update(server.copyWith(enabled: value)),
+                  if (list.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('还没有服务器，点「添加服务器」填入地址和账号。'),
                     ),
-                    IconButton(
-                      icon: const Icon(LucideIcons.pencil),
-                      tooltip: '编辑',
-                      onPressed: () async {
-                        final edited = await _editServerDialog(
-                          context,
-                          title: '编辑$title',
-                          existing: server,
-                        );
-                        if (edited != null) await store.update(edited);
-                      },
+                  for (final server in list)
+                    Card(
+                      child: SourceListTile(
+                        leading: SourceIcon(icon: icon, palette: palette),
+                        title: Text(server.name),
+                        subtitle: Text(
+                          '${server.baseUrl}\n${server.username}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: server.enabled
+                            ? () => open(context, server)
+                            : null,
+                        actions: [
+                          Switch(
+                            value: server.enabled,
+                            onChanged: (value) =>
+                                store.update(server.copyWith(enabled: value)),
+                          ),
+                          IconButton(
+                            icon: const Icon(LucideIcons.pencil),
+                            tooltip: '编辑',
+                            onPressed: () async {
+                              final edited = await _editServerDialog(
+                                context,
+                                title: '编辑$title',
+                                existing: server,
+                              );
+                              if (edited != null) await store.update(edited);
+                            },
+                          ),
+                          IconButton(
+                            icon: const Icon(LucideIcons.trash2),
+                            tooltip: '删除',
+                            onPressed: () => store.remove(server.id),
+                          ),
+                        ],
+                      ),
                     ),
-                    IconButton(
-                      icon: const Icon(LucideIcons.trash2),
-                      tooltip: '删除',
-                      onPressed: () => store.remove(server.id),
-                    ),
-                  ],
-                ),
+                ],
               ),
-          ],
-        ),
+            ),
+          ),
+          ?bottomBar,
+        ],
       ),
     );
   }
@@ -353,6 +368,7 @@ class WebDavSourcesPage extends ConsumerWidget {
     palette: SourcePalette.webdav,
     servers: ref.watch(webDavServersProvider),
     store: ref.watch(webDavStoreProvider),
+    bottomBar: const DavAudioPlayerBar(),
     open: (context, server) => Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => _WebDavBrowsePage(server: server),
@@ -416,33 +432,26 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
     // WebDAV auth across that redirect. The proxy follows it
     // correctly and forwards Range for seeking.
     if (entry.kind == DavKind.audio) {
-      // Same-folder music plays as a playlist: previous/next,
-      // auto-advance, tap a track in the 播放列表 sheet, loop
-      // toggle in the player page.
+      // Music stays on this page (Jason 1.1.50): same-folder
+      // tracks form the queue, the bottom audio bar appears
+      // under the list — no video player page.
       final tracks = entries.where((e) => e.kind == DavKind.audio).toList();
       final initial = tracks.indexWhere((e) => e.href == entry.href);
-      final first = await _relay(entry);
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => PlayPage(
-            videoUrl: first.url.toString(),
-            title: '音乐',
-            isLive: false,
-            httpHeaders: first.headers,
-            episodeTitles: [for (final t in tracks) t.name],
-            initialEpisode: initial < 0 ? 0 : initial,
-            playlistLabel: '播放列表',
-            loopPlaylist: true,
-            resolveEpisode: (index) async {
-              final relay = await _relay(tracks[index]);
-              return (url: relay.url, headers: relay.headers);
-            },
-          ),
-        ),
+      final audio = DavAudioPlayerController.instance;
+      if (audio.isCurrentTrack(entry) && audio.hasQueue) {
+        await audio.toggle();
+        return;
+      }
+      await audio.playQueue(
+        tracks,
+        initial < 0 ? 0 : initial,
+        (track) => _relay(track),
       );
       return;
     }
+    // A film must never overlap the music.
+    await DavAudioPlayerController.instance.stop();
+    if (!mounted) return;
     final relay = await _relay(entry);
     // Surface an upstream refusal (139-style) as a readable
     // message instead of only a player timeout.
@@ -514,43 +523,77 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
     return SourcePageShell(
       title: widget.title ?? widget.server.name,
       palette: SourcePalette.webdav,
-      body: FutureBuilder<List<DavEntry>>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return _ErrorRetry(
-              message: _serverError(snapshot.error!),
-              onRetry: _retry,
-            );
-          }
-          final entries = snapshot.data ?? const [];
-          if (entries.isEmpty) {
-            return const Center(child: Text('这个文件夹是空的'));
-          }
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: entries.length,
-            itemBuilder: (context, index) {
-              final entry = entries[index];
-              return Card(
-                child: ListTile(
-                  leading: Icon(_icon(entry)),
-                  title: Text(entry.name),
-                  subtitle: entry.size == null
-                      ? null
-                      : Text(_formatSize(entry.size!)),
-                  trailing: entry.isDirectory
-                      ? const Icon(LucideIcons.chevronRight)
-                      : null,
-                  onTap: () => _open(entry, entries),
-                ),
-              );
-            },
-          );
-        },
+      body: Column(
+        children: [
+          Expanded(
+            child: FutureBuilder<List<DavEntry>>(
+              future: _future,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return _ErrorRetry(
+                    message: _serverError(snapshot.error!),
+                    onRetry: _retry,
+                  );
+                }
+                final entries = snapshot.data ?? const [];
+                if (entries.isEmpty) {
+                  return const Center(child: Text('这个文件夹是空的'));
+                }
+                return ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) {
+                    final entry = entries[index];
+                    return ListenableBuilder(
+                      listenable: DavAudioPlayerController.instance,
+                      builder: (context, _) {
+                        final audio = DavAudioPlayerController.instance;
+                        final current = audio.isCurrentTrack(entry);
+                        return Card(
+                          child: ListTile(
+                            leading: Icon(
+                              current && audio.isPlaying
+                                  ? LucideIcons.pause
+                                  : _icon(entry),
+                            ),
+                            title: Text(
+                              entry.name,
+                              style: TextStyle(
+                                fontWeight: current
+                                    ? FontWeight.w700
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                            subtitle: !current && entry.size == null
+                                ? null
+                                : Text(
+                                    [
+                                      if (current)
+                                        audio.isPlaying ? '正在播放' : '已暂停',
+                                      if (entry.size != null)
+                                        _formatSize(entry.size!),
+                                    ].join(' · '),
+                                  ),
+                            trailing: entry.isDirectory
+                                ? const Icon(LucideIcons.chevronRight)
+                                : current
+                                ? const Icon(LucideIcons.check, size: 18)
+                                : null,
+                            onTap: () => _open(entry, entries),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          const DavAudioPlayerBar(),
+        ],
       ),
     );
   }
