@@ -443,5 +443,136 @@ void main() {
       expect(headResponse.statusCode, 200);
       expect(headResponse.contentLength, payload.length);
     });
+
+    // 139 (China Mobile) honours Range but answers 200 instead
+    // of 206 (AlistGo/alist#4934); the relay must rewrite it or
+    // the player believes the partial body starts at byte 0.
+    test('139-style 200 partial body is rewritten to 206', () async {
+      final payload = List.generate(1000, (i) => i % 251);
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        var start = 0, end = payload.length - 1;
+        if (range != null) {
+          final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range)!;
+          start = int.parse(m.group(1)!);
+          if (m.group(2)!.isNotEmpty) {
+            end = int.parse(m.group(2)!);
+            if (end >= payload.length) end = payload.length - 1;
+          }
+          request.response.headers.set(
+            'content-range',
+            'bytes $start-$end/${payload.length}',
+          );
+        }
+        request.response.statusCode = 200; // the 139 bug
+        request.response.contentLength = end - start + 1;
+        request.response.add(payload.sublist(start, end + 1));
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${cdn.port}/movie.mkv'),
+        const {},
+      );
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      for (final (range, slice) in [
+        ('bytes=100-199', payload.sublist(100, 200)),
+        ('bytes=900-', payload.sublist(900)),
+        ('bytes=-50', payload.sublist(950)),
+      ]) {
+        final request = await client.getUrl(proxyUrl);
+        request.headers.set(HttpHeaders.rangeHeader, range);
+        final response = await request.close();
+        final bytes = await response.fold<List<int>>(
+          [],
+          (all, chunk) => all..addAll(chunk),
+        );
+        expect(response.statusCode, 206, reason: range);
+        expect(bytes, slice, reason: range);
+      }
+    });
+
+    test('range-ignoring upstream is sliced, 416 retried whole', () async {
+      final payload = List.generate(1000, (i) => i % 251);
+      var rejectRange = false;
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        if (range != null && rejectRange) {
+          request.response.statusCode = 416;
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = 200;
+        request.response.contentLength = payload.length;
+        request.response.add(payload);
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${cdn.port}/movie.mkv'),
+        const {},
+      );
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      Future<List<int>> get(String range) async {
+        final request = await client.getUrl(proxyUrl);
+        request.headers.set(HttpHeaders.rangeHeader, range);
+        final response = await request.close();
+        expect(response.statusCode, 206, reason: range);
+        return response.fold<List<int>>([], (all, c) => all..addAll(c));
+      }
+
+      expect(await get('bytes=100-199'), payload.sublist(100, 200));
+      rejectRange = true;
+      expect(await get('bytes=500-599'), payload.sublist(500, 600));
+    });
+
+    test('large reads fetch segments in parallel, in order', () async {
+      final payload = List.generate(100000, (i) => i % 251);
+      var inFlight = 0;
+      var maxInFlight = 0;
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        final range = request.headers.value(HttpHeaders.rangeHeader)!;
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+        final start = int.parse(m.group(1)!);
+        final end = int.parse(m.group(2)!);
+        request.response.statusCode = 206;
+        request.response.headers.set(
+          'content-range',
+          'bytes $start-$end/${payload.length}',
+        );
+        request.response.contentLength = end - start + 1;
+        request.response.add(payload.sublist(start, end + 1));
+        await request.response.close();
+        inFlight--;
+      });
+      addTearDown(() => cdn.close(force: true));
+      final oldSegment = MediaServerProxy.segmentBytes;
+      MediaServerProxy.segmentBytes = 4096;
+      addTearDown(() => MediaServerProxy.segmentBytes = oldSegment);
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${cdn.port}/movie.mkv'),
+        const {},
+      );
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final response = await request.close();
+      final bytes = await response.fold<List<int>>(
+        [],
+        (all, chunk) => all..addAll(chunk),
+      );
+      expect(response.statusCode, 206);
+      expect(bytes, payload);
+      expect(maxInFlight, greaterThan(1));
+    });
   });
 }
