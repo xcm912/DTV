@@ -60,11 +60,13 @@ int main(void) {
       "minimize command recognized for runner-level handling");
   Check(!DtvInputGuardIsMinimizeCommand(WM_SYSCOMMAND, SC_RESTORE),
       "restore command is not treated as minimize");
-  Check(DtvWindowShouldClickThrough(TRUE, TRUE),
+  Check(DtvWindowShouldClickThrough(TRUE, TRUE, FALSE),
       "minimized window must click through to the desktop");
-  Check(DtvWindowShouldClickThrough(FALSE, FALSE),
+  Check(DtvWindowShouldClickThrough(FALSE, FALSE, FALSE),
       "hidden window must click through to the desktop");
-  Check(!DtvWindowShouldClickThrough(FALSE, TRUE),
+  Check(DtvWindowShouldClickThrough(FALSE, TRUE, TRUE),
+      "cloaked window (Win+D/virtual desktop) must click through");
+  Check(!DtvWindowShouldClickThrough(FALSE, TRUE, FALSE),
       "visible restored window stays clickable");
   Check(DtvWindowShouldRepaint(WM_SIZE, SIZE_RESTORED),
       "restore repaints instead of returning transparent");
@@ -100,30 +102,39 @@ int main(void) {
   SetCapture(child);
   Pump(350);
   Check(GetCapture() == NULL, "lost button-up releases without activation event");
+  ShowWindow(app, SW_SHOW);
+  Pump(50);
+  Check(!DtvInputGuardHitTestTransparent(&guard),
+      "visible window hit-tests normally while in use");
   ShowWindow(app, SW_MINIMIZE);
   SetCapture(helper);
   Pump(350);
   Check(GetCapture() == NULL, "timer clears stale capture while minimized");
-  Check((GetWindowLong(app, GWL_EXSTYLE) &
-         (WS_EX_TRANSPARENT | WS_EX_LAYERED)) ==
-            (WS_EX_TRANSPARENT | WS_EX_LAYERED),
+  Check(DtvInputGuardHitTestTransparent(&guard),
       "minimized window rectangle clicks through to the desktop");
-  ShowWindow(app, SW_RESTORE);
-  Pump(350);
   Check((GetWindowLong(app, GWL_EXSTYLE) &
          (WS_EX_TRANSPARENT | WS_EX_LAYERED)) == 0,
+      "guard never adds layered click-through styles (recurrence suspect)");
+  ShowWindow(app, SW_RESTORE);
+  Pump(350);
+  Check(!DtvInputGuardHitTestTransparent(&guard),
       "restored window is clickable again");
   ShowWindow(app, SW_HIDE);
   Pump(350);
-  Check((GetWindowLong(app, GWL_EXSTYLE) &
-         (WS_EX_TRANSPARENT | WS_EX_LAYERED)) ==
-            (WS_EX_TRANSPARENT | WS_EX_LAYERED),
+  Check(DtvInputGuardHitTestTransparent(&guard),
       "tray-hidden window rectangle clicks through to the desktop");
   ShowWindow(app, SW_SHOW);
   Pump(350);
+  Check(!DtvInputGuardHitTestTransparent(&guard),
+      "shown window is clickable again");
+  // Leftover styles from a plugin or an older build are stripped once the
+  // window is visible again, so it cannot stay blank yet blocking.
+  SetWindowLong(app, GWL_EXSTYLE,
+      GetWindowLong(app, GWL_EXSTYLE) | WS_EX_TRANSPARENT | WS_EX_LAYERED);
+  Pump(350);
   Check((GetWindowLong(app, GWL_EXSTYLE) &
          (WS_EX_TRANSPARENT | WS_EX_LAYERED)) == 0,
-      "shown window is clickable again");
+      "leftover click-through styles stripped while visible");
   SetCapture(child);
   DtvInputGuardStop(&guard);
   Check(GetCapture() == NULL, "shutdown releases capture and stops timer");

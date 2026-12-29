@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.47-blue" alt="Version 1.1.47">
+  <img src="https://img.shields.io/badge/version-1.1.48-blue" alt="Version 1.1.48">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.47**：WebDAV 移动云盘（139）播放修复与 4K 流畅度——中转代理规范化 Range 回答（139 返回 200 部分内容改写 206、忽略 Range 时本地切片、416 重试），大文件分段并行拉取绕单连接限速；MPV 缓存参数改为播放前生效，4K 软解线程、卡顿恢复等待与音频缓冲调优（参考 Arcane 的 mpv.conf 公开配置思路）。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.48**：Win 不可见窗口挡桌面复发修复——撤销 1.1.42 的 layered 点击穿透样式切换（本身可能复活矩形、空白化表面且漏判 cloaked），改命中测试不变式：最小化/隐藏/Win+D cloaked 时点击直达桌面，恢复强重绘。
 
 ---
 

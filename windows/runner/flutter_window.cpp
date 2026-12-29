@@ -60,18 +60,25 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Minimize and hide can be consumed by plugins. Clean up before delegation.
   if (DtvInputGuardHandleMessage(&input_guard_, message, wparam)) return 0;
 
-  // Jason真机（1.1.38 后仍复现）：打开/最小化后桌面左部约 60% 不能
-  // 点击/右键，右侧正常。审计结论：全进程只有一个顶层窗口（本窗口；
-  // tray 只挂 Shell_NotifyIcon、screen_retriever 不建窗、webview 未在
-  // Windows 注册、media_kit 走纹理），被挡区域的边界就是本窗口矩形——
-  // 窗口矩形还在桌面上方拦截点击，但 Flutter 表面没有在画，看起来
-  // 不存在。1.1.38 的拦截式强制最小化（SW_FORCEMINIMIZE 后再
-  // SetWindowPos(HWND_BOTTOM) 且不走 DefWindowProc）本身就可能把已
-  // 最小化窗口的矩形重新摆回桌面上方、又不触发重绘，故撤销拦截：
-  // SC_MINIMIZE 交回系统默认处理。真正的防线在输入守卫的不变式：
-  // 窗口只要处于最小化/隐藏状态就带点击穿透扩展样式（100 ms 定时器
-  // 持续执法），矩形即使被任何路径复活也挡不住桌面；恢复/显示时
-  // 立即摘掉穿透并强制重绘（见下），窗口不会以透明矩形回来。
+  // Jason真机（1.1.38 后仍复现，1.1.47 使用几分钟后又复现）：桌面左部
+  // 约 2/3 不能点击/右键，右侧正常。审计结论：全进程只有一个顶层窗口
+  // （本窗口；tray 只挂 Shell_NotifyIcon、screen_retriever 不建窗、
+  // webview 未在 Windows 注册、media_kit 走纹理），被挡区域的边界就是
+  // 本窗口矩形——矩形还在桌面上方拦截点击，但 Flutter 表面没有在画。
+  // 1.1.42 的不变式（最小化/隐藏时给窗口加 WS_EX_TRANSPARENT|
+  // WS_EX_LAYERED 并 SetWindowPos 刷新框架、100 ms 定时器执法）真机
+  // 仍复现，且它本身可疑：对已最小化窗口 SetWindowPos 可能把矩形
+  // 摆回桌面上方，反复切换 WS_EX_LAYERED 又可能让 Flutter 合成表面
+  // 空白；判定还漏了 cloaked 状态（Win+D/虚拟桌面时 IsWindowVisible
+  // 为真、IsIconic 为假，旧不变式认为窗口可点）。故撤销样式切换，
+  // 改不变式为命中测试：窗口只要最小化/隐藏/cloaked，WM_NCHITTEST
+  // 一律返回 HTTRANSPARENT，点击直达桌面——每次点击现查状态，不依赖
+  // 定时器、不改扩展样式、不碰已最小化窗口的框架。恢复/显示时摘掉
+  // 残留穿透样式并强制整窗重绘，窗口不会以透明矩形回来。
+  if (message == WM_NCHITTEST &&
+      DtvInputGuardHitTestTransparent(&input_guard_)) {
+    return HTTRANSPARENT;
+  }
   if (message == WM_ERASEBKGND) {
     // Opaque erase: if the Flutter surface ever comes back blank, the
     // window shows as a solid dark rectangle the user can see and close,
@@ -93,8 +100,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     // A delegated handler may itself change capture or window visibility.
     DtvInputGuardHandleMessage(&input_guard_, message, wparam);
     if (repaint) {
-      DtvInputGuardEnforceClickThrough(&input_guard_);
-      ::InvalidateRect(hwnd, nullptr, TRUE);
+      DtvInputGuardStripClickThroughStyles(&input_guard_);
+      ::RedrawWindow(hwnd, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |
+                         RDW_UPDATENOW);
       flutter_controller_->ForceRedraw();
     }
     if (result) {

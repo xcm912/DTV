@@ -1,5 +1,11 @@
 #include "windows_input_guard.h"
 
+#include <dwmapi.h>
+
+#ifndef DWMWA_CLOAKED
+#define DWMWA_CLOAKED 14
+#endif
+
 static BOOL MouseButtonDown(void) {
   const int keys[] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
   int i;
@@ -19,8 +25,27 @@ BOOL DtvInputGuardIsMinimizeCommand(UINT message, WPARAM wparam) {
          (wparam & 0xfff0) == SC_MINIMIZE;
 }
 
-BOOL DtvWindowShouldClickThrough(BOOL is_iconic, BOOL is_visible) {
-  return is_iconic || !is_visible;
+BOOL DtvWindowShouldClickThrough(BOOL is_iconic, BOOL is_visible,
+                                 BOOL is_cloaked) {
+  return is_iconic || !is_visible || is_cloaked;
+}
+
+BOOL DtvWindowIsCloaked(HWND window) {
+  DWORD cloaked = 0;
+  if (!window || !IsWindow(window)) return FALSE;
+  if (FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked,
+                                   sizeof(cloaked)))) {
+    return FALSE;
+  }
+  return cloaked != 0;
+}
+
+BOOL DtvInputGuardHitTestTransparent(DtvWindowsInputGuard* guard) {
+  HWND window = guard->window;
+  if (!window || !IsWindow(window)) return FALSE;
+  return DtvWindowShouldClickThrough(IsIconic(window),
+                                     IsWindowVisible(window),
+                                     DtvWindowIsCloaked(window));
 }
 
 BOOL DtvWindowShouldRepaint(UINT message, WPARAM wparam) {
@@ -35,29 +60,21 @@ BOOL DtvWindowShouldRepaint(UINT message, WPARAM wparam) {
   return FALSE;
 }
 
-void DtvInputGuardEnforceClickThrough(DtvWindowsInputGuard* guard) {
+void DtvInputGuardStripClickThroughStyles(DtvWindowsInputGuard* guard) {
   HWND window;
-  BOOL should;
   LONG ex_style;
-  BOOL applied;
   if (!guard->window || !IsWindow(guard->window)) return;
   window = guard->window;
-  should = DtvWindowShouldClickThrough(IsIconic(window),
-                                       IsWindowVisible(window));
+  // Never touch styles or frame of a minimized/hidden/cloaked window:
+  // SetWindowPos frame refresh on such a window can resurrect its
+  // rectangle over the desktop. Hit-testing (WM_NCHITTEST ->
+  // HTTRANSPARENT) already keeps the desktop clickable in that state,
+  // with no extended-style toggle that could blank the Flutter surface.
+  if (DtvInputGuardHitTestTransparent(guard)) return;
   ex_style = GetWindowLong(window, GWL_EXSTYLE);
-  applied = (ex_style & (WS_EX_TRANSPARENT | WS_EX_LAYERED)) ==
-            (WS_EX_TRANSPARENT | WS_EX_LAYERED);
-  if (should == applied) return;
-  if (should) {
-    SetWindowLong(window, GWL_EXSTYLE,
-                  ex_style | WS_EX_TRANSPARENT | WS_EX_LAYERED);
-    // A layered window without attributes can stay invisible; pin alpha to
-    // fully opaque so only hit-testing passes through, never painting.
-    SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
-  } else {
-    SetWindowLong(window, GWL_EXSTYLE,
-                  ex_style & ~(WS_EX_TRANSPARENT | WS_EX_LAYERED));
-  }
+  if ((ex_style & (WS_EX_TRANSPARENT | WS_EX_LAYERED)) == 0) return;
+  SetWindowLong(window, GWL_EXSTYLE,
+                ex_style & ~(WS_EX_TRANSPARENT | WS_EX_LAYERED));
   SetWindowPos(window, NULL, 0, 0, 0, 0,
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
                    SWP_FRAMECHANGED);
@@ -111,13 +128,13 @@ BOOL DtvInputGuardHandleMessage(DtvWindowsInputGuard* guard, UINT message,
       (message == WM_SYSCOMMAND &&
        ((wparam & 0xfff0) == SC_MINIMIZE || (wparam & 0xfff0) == SC_CLOSE));
   if (force || timer || message == WM_EXITSIZEMOVE) Release(guard, force);
-  // The 100 ms timer keeps this invariant true even when a state change
-  // arrives through a path that sends no message we handle (taskbar,
-  // Win+D, tray show, plugin ShowWindowAsync). Restore/show messages clear
-  // click-through immediately so the real window is clickable at once.
+  // Click-through itself needs no timer: WM_NCHITTEST evaluates the
+  // window state on every click. The timer only strips leftover
+  // click-through styles once the window is visible and clickable again,
+  // covering state changes that arrive without a handled message.
   if (timer || force || DtvWindowShouldRepaint(message, wparam) ||
       message == WM_SIZE || message == WM_SHOWWINDOW) {
-    DtvInputGuardEnforceClickThrough(guard);
+    DtvInputGuardStripClickThroughStyles(guard);
   }
   return timer;
 }
