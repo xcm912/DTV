@@ -32,6 +32,26 @@ static void Pump(int milliseconds) {
   }
 }
 
+// Explicitly bring the window back to a restored, visible state and wait
+// until it is no longer iconic. Earlier steps send a real SC_MINIMIZE,
+// which DefWindowProc turns into an actual minimize; SW_SHOW does not
+// undo that (packaging #108 asserted "visible" with iconic=1, where
+// click-through is the correct guard behavior). Only SW_RESTORE (with
+// SW_SHOWNORMAL as a fallback) ends a minimize.
+static void EnsureWindowRestored(HWND app) {
+  ULONGLONG until;
+  if (!IsWindowVisible(app)) ShowWindow(app, SW_SHOW);
+  if (!IsIconic(app)) return;
+  ShowWindow(app, SW_RESTORE);
+  until = GetTickCount64() + 5000;
+  while (IsIconic(app) && GetTickCount64() < until) Pump(50);
+  if (IsIconic(app)) {
+    ShowWindow(app, SW_SHOWNORMAL);
+    until = GetTickCount64() + 5000;
+    while (IsIconic(app) && GetTickCount64() < until) Pump(50);
+  }
+}
+
 // The test window lives on a private desktop that is never switched to, so
 // DWM may report it cloaked briefly after the first ShowWindow, before it
 // is composited. That transient cloaked state correctly hit-tests
@@ -41,8 +61,12 @@ static void Pump(int milliseconds) {
 // raw state so any future failure shows which input disagreed.
 static void CheckHitTestSettles(HWND app, BOOL expected_transparent,
                                 const char* name) {
-  ULONGLONG until = GetTickCount64() + 2000;
+  ULONGLONG until;
   DWORD cloaked = 0;
+  // A "clickable" assertion is only meaningful on a restored window:
+  // restore first and wait for iconic=0 before judging hit-testing.
+  if (!expected_transparent) EnsureWindowRestored(app);
+  until = GetTickCount64() + 2000;
   while (DtvInputGuardHitTestTransparent(&guard) != expected_transparent &&
          GetTickCount64() < until) {
     Pump(50);
@@ -58,11 +82,13 @@ static void CheckHitTestSettles(HWND app, BOOL expected_transparent,
     printf("note: cycling minimize/restore to composite test window\n");
     ShowWindow(app, SW_MINIMIZE);
     Pump(100);
-    ShowWindow(app, SW_RESTORE);
+    // The cycle must end restored (iconic=0), never parked minimized.
+    EnsureWindowRestored(app);
     until = GetTickCount64() + 5000;
     while (DtvInputGuardHitTestTransparent(&guard) && GetTickCount64() < until) {
       Pump(50);
     }
+    EnsureWindowRestored(app);
   }
   if (FAILED(DwmGetWindowAttribute(app, DWMWA_CLOAKED, &cloaked,
                                    sizeof(cloaked)))) {
@@ -150,7 +176,11 @@ int main(void) {
   SetCapture(child);
   Pump(350);
   Check(GetCapture() == NULL, "lost button-up releases without activation event");
-  ShowWindow(app, SW_SHOW);
+  // The SC_MINIMIZE step above really minimized the window via
+  // DefWindowProc, and SW_SHOW leaves it iconic (#108: iconic=1 at this
+  // assertion). Restore explicitly; CheckHitTestSettles also waits for
+  // iconic=0 before asserting.
+  ShowWindow(app, SW_RESTORE);
   CheckHitTestSettles(app, FALSE,
       "visible window hit-tests normally while in use");
   ShowWindow(app, SW_MINIMIZE);
