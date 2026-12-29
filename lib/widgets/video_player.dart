@@ -57,6 +57,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final VoidCallback? onNextEpisode;
   final bool hasNextEpisode;
   final List<String> episodeTitles;
+  final String episodePickerLabel;
   final int episodeIndex;
   final ValueChanged<int>? onEpisodeSelected;
 
@@ -112,6 +113,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.onNextEpisode,
     this.hasNextEpisode = false,
     this.episodeTitles = const [],
+    this.episodePickerLabel = '选集',
     this.episodeIndex = 0,
     this.onEpisodeSelected,
     this.sourceOptions = const [],
@@ -1016,10 +1018,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                 child: Text(
-                  '选集',
+                  widget.episodePickerLabel,
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ),
