@@ -763,7 +763,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     _probesPaused = true;
     _stopProbes();
     _backgroundProbeTimer?.cancel();
-    _backgroundProbeTimer = Timer(const Duration(seconds: 8), () {
+    // 15s, not 8: the CMS startup watchdog needs up to 12s to
+    // declare a stall and fall back; probes resuming at 8s
+    // competed with that exact startup window.
+    _backgroundProbeTimer = Timer(const Duration(seconds: 15), () {
       _probesPaused = false;
       if (mounted) _queueProbes(_availableSources);
     });

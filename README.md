@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.51-blue" alt="Version 1.1.51">
+  <img src="https://img.shields.io/badge/version-1.1.52-blue" alt="Version 1.1.52">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.51**：a139 两张诊断截图深挖——139 CDN 回 text/plain 错误页时中转自动换 Referer/Origin/UA 策略重新取链重试、诊断带脱敏响应体；分段流式供数、短段续传，音频文件一律进底部音频条不进影视页。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.52**：播放保亮改引用计数——iOS WebDAV mp4 播放中屏幕变暗直到息屏，根因是全局保亮开关被多个播放器各自开关、任一暂停/销毁就关掉正在播的那个；现所有视频路径（影视/WebDAV/Emby/直播含 iOS FLV）播放中保亮、暂停/退出释放，互不影响；采集 m3u8 代理路由失败自动回退直连，播放优先于去广告。
 
 ---
 
