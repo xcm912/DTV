@@ -66,7 +66,9 @@ Map<String, String> mpvPlaybackProperties({
     // Software-decode fallback threading (Hi10P / unsupported profiles);
     // 4K software decode needs the wider thread pool Arcane's tuned
     // mpv.conf hints at, smaller sources start faster with 4.
-    'vd-lavc-threads': uhd ? '8' : '4',
+    // 0 = one thread per core; a fixed 8 underuses many-core
+    // desktops and oversubscribes small TV boxes alike.
+    'vd-lavc-threads': uhd ? '0' : '4',
     // Network sources: give slow CDNs time before declaring failure.
     'network-timeout': '30',
     // Subtitles: Chinese-first track preference, legacy GBK subtitle files,
@@ -74,7 +76,18 @@ Map<String, String> mpvPlaybackProperties({
     'slang': 'chs,sc,zh-Hans,zh-CN,chi,zho,zh',
     'sub-codepage': 'gb18030',
     'sub-ass-vsfilter-color-compat': 'no',
-    if (uhdHighFps) ...{
+    if (uhd && isWindows && !isLive) ...{
+      // Downscaling 4K with spline36/mitchell costs more GPU
+      // than the frame budget on integrated graphics at any
+      // fps; bilinear keeps 4K smooth, sharpness loss is minor
+      // when shrinking. Hardware decode stays VideoController's.
+      'scale': 'bilinear',
+      'dscale': 'bilinear',
+      'cscale': 'bilinear',
+      'deband': 'no',
+      'correct-downscaling': 'no',
+      'sigmoid-upscaling': 'no',
+    } else if (uhdHighFps) ...{
       // 4K60 on integrated graphics: scaler passes are the frame budget.
       // Hardware decode stays under VideoController's auto selection.
       'scale': 'bilinear',
@@ -101,20 +114,20 @@ Map<String, String> mpvPlaybackProperties({
       // Forward/back packet cache: the main defence against network-source
       // stalls and seek-back reloads. Desktop gets the larger budget.
       'demuxer-max-bytes':
-          '${(isWindows ? (uhd ? 512 : 256) : 128) * 1024 * 1024}',
+          '${(isWindows ? (uhd ? 768 : 256) : (uhd ? 256 : 128)) * 1024 * 1024}',
       'demuxer-max-back-bytes':
-          '${(isWindows ? (uhd ? 128 : 64) : 32) * 1024 * 1024}',
+          '${(isWindows ? (uhd ? 192 : 64) : 32) * 1024 * 1024}',
       'cache': 'yes',
       'cache-pause': 'yes',
       // Wait for a fuller cushion before resuming a stalled 4K
       // stream: resuming on 1s of cache just stalls again and
       // the audio clock runs ahead of the dropped video.
       'cache-pause-wait': uhd ? '3' : '1',
-      'cache-secs': '60',
-      'demuxer-readahead-secs': '30',
+      'cache-secs': uhd ? '120' : '60',
+      'demuxer-readahead-secs': uhd ? '60' : '30',
       // A deeper audio queue rides out network jitter without
       // the audio/video drift a starved 0.2s default produces.
-      'audio-buffer': '0.5',
+      'audio-buffer': uhd ? '1.0' : '0.5',
     } else ...{
       // Explicit live values: the backends now apply the VOD
       // cache set at player creation (before loadfile, so the
