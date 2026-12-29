@@ -17,6 +17,7 @@ import '../services/live_playback_service.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../providers/settings_provider.dart';
 import '../providers/android_tv_provider.dart';
+import 'horizontal_mouse_scroll.dart';
 import 'remote_action.dart';
 import 'video_controls.dart';
 import 'iduanju_video.dart';
@@ -1032,7 +1033,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
                 ),
                 SizedBox(
                   height: 44,
-                  child: ListView.separated(
+                  child: HorizontalMouseScroll(
+                    builder: (context, controller) => ListView.separated(
+                    controller: controller,
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     itemCount: sources.length,
@@ -1093,6 +1096,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
                         ),
                       );
                     },
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
