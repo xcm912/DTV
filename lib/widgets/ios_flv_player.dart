@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../services/live_stall_monitor.dart';
+import '../services/playback_wakelock.dart';
 
 class IosFlvPlayer extends StatefulWidget {
   const IosFlvPlayer({
@@ -40,6 +41,10 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
   bool _streamWarning = false;
   bool _retryRequested = false;
   bool _background = false;
+  // Same reference-counted lease as EchoVideoPlayer; media_kit's
+  // own Video wakelock is disabled below because its pause would
+  // flip the global switch off for every other player.
+  final _wakelock = PlaybackWakelockLease();
 
   @override
   void initState() {
@@ -116,6 +121,13 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
 
   void _checkPlayback() {
     final player = _player;
+    _wakelock.setPlaying(
+      !_background &&
+          _status.value != _StreamStatus.failed &&
+          (player?.state.playing == true ||
+              player?.state.buffering == true ||
+              _waitingForPlayback),
+    );
     if (!mounted ||
         player == null ||
         _background ||
@@ -179,10 +191,12 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       _background = true;
+      _wakelock.release();
       _retry?.cancel();
       _retry = null;
     } else if (state == AppLifecycleState.resumed) {
       _background = false;
+      _wakelock.refresh();
       _health.reset(_player?.state.position ?? Duration.zero);
       if (_retryRequested) _scheduleRetry();
     }
@@ -190,6 +204,7 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
 
   @override
   void dispose() {
+    _wakelock.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _retry?.cancel();
     _watchdog?.cancel();
@@ -208,6 +223,7 @@ class _IosFlvPlayerState extends State<IosFlvPlayer>
     }
     return Video(
       controller: video,
+      wakelock: false,
       resumeUponEnteringForegroundMode: true,
       controls: (state) => Stack(
         fit: StackFit.expand,
