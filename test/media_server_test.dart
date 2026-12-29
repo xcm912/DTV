@@ -1292,5 +1292,104 @@ void main() {
       expect(seen['/signed/stream/0/video.m3u8']?['query'], 'sign=vid%2F2');
       expect(seen['/signed/stream/0/audio.m3u8']?['query'], 'sign=aud%2F1');
     });
+
+    test('139 segment 200 octet-stream gets a playable shape', () async {
+      // Jason's 1.1.53 diagnostic: player asked bytes=0-, 139
+      // answered 200, no Content-Range, 595396 octet-stream
+      // bytes, and the relay answered a range-less chunked 206
+      // the player stalled on. Extensionless TS segment here.
+      final segment = List<int>.generate(595396, (i) => i % 251);
+      for (var i = 0; i < segment.length; i += 188) {
+        segment[i] = 0x47; // TS sync byte
+      }
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        final path = request.uri.path;
+        if (path.endsWith('master.m3u8') || path.endsWith('video.m3u8')) {
+          final body = path.endsWith('master.m3u8')
+              ? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\n'
+                    'video.m3u8?sign=v1\n'
+              : '#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\n'
+                    'segdata?sign=s1\n#EXT-X-ENDLIST\n';
+          request.response.headers.contentType = ContentType.text;
+          request.response.contentLength = body.length;
+          request.response.write(body);
+        } else {
+          // 139 ignores Range: whole segment, 200, octet-stream.
+          request.response.statusCode = 200;
+          request.response.headers.contentType = ContentType.binary;
+          request.response.contentLength = segment.length;
+          request.response.add(segment);
+        }
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final dav = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dav.listen((request) async {
+        request.response.statusCode = 302;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://127.0.0.1:${cdn.port}/signed/master.m3u8?sign=m1',
+        );
+        await request.response.close();
+      });
+      addTearDown(() => dav.close(force: true));
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${dav.port}/a139/movie.mp4'),
+        const {},
+        knownLength: 236949636,
+      );
+      expect(await MediaServerProxy.probe(proxyUrl), isNull);
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      Future<String> getText(Uri url) async {
+        final response = await (await client.getUrl(url)).close();
+        return response.transform(utf8.decoder).join();
+      }
+
+      final master = await getText(proxyUrl);
+      final variantLine = master
+          .split('\n')
+          .firstWhere((l) => l.endsWith('video.m3u8'));
+      final variant = await getText(proxyUrl.resolve(variantLine));
+      final segLine = variant
+          .split('\n')
+          .firstWhere((l) => l.contains('/hls/') && !l.startsWith('#'));
+      final segUrl = proxyUrl.resolve(segLine);
+
+      // Open range from 0: plain 200, exact length, TS type.
+      final open = await client.getUrl(segUrl);
+      open.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final openResponse = await open.close();
+      final openBytes = await openResponse.fold<List<int>>(
+        [],
+        (all, c) => all..addAll(c),
+      );
+      expect(openResponse.statusCode, 200);
+      expect(openResponse.contentLength, segment.length);
+      expect(openResponse.headers.contentType?.mimeType, 'video/mp2t');
+      expect(openBytes, segment);
+
+      // Bounded window: real 206 with synthesised Content-Range.
+      final bounded = await client.getUrl(segUrl);
+      bounded.headers.set(HttpHeaders.rangeHeader, 'bytes=100-199');
+      final boundedResponse = await bounded.close();
+      final boundedBytes = await boundedResponse.fold<List<int>>(
+        [],
+        (all, c) => all..addAll(c),
+      );
+      expect(boundedResponse.statusCode, 206);
+      expect(
+        boundedResponse.headers.value(HttpHeaders.contentRangeHeader),
+        'bytes 100-199/${segment.length}',
+      );
+      expect(boundedResponse.contentLength, 100);
+      expect(boundedBytes, segment.sublist(100, 200));
+
+      // The failure-page diagnostic now shows the whole chain.
+      expect(MediaServerProxy.lastUpstreamShape, contains('链:'));
+      expect(MediaServerProxy.lastUpstreamShape, contains('列表'));
+      expect(MediaServerProxy.lastUpstreamShape, contains('分片'));
+    });
   });
 }
