@@ -67,7 +67,7 @@ class AndroidVideoBackend extends VideoPlayerPlatform {
     final mpv = mpvPlayer(id)?.platform;
     if (mpv is NativePlayer) {
       await applyMpvPlaybackProperties(mpv.setProperty,
-          isLive: true, platform: MpvPlatform.android);
+          isLive: false, platform: MpvPlatform.android);
     }
     return id;
   }
