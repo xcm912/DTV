@@ -457,6 +457,16 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
     // message instead of only a player timeout.
     final diagnostic = await MediaServerProxy.probe(relay.url);
     if (!mounted) return;
+    // 139 returns a transcoded HLS master playlist for some
+    // files (1.1.53): rename the relay URL to .m3u8 so the
+    // player picks its HLS pipeline (format hint, ad filter)
+    // instead of sniffing by the original file extension.
+    // The relay routes by token, so the name is free to change.
+    final playUrl = MediaServerProxy.isHls(relay.url)
+        ? relay.url.replace(
+            pathSegments: [...relay.url.pathSegments.take(1), 'playlist.m3u8'],
+          )
+        : relay.url;
     if (diagnostic != null) {
       ScaffoldMessenger.of(
         context,
@@ -465,7 +475,7 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PlayPage(
-          videoUrl: relay.url.toString(),
+          videoUrl: playUrl.toString(),
           title: entry.name,
           isLive: false,
           httpHeaders: relay.headers,
