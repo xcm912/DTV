@@ -257,6 +257,54 @@ final embyServersProvider = FutureProvider(
 
 enum DavKind { directory, video, audio, image, other }
 
+/// Audio file extensions recognised in WebDAV listings (Jason
+/// 1.1.50: flac/mp3/m4a and friends must all show as music).
+/// Playback support per kernel is decided in the audio player:
+/// MPV plays all of these; ExoPlayer / AVFoundation cover the
+/// common ones and exotic formats route to MPV there.
+const davAudioExtensions = {
+  'mp3',
+  'flac',
+  'm4a',
+  'm4b',
+  'm4p',
+  'aac',
+  'wav',
+  'wave',
+  'ogg',
+  'oga',
+  'opus',
+  'ape',
+  'wma',
+  'aiff',
+  'aif',
+  'aifc',
+  'caf',
+  'amr',
+  'awb',
+  'ac3',
+  'eac3',
+  'dts',
+  'mka',
+  'mid',
+  'midi',
+  'ra',
+  'ram',
+  'shn',
+  'tta',
+  'wv',
+  'dsf',
+  'dff',
+  'alac',
+  'mp2',
+  'mp1',
+  'gsm',
+};
+
+/// Lowercase extension of a file name, '' when there is none.
+String davFileExtension(String name) =>
+    name.contains('.') ? name.split('.').last.toLowerCase() : '';
+
 class DavEntry {
   const DavEntry({
     required this.name,
@@ -291,10 +339,11 @@ class DavEntry {
       'mpeg',
       'rmvb',
     };
-    const audio = {'mp3', 'flac', 'aac', 'ogg', 'wav', 'm4a', 'ape', 'wma'};
     const image = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic'};
     if (type.startsWith('video/') || video.contains(ext)) return DavKind.video;
-    if (type.startsWith('audio/') || audio.contains(ext)) return DavKind.audio;
+    if (type.startsWith('audio/') || davAudioExtensions.contains(ext)) {
+      return DavKind.audio;
+    }
     if (type.startsWith('image/') || image.contains(ext)) return DavKind.image;
     return DavKind.other;
   }
