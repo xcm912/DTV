@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'horizontal_mouse_scroll.dart';
+
 class CategorySelector extends StatelessWidget {
   final String selectedCategory;
   final List<String> categories;
@@ -14,7 +16,9 @@ class CategorySelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
+    return HorizontalMouseScroll(
+      builder: (context, controller) => SingleChildScrollView(
+      controller: controller,
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Row(
@@ -55,7 +59,8 @@ class CategorySelector extends StatelessWidget {
           ),
         );
       }).toList(),
-    ),
-  );
-}
+      ),
+      ),
+    );
+  }
 }
