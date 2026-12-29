@@ -268,6 +268,40 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('CMS proxy open failure falls back to the origin playlist', (tester) async {
+    const url = 'https://fixture.test/cms-fail.m3u8';
+    await showPlayer(tester, url, cms: true);
+    expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+    video.events[0]!.addError(PlatformException(code: 'VideoError', message: 'HTTP 502'));
+    await tester.pump();
+    await tester.pump();
+    expect(video.sources, hasLength(2));
+    expect(video.sources.last.uri, url);
+    expect(video.sources.last.httpHeaders['referer'], 'https://example.test/player');
+    video.ready(1);
+    await tester.pump();
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('CMS proxy stall falls back to the origin playlist', (tester) async {
+    const url = 'https://fixture.test/cms-stall.m3u8';
+    await showPlayer(tester, url, cms: true);
+    expect(video.sources.single.uri, 'http://127.0.0.1:1234/proxy/index.m3u8');
+    video.ready(0);
+    await tester.pump();
+    // Playing but position never advances: the 12s CMS startup
+    // watchdog must retry the origin instead of declaring failure.
+    await tester.pump(const Duration(seconds: 12));
+    await tester.pump();
+    expect(video.sources, hasLength(2));
+    expect(video.sources.last.uri, url);
+    video.ready(1);
+    await tester.pump();
+    expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a stalled CMS start tries the same episode on the standby line', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMessageHandler(
       'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
