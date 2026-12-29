@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -101,11 +102,12 @@ void main() {
       expect(client.authHeaders['Authorization'], startsWith('Basic '));
     });
 
-    test('percent-encoded displayname decodes to Chinese, href stays encoded',
-        () {
-      // Jason's server percent-encodes displayname itself; other clients
-      // show Chinese, DTV showed %23%E5%89%A7%E9%9B%86 style names.
-      const xml = '''<?xml version="1.0"?>
+    test(
+      'percent-encoded displayname decodes to Chinese, href stays encoded',
+      () {
+        // Jason's server percent-encodes displayname itself; other clients
+        // show Chinese, DTV showed %23%E5%89%A7%E9%9B%86 style names.
+        const xml = '''<?xml version="1.0"?>
 <multistatus xmlns="DAV:">
  <response><href>/dav/</href><propstat><prop><displayname>dav</displayname>
   <resourcetype><collection/></resourcetype></prop></propstat></response>
@@ -125,21 +127,57 @@ void main() {
   <displayname>100%20off.mkv</displayname><resourcetype/>
   <getcontenttype>video/x-matroska</getcontenttype></prop></propstat></response>
 </multistatus>''';
-      final entries = WebDavClient.parsePropfind(
-        xml,
-        Uri.parse('http://192.168.1.10:5005/dav/'),
+        final entries = WebDavClient.parsePropfind(
+          xml,
+          Uri.parse('http://192.168.1.10:5005/dav/'),
+        );
+        final byName = {for (final e in entries) e.name: e};
+        expect(byName.keys, containsAll(['#剧集', '[国漫] 一人之下 (2025) [附剧季] 4K']));
+        expect(byName['电影 歌曲.mp3']?.kind, DavKind.audio);
+        // A literal %20 in the real file name is not decoded away.
+        expect(byName.keys, contains('100%20off.mkv'));
+        // Navigation/playback hrefs remain percent-encoded.
+        expect(
+          byName['#剧集']!.href,
+          'http://192.168.1.10:5005/dav/%23%E5%89%A7%E9%9B%86/',
+        );
+        expect(byName['电影 歌曲.mp3']!.href, contains('%E7%94%B5%E5%BD%B1%20'));
+      },
+    );
+
+    test('audio wins over conflicting video signals (a139 flac)', () {
+      DavEntry entry(String name, String href, String? type) => DavEntry(
+        name: name,
+        href: href,
+        isDirectory: false,
+        contentType: type,
       );
-      final byName = {for (final e in entries) e.name: e};
-      expect(byName.keys, containsAll(['#剧集', '[国漫] 一人之下 (2025) [附剧季] 4K']));
-      expect(byName['电影 歌曲.mp3']?.kind, DavKind.audio);
-      // A literal %20 in the real file name is not decoded away.
-      expect(byName.keys, contains('100%20off.mkv'));
-      // Navigation/playback hrefs remain percent-encoded.
+      // .flac name the server labels video, and a video-named
+      // file the server labels audio/flac (Jason's diagnostic):
+      // both are music and must reach the audio bar, never the
+      // video player page.
       expect(
-        byName['#剧集']!.href,
-        'http://192.168.1.10:5005/dav/%23%E5%89%A7%E9%9B%86/',
+        entry('song.flac', 'http://h/dav/song.flac', 'video/mp4').kind,
+        DavKind.audio,
       );
-      expect(byName['电影 歌曲.mp3']!.href, contains('%E7%94%B5%E5%BD%B1%20'));
+      expect(
+        entry('movie.mkv', 'http://h/dav/movie.mkv', 'audio/flac').kind,
+        DavKind.audio,
+      );
+      // Displayname without extension: href tail decides, case
+      // and trailing space included.
+      expect(
+        entry('无损专辑', 'http://h/dav/album.FLAC', null).kind,
+        DavKind.audio,
+      );
+      expect(
+        entry('song.flac ', 'http://h/dav/song.flac%20', null).kind,
+        DavKind.audio,
+      );
+      expect(
+        entry('movie.mkv', 'http://h/dav/movie.mkv', 'video/x-matroska').kind,
+        DavKind.video,
+      );
     });
 
     test('base url normalization adds scheme, strips trailing slash', () {
@@ -267,7 +305,12 @@ void main() {
   group('split form fields', () {
     test('buildBaseUrl assembles scheme/port/path', () {
       expect(
-        MediaServer.buildBaseUrl(host: '192.168.1.10', useHttps: false, port: 5005, path: '/dav/'),
+        MediaServer.buildBaseUrl(
+          host: '192.168.1.10',
+          useHttps: false,
+          port: 5005,
+          path: '/dav/',
+        ),
         'http://192.168.1.10:5005/dav',
       );
       expect(
@@ -275,11 +318,20 @@ void main() {
         'https://nas.example.com',
       );
       expect(
-        MediaServer.buildBaseUrl(host: 'nas.example.com', useHttps: true, port: 443, path: 'emby'),
+        MediaServer.buildBaseUrl(
+          host: 'nas.example.com',
+          useHttps: true,
+          port: 443,
+          path: 'emby',
+        ),
         'https://nas.example.com/emby',
       );
       expect(
-        MediaServer.buildBaseUrl(host: '192.168.1.10', useHttps: false, port: 8096),
+        MediaServer.buildBaseUrl(
+          host: '192.168.1.10',
+          useHttps: false,
+          port: 8096,
+        ),
         'http://192.168.1.10:8096',
       );
     });
@@ -291,7 +343,10 @@ void main() {
       expect(parts.port, 8920);
       expect(parts.path, '/emby/');
       expect(
-        MediaServer.buildBaseUrl(host: 'https://nas.example.com:8920/emby/', useHttps: false),
+        MediaServer.buildBaseUrl(
+          host: 'https://nas.example.com:8920/emby/',
+          useHttps: false,
+        ),
         'https://nas.example.com:8920/emby',
       );
       final bare = MediaServer.splitUrl('192.168.1.10:5005/dav');
@@ -301,12 +356,22 @@ void main() {
     });
 
     test('old saved server derives form fields; json round trip', () {
-      final old = _server.copyWith(baseUrl: 'https://nas.example.com:8920/emby');
+      final old = _server.copyWith(
+        baseUrl: 'https://nas.example.com:8920/emby',
+      );
       expect(old.formFields.host, 'nas.example.com');
       expect(old.formFields.useHttps, isTrue);
       expect(old.formFields.port, 8920);
       final restored = MediaServer.fromJson(
-        old.copyWith(host: 'nas.example.com', useHttps: true, port: 8920, path: '/emby', userAgent: 'DTV-Test').toJson(),
+        old
+            .copyWith(
+              host: 'nas.example.com',
+              useHttps: true,
+              port: 8920,
+              path: '/emby',
+              userAgent: 'DTV-Test',
+            )
+            .toJson(),
       );
       expect(restored.userAgent, 'DTV-Test');
       expect(restored.formFields.port, 8920);
@@ -318,7 +383,10 @@ void main() {
       final adapter = _MockAdapter((options) {
         if (options.uri.path.endsWith('AuthenticateByName')) {
           expect(options.headers['User-Agent'], 'MyUA/1.0');
-          return _json({'AccessToken': 'tok', 'User': {'Id': 'u'}});
+          return _json({
+            'AccessToken': 'tok',
+            'User': {'Id': 'u'},
+          });
         }
         return _json({'Items': []});
       });
@@ -334,7 +402,10 @@ void main() {
       final adapter = _MockAdapter((options) {
         if (options.uri.path.endsWith('AuthenticateByName')) {
           expect(options.uri.path, '/emby/Users/AuthenticateByName');
-          return _json({'AccessToken': 'tok', 'User': {'Id': 'u'}});
+          return _json({
+            'AccessToken': 'tok',
+            'User': {'Id': 'u'},
+          });
         }
         return _json({
           'MediaSources': [
@@ -353,7 +424,10 @@ void main() {
       final url = await client.playbackUrl(
         const EmbyItem(id: 'ep9', name: 'x', type: 'Movie'),
       );
-      expect(url, 'https://nas.example.com/emby/videos/ep9/master.m3u8?api_key=tok');
+      expect(
+        url,
+        'https://nas.example.com/emby/videos/ep9/master.m3u8?api_key=tok',
+      );
     });
   });
 
@@ -578,66 +652,70 @@ void main() {
     // 139 variant: 200 + partial Content-Length and NO
     // Content-Range at all. Without the known listing size the
     // first segment masquerades as the whole file (1.1.49).
-    test('139-style 200 partial without Content-Range uses known length',
-        () async {
-      final payload = List.generate(100000, (i) => i % 251);
-      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      cdn.listen((request) async {
-        final range = request.headers.value(HttpHeaders.rangeHeader);
-        var start = 0, end = payload.length - 1;
-        if (range != null) {
-          final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range)!;
-          start = int.parse(m.group(1)!);
-          if (m.group(2)!.isNotEmpty) {
-            end = int.parse(m.group(2)!);
-            if (end >= payload.length) end = payload.length - 1;
+    test(
+      '139-style 200 partial without Content-Range uses known length',
+      () async {
+        final payload = List.generate(100000, (i) => i % 251);
+        final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        cdn.listen((request) async {
+          final range = request.headers.value(HttpHeaders.rangeHeader);
+          var start = 0, end = payload.length - 1;
+          if (range != null) {
+            final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range)!;
+            start = int.parse(m.group(1)!);
+            if (m.group(2)!.isNotEmpty) {
+              end = int.parse(m.group(2)!);
+              if (end >= payload.length) end = payload.length - 1;
+            }
           }
-        }
-        request.response.statusCode = 200;
-        request.response.headers.contentType =
-            ContentType('application', 'octet-stream');
-        request.response.contentLength = end - start + 1;
-        request.response.add(payload.sublist(start, end + 1));
-        await request.response.close();
-      });
-      addTearDown(() => cdn.close(force: true));
-      final oldSegment = MediaServerProxy.segmentBytes;
-      MediaServerProxy.segmentBytes = 4096;
-      addTearDown(() => MediaServerProxy.segmentBytes = oldSegment);
-      final proxyUrl = await MediaServerProxy.open(
-        Uri.parse('http://127.0.0.1:${cdn.port}/movie.mkv'),
-        const {},
-        knownLength: payload.length,
-      );
-      final client = HttpClient();
-      addTearDown(() => client.close(force: true));
-      // Open-ended read crosses many segments; whole file arrives.
-      var request = await client.getUrl(proxyUrl);
-      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
-      var response = await request.close();
-      expect(response.statusCode, 206);
-      expect(
-        response.headers.value(HttpHeaders.contentRangeHeader),
-        'bytes 0-${payload.length - 1}/${payload.length}',
-      );
-      expect(response.headers.contentType?.mimeType, 'video/x-matroska');
-      var bytes = await response.fold<List<int>>(
-        [],
-        (all, c) => all..addAll(c),
-      );
-      expect(bytes, payload);
-      // Bounded mid-file window and HEAD total.
-      request = await client.getUrl(proxyUrl);
-      request.headers.set(HttpHeaders.rangeHeader, 'bytes=50000-50099');
-      response = await request.close();
-      expect(response.statusCode, 206);
-      bytes = await response.fold<List<int>>([], (all, c) => all..addAll(c));
-      expect(bytes, payload.sublist(50000, 50100));
-      final head = await (await client.headUrl(proxyUrl)).close();
-      await head.drain<void>();
-      expect(head.contentLength, payload.length);
-      expect(await MediaServerProxy.probe(proxyUrl), isNull);
-    });
+          request.response.statusCode = 200;
+          request.response.headers.contentType = ContentType(
+            'application',
+            'octet-stream',
+          );
+          request.response.contentLength = end - start + 1;
+          request.response.add(payload.sublist(start, end + 1));
+          await request.response.close();
+        });
+        addTearDown(() => cdn.close(force: true));
+        final oldSegment = MediaServerProxy.segmentBytes;
+        MediaServerProxy.segmentBytes = 4096;
+        addTearDown(() => MediaServerProxy.segmentBytes = oldSegment);
+        final proxyUrl = await MediaServerProxy.open(
+          Uri.parse('http://127.0.0.1:${cdn.port}/movie.mkv'),
+          const {},
+          knownLength: payload.length,
+        );
+        final client = HttpClient();
+        addTearDown(() => client.close(force: true));
+        // Open-ended read crosses many segments; whole file arrives.
+        var request = await client.getUrl(proxyUrl);
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+        var response = await request.close();
+        expect(response.statusCode, 206);
+        expect(
+          response.headers.value(HttpHeaders.contentRangeHeader),
+          'bytes 0-${payload.length - 1}/${payload.length}',
+        );
+        expect(response.headers.contentType?.mimeType, 'video/x-matroska');
+        var bytes = await response.fold<List<int>>(
+          [],
+          (all, c) => all..addAll(c),
+        );
+        expect(bytes, payload);
+        // Bounded mid-file window and HEAD total.
+        request = await client.getUrl(proxyUrl);
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=50000-50099');
+        response = await request.close();
+        expect(response.statusCode, 206);
+        bytes = await response.fold<List<int>>([], (all, c) => all..addAll(c));
+        expect(bytes, payload.sublist(50000, 50100));
+        final head = await (await client.headUrl(proxyUrl)).close();
+        await head.drain<void>();
+        expect(head.contentLength, payload.length);
+        expect(await MediaServerProxy.probe(proxyUrl), isNull);
+      },
+    );
 
     // 1.1.50: a139 gets a single-connection policy with a small
     // first chunk (six parallel re-resolutions could be refused
@@ -673,12 +751,12 @@ void main() {
       });
       addTearDown(() => cdn.close(force: true));
       final oldSegment = MediaServerProxy.segmentBytes;
-      final oldFirst = MediaServerProxy.firstChunk139Bytes;
+      final oldFirst = MediaServerProxy.firstChunkBytes;
       MediaServerProxy.segmentBytes = 4096;
-      MediaServerProxy.firstChunk139Bytes = 1024;
+      MediaServerProxy.firstChunkBytes = 1024;
       addTearDown(() {
         MediaServerProxy.segmentBytes = oldSegment;
-        MediaServerProxy.firstChunk139Bytes = oldFirst;
+        MediaServerProxy.firstChunkBytes = oldFirst;
       });
       final proxyUrl = await MediaServerProxy.open(
         Uri.parse('http://127.0.0.1:${cdn.port}/a139/movie.mkv'),
@@ -758,6 +836,297 @@ void main() {
       final body = await response.transform(utf8.decoder).join();
       expect(response.statusCode, 403);
       expect(body, contains('403'));
+    });
+
+    // 1.1.51, Jason's a139 diagnostic: standard 206 segment at a
+    // large offset, audio/flac label, LAN host (AList proxied it
+    // itself, no redirect, no 139 policy). The player still
+    // timed out because the segment was buffered whole before
+    // any byte reached it. First chunk is now small for every
+    // drive and segments stream as they land.
+    test(
+      'large-offset seek streams first chunk before segment lands',
+      () async {
+        final payload = List.generate(300000, (i) => i % 251);
+        final release = Completer<void>();
+        String? firstRange;
+        var firstServed = false;
+        final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        cdn.listen((request) async {
+          final range = request.headers.value(HttpHeaders.rangeHeader)!;
+          firstRange ??= range;
+          final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+          final start = int.parse(m.group(1)!);
+          final end = int.parse(m.group(2)!);
+          request.response.statusCode = 206;
+          request.response.headers.set(
+            'content-range',
+            'bytes $start-$end/${payload.length}',
+          );
+          // Mislabeled like Jason's answer; relay must correct it
+          // from the .mkv extension for the video player.
+          request.response.headers.contentType = ContentType('audio', 'flac');
+          request.response.contentLength = end - start + 1;
+          if (!firstServed) {
+            firstServed = true;
+            // Dart's HttpServer otherwise buffers the half chunk
+            // despite flush(); a real CDN pushes it on the wire.
+            request.response.bufferOutput = false;
+            // Half the first chunk now, the rest only after the
+            // test proves the player already received bytes.
+            final half = (end - start + 1) ~/ 2;
+            request.response.add(payload.sublist(start, start + half));
+            await request.response.flush();
+            await release.future;
+            request.response.add(payload.sublist(start + half, end + 1));
+          } else {
+            request.response.add(payload.sublist(start, end + 1));
+          }
+          await request.response.close();
+        });
+        addTearDown(() => cdn.close(force: true));
+        final oldSegment = MediaServerProxy.segmentBytes;
+        final oldFirst = MediaServerProxy.firstChunkBytes;
+        MediaServerProxy.segmentBytes = 4096;
+        MediaServerProxy.firstChunkBytes = 1024;
+        addTearDown(() {
+          MediaServerProxy.segmentBytes = oldSegment;
+          MediaServerProxy.firstChunkBytes = oldFirst;
+          if (!release.isCompleted) release.complete();
+        });
+        // No 139 in the path: the gentle first chunk must apply
+        // even when the drive policy cannot be recognised.
+        final proxyUrl = await MediaServerProxy.open(
+          Uri.parse('http://127.0.0.1:${cdn.port}/dav/movie.mkv'),
+          const {},
+          knownLength: payload.length,
+        );
+        final client = HttpClient();
+        addTearDown(() => client.close(force: true));
+        final request = await client.getUrl(proxyUrl);
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=216000-');
+        final response = await request.close().timeout(
+          const Duration(seconds: 5),
+        );
+        expect(response.statusCode, 206);
+        expect(response.headers.contentType?.mimeType, 'video/x-matroska');
+        expect(
+          response.headers.value(HttpHeaders.contentRangeHeader),
+          'bytes 216000-${payload.length - 1}/${payload.length}',
+        );
+        final received = <int>[];
+        final firstChunk = Completer<void>();
+        final done = response.listen((chunk) {
+          received.addAll(chunk);
+          if (!firstChunk.isCompleted) firstChunk.complete();
+        });
+        // Bytes arrive while upstream still holds the rest of the
+        // first segment: streaming, not whole-segment buffering.
+        await firstChunk.future.timeout(const Duration(seconds: 5));
+        expect(received.length, greaterThan(0));
+        expect(received.length, lessThan(payload.length - 216000));
+        release.complete();
+        await done.asFuture<void>().timeout(const Duration(seconds: 10));
+        expect(received, payload.sublist(216000));
+        expect(firstRange, 'bytes=216000-217023');
+        expect(MediaServerProxy.lastUpstreamShape, contains('直连上游'));
+      },
+    );
+
+    // A segment closed early with bytes still owed must resume
+    // from where it stopped; before 1.1.51 the relay silently
+    // truncated the stream under a longer promised
+    // Content-Length and the player hung until its timeout.
+    test('short segment resumes instead of truncating', () async {
+      final payload = List.generate(100000, (i) => i % 251);
+      final ranges = <String>[];
+      var truncated = false;
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader)!;
+        ranges.add(range);
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+        final start = int.parse(m.group(1)!);
+        final end = int.parse(m.group(2)!);
+        request.response.statusCode = 206;
+        request.response.headers.set(
+          'content-range',
+          'bytes $start-$end/${payload.length}',
+        );
+        if (!truncated && start >= 1024) {
+          // Close after half the segment, honestly reporting the
+          // short length: bytes are still owed past this point.
+          truncated = true;
+          final half = (end - start + 1) ~/ 2;
+          request.response.contentLength = half;
+          request.response.add(payload.sublist(start, start + half));
+        } else {
+          request.response.contentLength = end - start + 1;
+          request.response.add(payload.sublist(start, end + 1));
+        }
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final oldSegment = MediaServerProxy.segmentBytes;
+      final oldFirst = MediaServerProxy.firstChunkBytes;
+      MediaServerProxy.segmentBytes = 4096;
+      MediaServerProxy.firstChunkBytes = 1024;
+      addTearDown(() {
+        MediaServerProxy.segmentBytes = oldSegment;
+        MediaServerProxy.firstChunkBytes = oldFirst;
+      });
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${cdn.port}/a139/movie.mkv'),
+        const {},
+        knownLength: payload.length,
+      );
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final response = await request.close();
+      final bytes = await response.fold<List<int>>(
+        [],
+        (all, c) => all..addAll(c),
+      );
+      expect(response.statusCode, 206);
+      expect(bytes, payload);
+      // The truncated segment (1024-5119) resumed at its midpoint.
+      expect(ranges, contains('bytes=3072-5119'));
+    });
+
+    // 1.1.51, Jason's second a139 diagnostic: mcloud.139.com
+    // answered the first segment 200 text/plain 5732 bytes, no
+    // Content-Range — an anti-leech page, not media. The relay
+    // must not feed it to the player: it captures the body for
+    // the diagnostic and retries on a fresh signed link with a
+    // different Referer/Origin/UA strategy.
+    test('139 text/plain error page retries with another strategy', () async {
+      final payload = List.generate(100000, (i) => i % 251);
+      final referers = <String?>[];
+      final queries = <String>[];
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        referers.add(request.headers.value(HttpHeaders.refererHeader));
+        queries.add(request.uri.query);
+        final range = request.headers.value(HttpHeaders.rangeHeader)!;
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+        final start = int.parse(m.group(1)!);
+        final end = int.parse(m.group(2)!);
+        if (request.headers.value(HttpHeaders.refererHeader) != null) {
+          // Anti-leech page while a Referer is present, with a
+          // token-like run that must be sanitised out.
+          request.response.statusCode = 200;
+          request.response.headers.contentType = ContentType.text;
+          final body =
+              'error: invalid referer token=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+          request.response.contentLength = body.length;
+          request.response.write(body);
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = 206;
+        request.response.headers.set(
+          'content-range',
+          'bytes $start-$end/${payload.length}',
+        );
+        request.response.headers.contentType = ContentType(
+          'video',
+          'x-matroska',
+        );
+        request.response.contentLength = end - start + 1;
+        request.response.add(payload.sublist(start, end + 1));
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final dav = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dav.listen((request) async {
+        request.response.statusCode = 302;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://127.0.0.1:${cdn.port}/signed/movie.mkv'
+          '?sign=abc%2Fdef%3D&expire=999',
+        );
+        await request.response.close();
+      });
+      addTearDown(() => dav.close(force: true));
+      final oldSegment = MediaServerProxy.segmentBytes;
+      final oldFirst = MediaServerProxy.firstChunkBytes;
+      MediaServerProxy.segmentBytes = 4096;
+      MediaServerProxy.firstChunkBytes = 1024;
+      addTearDown(() {
+        MediaServerProxy.segmentBytes = oldSegment;
+        MediaServerProxy.firstChunkBytes = oldFirst;
+      });
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${dav.port}/a139/movie.mkv'),
+        const {},
+        knownLength: payload.length,
+      );
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final response = await request.close();
+      final bytes = await response.fold<List<int>>(
+        [],
+        (all, c) => all..addAll(c),
+      );
+      expect(response.statusCode, 206);
+      expect(bytes, payload);
+      // First attempt carried the drive referer, the retry that
+      // succeeded carried none; the signed query was untouched.
+      expect(referers.first, 'https://yun.139.com/');
+      expect(referers, contains(null));
+      expect(queries.toSet(), {'sign=abc%2Fdef%3D&expire=999'});
+    });
+
+    test('all strategies refused: diagnosed 502 with sanitised body', () async {
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      var hits = 0;
+      cdn.listen((request) async {
+        hits++;
+        request.response.statusCode = 200;
+        request.response.headers.contentType = ContentType.text;
+        final body =
+            '{"code":403,"msg":"link expired",'
+            '"url":"https://mcloud.139.com/x?sign=SECRETTOKEN0123456789ABCDEF"}';
+        request.response.contentLength = body.length;
+        request.response.write(body);
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final dav = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dav.listen((request) async {
+        request.response.statusCode = 302;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://127.0.0.1:${cdn.port}/signed/movie.mkv?sign=abc',
+        );
+        await request.response.close();
+      });
+      addTearDown(() => dav.close(force: true));
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${dav.port}/a139/movie.mkv'),
+        const {},
+        knownLength: 236949636,
+      );
+      // Probe learns the failure and reports the body summary.
+      final diagnostic = await MediaServerProxy.probe(proxyUrl);
+      expect(diagnostic, contains('link expired'));
+      expect(diagnostic, isNot(contains('SECRETTOKEN')));
+      expect(hits, greaterThan(1)); // strategies were tried
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-262143');
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      // Never the error page dressed as media.
+      expect(response.statusCode, 502);
+      expect(body, contains('非媒体数据'));
+      expect(body, contains('link expired'));
+      expect(body, isNot(contains('SECRETTOKEN')));
     });
   });
 }
