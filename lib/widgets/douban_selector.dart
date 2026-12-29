@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/android_tv_provider.dart';
 import '../services/douban_explore_filters.dart';
+import 'horizontal_mouse_scroll.dart';
 import 'remote_action.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
@@ -50,7 +51,9 @@ class DoubanSelector extends ConsumerWidget {
     final options = DoubanExploreFilters.primaryOptions(type);
     return SizedBox(
       height: 36,
-      child: ListView.builder(
+      child: HorizontalMouseScroll(
+        builder: (context, controller) => ListView.builder(
+        controller: controller,
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         itemCount: options.length,
@@ -65,6 +68,7 @@ class DoubanSelector extends ConsumerWidget {
             ),
           );
         },
+        ),
       ),
     );
   }
