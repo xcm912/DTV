@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:developer' as developer;
 import 'dart:math';
-import 'dart:typed_data';
 
 /// Local relay for WebDAV playback (Jason 1.1.46, hardened 1.1.47).
 ///
@@ -41,11 +40,14 @@ class MediaServerProxy {
   /// Segment size / concurrency for parallel upstream reads.
   /// Public so tests can shrink the segment to exercise the path
   /// with a small payload.
-  // 2 MiB segments: an 8 MiB segment had to download in full
-  // before the player saw its first byte, which read as 4K
-  // stalling between segments. Smaller segments + more of them
-  // in flight keep the pipe full with less head-of-line wait.
-  static int segmentBytes = 2 * 1024 * 1024;
+  // 512 KiB segments (1.1.51, was 2 MiB): Jason's a139 diagnostic
+  // showed a standard 206 for a 2 MiB segment at offset 216 MB
+  // yet the player timed out — the whole segment was buffered
+  // before the player saw a byte, and on a slow drive link that
+  // head-of-line wait exceeds the player's startup timeout.
+  // Segments now stream chunk by chunk (see _SegmentFeed) and
+  // are smaller, so a slow segment feeds the player as it lands.
+  static int segmentBytes = 512 * 1024;
   static int segmentConcurrency = 6;
 
   /// Last upstream diagnostic (host + status, never the signed
@@ -60,8 +62,14 @@ class MediaServerProxy {
   /// the one-byte probe had passed and the failure came later.
   static String? lastUpstreamShape;
 
-  /// Test hooks: shrink the 139 first chunk / stall timeout.
-  static int firstChunk139Bytes = 256 * 1024;
+  /// Test hooks: shrink the first chunk / stall timeout. The
+  /// small first chunk applies to every drive (1.1.51), not just
+  /// 139: the 139 policy keyed on the mount path / CDN host, but
+  /// Jason's AList sometimes serves a139 itself from the LAN
+  /// (diagnostic host 192.168.31.68, no redirect, no 139策略
+  /// marker), so the gentle policy never engaged and the player
+  /// waited on a whole 2 MiB first segment.
+  static int firstChunkBytes = 256 * 1024;
   static Duration upstreamStallTimeout = const Duration(seconds: 20);
 
   /// Register [upstream] with its [headers] (WebDAV auth/UA) and
@@ -98,30 +106,41 @@ class MediaServerProxy {
     final session = parts.isEmpty ? null : _sessions[parts.first];
     if (session == null) return null;
     try {
-      final result = await session
-          ._fetch('bytes=0-0')
-          .timeout(const Duration(seconds: 20));
-      final status = result.response.statusCode;
-      final type =
-          result.response.headers.contentType?.mimeType.toLowerCase() ?? '';
-      final length = result.response.contentLength;
-      result.client.close(force: true);
-      if (status >= 400) {
-        return session._diagnose(
-          '上游返回 $status（${session._lastHost}）· ${session._shape}',
-        );
+      // A non-media answer (139 anti-leech page) advances the
+      // header strategy and re-probes on a fresh signed link, so
+      // the strategy that works is learned before the player
+      // opens the relay URL.
+      while (true) {
+        final result = await session
+            ._fetch('bytes=0-0')
+            .timeout(const Duration(seconds: 20));
+        final status = result.response.statusCode;
+        final length = result.response.contentLength;
+        if (session._isNonMedia(result.response, session.knownLength) ||
+            status >= 400) {
+          await session._captureErrorBody(result.response);
+          result.client.close(force: true);
+          if (session._advanceStrategy()) continue;
+          return session._diagnose(
+            status >= 400
+                ? '上游返回 $status（${session._lastHost}）· ${session._shape}'
+                      '${session._errorBodySuffix}'
+                : '上游返回的不是媒体数据（${session._lastHost}）· '
+                      '${session._shape}${session._errorBodySuffix}',
+          );
+        }
+        result.client.close(force: true);
+        if (length == 0) {
+          return session._diagnose(
+            '上游返回的不是媒体数据（${session._lastHost}）· ${session._shape}',
+          );
+        }
+        return null;
       }
-      if (type == 'text/html' || length == 0) {
-        // A login/error page or empty body dressed as success:
-        // the player would only report a timeout.
-        return session._diagnose(
-          '上游返回的不是视频数据（${session._lastHost}）· ${session._shape}',
-        );
-      }
-      return null;
     } catch (error) {
       return session._diagnose(
-        '上游连接失败（${session._lastHost}）：$error · ${session._shape}',
+        '上游连接失败（${session._lastHost}）：$error · ${session._shape}'
+        '${session._errorBodySuffix}',
       );
     }
   }
@@ -146,6 +165,11 @@ class MediaServerProxy {
         return;
       }
       session.used = DateTime.now();
+      // Push every chunk to the player as it lands: with the
+      // default output buffering, small streamed chunks sit in
+      // the relay until the buffer fills, recreating the
+      // head-of-line wait the streaming segments removed.
+      response.bufferOutput = false;
       await session.relay(request);
     } catch (_) {
       try {
@@ -198,9 +222,14 @@ class _Range {
 
 class _Session {
   _Session(this.upstream, this.headers, {this.knownLength})
-    : _is139 = upstream.pathSegments.any(
-        (s) => s.toLowerCase().contains('139'),
-      );
+    : _is139 = upstream.pathSegments.any((s) {
+        final segment = s.toLowerCase();
+        return segment.contains('139') ||
+            segment.contains('caiyun') ||
+            segment.contains('移动云盘') ||
+            segment.contains('chinamobile') ||
+            segment.contains('china-mobile');
+      });
   final Uri upstream;
 
   /// China Mobile (139) drive, recognised from the AList mount
@@ -236,6 +265,87 @@ class _Session {
   /// known total the first segment looks like the whole file.
   final int? knownLength;
   String _lastHost = '';
+
+  /// Total file length once any upstream answer reveals it;
+  /// distinguishes a short segment at true EOF from one the
+  /// drive closed early (which must resume, not truncate).
+  int? _total;
+
+  /// Header strategy for the drive CDN hop (1.1.51). Jason's
+  /// a139 diagnostic: mcloud.139.com answered the first segment
+  /// with 200 text/plain, 5732 bytes, no Content-Range — an
+  /// anti-leech / expired-signature page, not media. Which
+  /// Referer/Origin/UA combination 139 accepts is not knowable
+  /// from here, and the Referer/Origin we added may itself be
+  /// the refusal cause, so a non-media answer advances through
+  /// strategies (drive referer+origin, none, CDN-host referer,
+  /// mobile UA, …) re-resolving a fresh signed link each time.
+  /// The strategy that returns media sticks for the session.
+  int _strategy = 0;
+  static const _strategyCount = 5;
+
+  /// Sanitised head of the last non-media upstream body, so the
+  /// failure page shows what the drive actually said.
+  String? _errorBody;
+  String get _errorBodySuffix => _errorBody == null ? '' : ' 响应体：$_errorBody';
+
+  /// Authority (host:port) of the final hop, to tell a CDN
+  /// redirect from the WebDAV server proxying the file itself.
+  String _lastAuthority = '';
+
+  bool _advanceStrategy() {
+    if (_lastAuthority == upstream.authority ||
+        _strategy >= _strategyCount - 1) {
+      return false;
+    }
+    _strategy++;
+    return true;
+  }
+
+  /// True when the answer is an error page dressed as success:
+  /// a text/JSON type far smaller than the file or the requested
+  /// window (139: text/plain 5732 bytes for a 256 KiB segment).
+  /// A full-length segment merely mislabelled text/plain is
+  /// media and passes.
+  bool _isNonMedia(HttpClientResponse response, int? wanted) {
+    final type = response.headers.contentType?.mimeType.toLowerCase() ?? '';
+    if (!type.startsWith('text/') && type != 'application/json') {
+      return false;
+    }
+    // A Content-Range answer is a real segment whatever the
+    // label; Jason's error page had none.
+    if (response.headers.value(HttpHeaders.contentRangeHeader) != null) {
+      return false;
+    }
+    final length = response.contentLength;
+    if (length < 0 || length >= 128 * 1024) return false;
+    if (knownLength != null && length >= knownLength!) return false;
+    if (wanted != null && length >= wanted) return false;
+    return true;
+  }
+
+  /// Read and sanitise the head of a non-media body for the
+  /// diagnostic: whitespace collapsed, URLs and long token-like
+  /// runs removed (signed links must never reach the UI/log).
+  Future<void> _captureErrorBody(HttpClientResponse response) async {
+    try {
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(const Duration(seconds: 5))) {
+        bytes.addAll(chunk);
+        if (bytes.length >= 8192) break;
+      }
+      var text = utf8.decode(bytes.take(8192).toList(), allowMalformed: true);
+      text = text
+          .replaceAll(RegExp(r'https?://\S+'), '[链接]')
+          .replaceAll(RegExp(r'[A-Za-z0-9+/=_-]{24,}'), '[已脱敏]')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (text.length > 160) text = '${text.substring(0, 160)}…';
+      _errorBody = text.isEmpty ? null : text;
+    } catch (_) {
+      // Body unreadable; the shape alone still diagnoses.
+    }
+  }
 
   String _diagnose(String message) {
     MediaServerProxy.lastDiagnostic = message;
@@ -324,8 +434,25 @@ class _Session {
   /// One upstream request, with the answer normalised so the
   /// player always sees a standards-shaped Range reply.
   Future<void> _relaySingle(HttpRequest request, _Range? range) async {
+    final wanted = range == null
+        ? knownLength
+        : range.suffix ??
+              (range.end == null ? null : range.end! - (range.start ?? 0) + 1);
     var result = await _fetch(range?.header);
     var upstreamResponse = result.response;
+    // Non-media error page or anti-leech refusal from the CDN:
+    // never feed it to the player; change header strategy and
+    // re-resolve a fresh signed link instead.
+    while (_isNonMedia(upstreamResponse, wanted) ||
+        (upstreamResponse.statusCode >= 400 &&
+            upstreamResponse.statusCode !=
+                HttpStatus.requestedRangeNotSatisfiable)) {
+      await _captureErrorBody(upstreamResponse);
+      result.client.close(force: true);
+      if (!_advanceStrategy()) break;
+      result = await _fetch(range?.header);
+      upstreamResponse = result.response;
+    }
     if (range != null &&
         upstreamResponse.statusCode ==
             HttpStatus.requestedRangeNotSatisfiable) {
@@ -337,8 +464,18 @@ class _Session {
     }
     final response = request.response;
     try {
+      if (_isNonMedia(upstreamResponse, wanted)) {
+        _diagnose('上游返回非媒体数据（$_lastHost）· $_shape$_errorBodySuffix');
+        response.statusCode = HttpStatus.badGateway;
+        response.headers.contentType = ContentType.text;
+        response.write('DTV 中转：${MediaServerProxy.lastDiagnostic}');
+        return;
+      }
       if (upstreamResponse.statusCode >= 400) {
-        _diagnose('上游返回 ${upstreamResponse.statusCode}（$_lastHost）· $_shape');
+        _diagnose(
+          '上游返回 ${upstreamResponse.statusCode}（$_lastHost）· '
+          '$_shape$_errorBodySuffix',
+        );
         response.statusCode = upstreamResponse.statusCode;
         response.headers.contentType = ContentType.text;
         response.write('DTV 中转：${MediaServerProxy.lastDiagnostic}');
@@ -393,11 +530,19 @@ class _Session {
   }
 
   /// Large/open-ended read: fetch [segmentBytes] windows with a
-  /// few connections in flight and write them in order. Each
-  /// segment re-resolves the signed link from the WebDAV URL, so
-  /// an expiring link or a dropped connection only costs one
-  /// segment retry, and per-connection drive throttles (the 4K
-  /// stall) are spread across connections.
+  /// few connections in flight and write them in order, chunk by
+  /// chunk as they land (1.1.51). Each segment re-resolves the
+  /// signed link from the WebDAV URL, so an expiring link or a
+  /// dropped connection only costs one segment resume, and
+  /// per-connection drive throttles (the 4K stall) are spread
+  /// across connections.
+  ///
+  /// Before 1.1.51 a segment was buffered whole before any of it
+  /// reached the player, and a segment the drive closed early
+  /// silently truncated the stream while the relay had promised
+  /// the player a longer Content-Length — the player then waited
+  /// and reported 视频连接超时 even though the diagnostic showed a
+  /// standard 206 segment answer (Jason's a139 screenshot).
   Future<void> _relaySegmented(
     HttpRequest request,
     int start,
@@ -405,26 +550,16 @@ class _Session {
     required bool ranged,
   }) async {
     final segment = _segmentSize;
-    // 139 first chunk is small: the first segment is buffered
-    // whole before the player sees a byte, and a throttled 139
-    // link can take longer than the player's startup timeout
-    // to deliver 512KiB. 256KiB gets playback started, the
-    // serial segments behind it keep it fed.
-    final firstSize = _is139
-        ? min(segment, MediaServerProxy.firstChunk139Bytes)
-        : segment;
+    // Small first chunk for every drive: headers plus the first
+    // bytes reach the player quickly even on a throttled link,
+    // instead of after a whole segment downloads.
+    final firstSize = min(segment, MediaServerProxy.firstChunkBytes);
     var firstEnd = endCap == null
         ? start + firstSize - 1
         : min(endCap, start + firstSize - 1);
-    ({
-      List<int> bytes,
-      int? total,
-      HttpHeaders headers,
-      ({HttpClient client, HttpClientResponse response})? fullBody,
-    })
-    first;
+    _OpenedSegment first;
     try {
-      first = await _fetchSegment(start, firstEnd);
+      first = await _openSegment(start, firstEnd);
     } catch (error) {
       if (error is HttpException && !error.message.contains('416')) {
         // A refusal (403/404) will not heal by clamping.
@@ -436,7 +571,7 @@ class _Session {
       if (total == null || total <= start) rethrow;
       endCap = total - 1;
       firstEnd = min(endCap, start + firstSize - 1);
-      first = await _fetchSegment(start, firstEnd);
+      first = await _openSegment(start, firstEnd);
     }
     final response = request.response;
     if (first.fullBody != null) {
@@ -467,7 +602,7 @@ class _Session {
       }
       return;
     }
-    final total = first.total;
+    final total = first.total ?? _total;
     final lastByte = endCap ?? (total == null ? null : total - 1);
     _copyHeaders(first.headers, response);
     response.statusCode = ranged ? HttpStatus.partialContent : HttpStatus.ok;
@@ -479,152 +614,121 @@ class _Session {
     }
     if (lastByte != null) response.contentLength = lastByte - start + 1;
 
-    final pending = <int, Future<List<int>>>{};
-    var nextFetch = start + first.bytes.length;
-    var writeAt = start;
+    final feeds = <_SegmentFeed>[
+      _SegmentFeed(this, start, firstEnd, opened: first),
+    ];
+    var nextFetch = firstEnd + 1;
+    var index = 0;
     void fillPending() {
-      while (pending.length < _concurrency &&
+      // Keep up to _concurrency segments downloading ahead of the
+      // writer. With an unknown total, only queue the next
+      // segment once the current one arrived in full — a short
+      // segment then means EOF, not a gap to jump over.
+      while (feeds.length - index < _concurrency &&
           (lastByte == null || nextFetch <= lastByte)) {
+        if (lastByte == null && feeds.isNotEmpty && !feeds.last.arrivedInFull) {
+          return;
+        }
         final segStart = nextFetch;
         final segEnd = lastByte == null
             ? segStart + segment - 1
             : min(lastByte, segStart + segment - 1);
-        pending[segStart] = _segmentBytes(segStart, segEnd);
+        feeds.add(_SegmentFeed(this, segStart, segEnd)..startFetch());
         nextFetch = segEnd + 1;
-        if (lastByte == null) break; // unknown EOF: one at a time
+        if (lastByte == null) return;
       }
     }
 
     try {
-      // Start the next segments downloading before writing the
-      // first one out, so upstream transfer overlaps the player
-      // consuming bytes instead of alternating download/write.
-      if (first.bytes.length >= firstSize) fillPending();
-      response.add(first.bytes);
-      await response.flush();
-      writeAt += first.bytes.length;
-      var lastSize = first.bytes.length;
-      var lastExpected = firstSize;
-      while (lastSize >= lastExpected &&
-          (lastByte == null || writeAt <= lastByte)) {
-        fillPending();
-        final future = pending.remove(writeAt);
-        if (future == null) break;
-        final bytes = await future;
-        if (bytes.isEmpty) break;
-        response.add(bytes);
+      feeds.first.startFetch();
+      fillPending();
+      // No empty flush here: it does not send headers until data
+      // is added and would deadlock the writer before it reads
+      // the first chunk. The first add+flush below sends both.
+      while (index < feeds.length) {
+        final feed = feeds[index];
+        final chunk = await feed.next();
+        if (chunk == null) {
+          index++;
+          fillPending();
+          continue;
+        }
+        response.add(chunk);
         await response.flush();
-        writeAt += bytes.length;
-        lastSize = bytes.length;
-        lastExpected = segment;
       }
     } catch (_) {
       // Player went away (seek/close) or a segment failed after
-      // retry: stop launching work; pending futures settle alone.
-      for (final future in pending.values) {
-        unawaited(future.catchError((Object _) => <int>[]));
+      // its resumes: stop upstream work instead of downloading
+      // into a dead response.
+      for (final feed in feeds) {
+        feed.cancel();
       }
       rethrow;
     } finally {
-      for (final future in pending.values) {
-        unawaited(future.catchError((Object _) => <int>[]));
+      for (final feed in feeds) {
+        feed.cancel();
       }
     }
   }
 
-  /// Fetch one segment's bytes, retrying once on a fresh signed
-  /// link. Returns the bytes plus, for the first segment, either
-  /// the total length or the untouched full-body response when
-  /// the upstream ignores Range.
-  Future<
-    ({
-      List<int> bytes,
-      int? total,
-      HttpHeaders headers,
-      ({HttpClient client, HttpClientResponse response})? fullBody,
-    })
-  >
-  _fetchSegment(int start, int end) async {
-    final result = await _fetch('bytes=$start-$end');
-    final upstreamResponse = result.response;
-    final contentRange = _parseContentRange(
-      upstreamResponse.headers.value(HttpHeaders.contentRangeHeader),
-    );
-    final partial =
-        upstreamResponse.statusCode == HttpStatus.partialContent ||
-        (upstreamResponse.statusCode == HttpStatus.ok &&
-            (contentRange != null ||
-                _isPartialBody(
-                  upstreamResponse,
-                  _Range(start: start, end: end),
-                )));
-    if (!partial) {
-      if (upstreamResponse.statusCode == HttpStatus.ok && start == 0) {
-        return (
-          bytes: const <int>[],
-          total: _totalLength(upstreamResponse),
-          headers: upstreamResponse.headers,
-          fullBody: result,
-        );
-      }
-      if (upstreamResponse.statusCode == HttpStatus.ok) {
-        // Range ignored mid-file: hand the full body back for
-        // slicing rather than buffering a whole 4K file.
-        return (
-          bytes: const <int>[],
-          total: _totalLength(upstreamResponse),
-          headers: upstreamResponse.headers,
-          fullBody: result,
-        );
-      }
-      final status = upstreamResponse.statusCode;
-      result.client.close(force: true);
-      throw HttpException(_diagnose('上游返回 $status（$_lastHost）· $_shape'));
-    }
-    try {
-      final builder = BytesBuilder(copy: false);
-      // A throttled/stalled drive must fail with a diagnosis,
-      // not hang until the player reports a bare timeout.
-      await for (final chunk in upstreamResponse.timeout(
-        MediaServerProxy.upstreamStallTimeout,
-      )) {
-        builder.add(chunk);
-      }
-      final bytes = builder.takeBytes();
-      return (
-        bytes: bytes,
-        total: _totalLength(upstreamResponse),
-        headers: upstreamResponse.headers,
-        fullBody: null,
-      );
-    } on TimeoutException {
-      throw HttpException(
-        _diagnose(
-          '上游传输停滞（$_lastHost，'
-          '${MediaServerProxy.upstreamStallTimeout.inSeconds}秒无数据）· $_shape',
-        ),
-      );
-    } finally {
-      result.client.close(force: true);
-    }
-  }
-
-  Future<List<int>> _segmentBytes(int start, int end) async {
-    // Retries re-resolve the signed link from the WebDAV URL;
-    // 139 links expire/refuse often enough to earn one extra.
-    final attempts = _is139 ? 3 : 2;
-    for (var attempt = 1; ; attempt++) {
-      try {
-        final segment = await _fetchSegment(start, end);
-        if (segment.fullBody != null) {
-          segment.fullBody!.client.close(force: true);
-          throw const HttpException('上游忽略 Range');
+  /// Open one segment request and classify the answer without
+  /// consuming the body: a partial stream to relay, or the
+  /// untouched full-body response when the upstream ignores
+  /// Range. Throws a diagnosed [HttpException] on refusal.
+  Future<_OpenedSegment> _openSegment(int start, int end) async {
+    while (true) {
+      final result = await _fetch('bytes=$start-$end');
+      final upstreamResponse = result.response;
+      final total = _totalLength(upstreamResponse);
+      if (total != null) _total = total;
+      // Error page instead of media (139 text/plain), or an
+      // anti-leech refusal: capture what the drive said, change
+      // header strategy, and re-resolve a fresh signed link.
+      // Only when every strategy fails does the player see a
+      // diagnosed error — never the error page as media.
+      if (_isNonMedia(upstreamResponse, end - start + 1) ||
+          upstreamResponse.statusCode >= 400) {
+        final status = upstreamResponse.statusCode;
+        await _captureErrorBody(upstreamResponse);
+        result.client.close(force: true);
+        if (status != HttpStatus.requestedRangeNotSatisfiable &&
+            _advanceStrategy()) {
+          continue;
         }
-        return segment.bytes;
-      } catch (_) {
-        if (attempt >= attempts) rethrow;
-        await Future<void>.delayed(const Duration(milliseconds: 400));
+        throw HttpException(
+          _diagnose(
+            status >= 400
+                ? '上游返回 $status（$_lastHost）· $_shape$_errorBodySuffix'
+                : '上游返回非媒体数据（$_lastHost）· $_shape$_errorBodySuffix',
+          ),
+        );
       }
+      final contentRange = _parseContentRange(
+        upstreamResponse.headers.value(HttpHeaders.contentRangeHeader),
+      );
+      final partial =
+          upstreamResponse.statusCode == HttpStatus.partialContent ||
+          (upstreamResponse.statusCode == HttpStatus.ok &&
+              (contentRange != null ||
+                  _isPartialBody(
+                    upstreamResponse,
+                    _Range(start: start, end: end),
+                  )));
+      if (!partial) {
+        // Range ignored: hand the full body back for slicing
+        // rather than buffering a whole 4K file.
+        return _OpenedSegment(
+          headers: upstreamResponse.headers,
+          total: total,
+          fullBody: result,
+        );
+      }
+      return _OpenedSegment(
+        headers: upstreamResponse.headers,
+        total: total,
+        stream: upstreamResponse,
+        client: result.client,
+      );
     }
   }
 
@@ -670,21 +774,28 @@ class _Session {
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
     // Some drive CDNs label video as octet-stream (or an HTML
     // error type); players that sniff Content-Type then refuse
-    // a stream that is actually fine. Trust the extension.
+    // a stream that is actually fine. Trust the extension —
+    // including when the major type contradicts it (1.1.51:
+    // Jason's a139 answer was labelled audio/flac on a stream
+    // opened in the video player; the extension is what routed
+    // the file, so it is what the player should be told).
     final upstreamType =
         from.value(HttpHeaders.contentTypeHeader)?.toLowerCase() ?? '';
-    if (upstreamType.isEmpty ||
-        upstreamType.contains('octet-stream') ||
-        upstreamType.contains('text/html')) {
-      final mime = _mimeForExtension(upstream.path);
-      if (mime != null) {
-        response.headers.set(HttpHeaders.contentTypeHeader, mime);
-      }
+    final mime = _mimeForExtension(upstream.path);
+    if (mime != null &&
+        (upstreamType.isEmpty ||
+            upstreamType.contains('octet-stream') ||
+            upstreamType.contains('text/html') ||
+            !upstreamType.startsWith(mime.split('/').first))) {
+      response.headers.set(HttpHeaders.contentTypeHeader, mime);
     }
   }
 
   static String? _mimeForExtension(String path) {
-    final ext = path.contains('.') ? path.split('.').last.toLowerCase() : '';
+    final cleaned = path.trim().replaceAll(RegExp(r'[\s.]+$'), '');
+    final ext = cleaned.contains('.')
+        ? cleaned.split('.').last.trim().toLowerCase()
+        : '';
     return const {
       'mp4': 'video/mp4',
       'm4v': 'video/mp4',
@@ -774,7 +885,7 @@ class _Session {
         }
         request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
         request.headers.set(HttpHeaders.acceptHeader, '*/*');
-        if (!sameHost) _applyDriveHeaders(request, uri);
+        if (!sameHost) _applyDriveHeaders(request, uri, _strategy, _is139);
         final jar = cookies[uri.host];
         if (jar != null && jar.isNotEmpty) {
           request.cookies.addAll(jar);
@@ -783,6 +894,7 @@ class _Session {
           request.headers.set(HttpHeaders.rangeHeader, range);
         }
         _lastHost = uri.host;
+        _lastAuthority = uri.authority;
         if (_is139Host(uri.host)) _is139 = true;
         final response = await request.close().timeout(
           const Duration(seconds: 25),
@@ -791,8 +903,13 @@ class _Session {
           ),
         );
         if (!_isRedirect(response.statusCode)) {
+          // Host is the final hop's: a LAN host here means the
+          // AList/OpenList server proxied the file itself instead
+          // of redirecting to the drive CDN (Jason's a139
+          // diagnostic), which the 跳转 count makes explicit.
           _shape =
               '状态${response.statusCode} 主机${uri.host} '
+              '${hop == 0 ? '直连上游' : '跳转$hop次'} '
               'Content-Range${response.headers.value(HttpHeaders.contentRangeHeader) ?? '无'} '
               '长度${response.contentLength} '
               '类型${response.headers.contentType?.mimeType ?? '无'} '
@@ -825,33 +942,274 @@ class _Session {
       status == 307 ||
       status == 308;
 
-  /// Drive CDNs that validate Referer/UA on the signed link. Only
-  /// applied on the CDN host itself, never on the WebDAV host.
-  static void _applyDriveHeaders(HttpClientRequest request, Uri uri) {
+  /// Drive CDNs that validate Referer/UA on the signed link.
+  /// Only applied on the CDN host itself, never on the WebDAV
+  /// host. [strategy] cycles the combinations a refusing CDN
+  /// might accept (see _strategy): the drive referer we added
+  /// may itself be what 139 rejects, so later strategies drop
+  /// Referer/Origin or change UA entirely.
+  static void _applyDriveHeaders(
+    HttpClientRequest request,
+    Uri uri,
+    int strategy,
+    bool is139Drive,
+  ) {
     final host = uri.host.toLowerCase();
-    String? referer;
+    String? driveReferer;
     if (host.endsWith('.123pan.com') ||
         host.endsWith('.123pan.cn') ||
         host.contains('123pan')) {
-      referer = 'https://www.123pan.com/';
+      driveReferer = 'https://www.123pan.com/';
     } else if (host.endsWith('.115.com') || host.contains('115cdn')) {
-      referer = 'https://115.com/';
+      driveReferer = 'https://115.com/';
     } else if (host.endsWith('.189.cn')) {
-      referer = 'https://cloud.189.cn/';
-    } else if (_is139Host(host)) {
+      driveReferer = 'https://cloud.189.cn/';
+    } else if (_is139Host(host) || is139Drive) {
       // China Mobile download hosts are not all under 139.com
-      // (caiyun / 10086.cn CDN names appear too).
-      referer = 'https://yun.139.com/';
-      request.headers.set('Origin', 'https://yun.139.com');
+      // (caiyun / mcloud.139.com / 10086.cn CDN names appear);
+      // a session recognised as 139 from its mount path gets
+      // the 139 referer on whatever CDN host it lands on.
+      driveReferer = 'https://yun.139.com/';
     } else if (host.endsWith('.baidu.com') || host.contains('baidupcs')) {
-      referer = 'https://pan.baidu.com/';
-      // Baidu PCS links are issued for the netdisk client UA and
-      // reject browser UAs on some accounts.
-      request.headers.set(HttpHeaders.userAgentHeader, 'pan.baidu.com');
+      driveReferer = 'https://pan.baidu.com/';
     }
-    if (referer != null &&
-        request.headers.value(HttpHeaders.refererHeader) == null) {
-      request.headers.set(HttpHeaders.refererHeader, referer);
+    const mobileUa =
+        'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36';
+    // Start clean: a Referer/Origin carried from the WebDAV
+    // request headers must not leak into a strategy that drops it.
+    request.headers.removeAll(HttpHeaders.refererHeader);
+    request.headers.removeAll('Origin');
+    switch (strategy) {
+      case 0:
+        if (driveReferer != null) {
+          request.headers.set(HttpHeaders.refererHeader, driveReferer);
+          if (_is139Host(host) || is139Drive) {
+            request.headers.set('Origin', 'https://yun.139.com');
+          }
+        }
+        if (host.endsWith('.baidu.com') || host.contains('baidupcs')) {
+          // Baidu PCS links are issued for the netdisk client UA
+          // and reject browser UAs on some accounts.
+          request.headers.set(HttpHeaders.userAgentHeader, 'pan.baidu.com');
+        }
+      case 1:
+        // No Referer/Origin at all, desktop UA.
+        request.headers.set(HttpHeaders.userAgentHeader, _desktopUa);
+      case 2:
+        // CDN host's own referer, no Origin.
+        request.headers.set(HttpHeaders.refererHeader, 'https://${uri.host}/');
+        request.headers.set(HttpHeaders.userAgentHeader, _desktopUa);
+      case 3:
+        // No Referer/Origin, mobile UA.
+        request.headers.set(HttpHeaders.userAgentHeader, mobileUa);
+      default:
+        // Drive referer without Origin, mobile UA.
+        if (driveReferer != null) {
+          request.headers.set(HttpHeaders.refererHeader, driveReferer);
+        }
+        request.headers.set(HttpHeaders.userAgentHeader, mobileUa);
+    }
+  }
+}
+
+/// One opened segment request: either a partial body stream to
+/// relay, or the untouched full-body response when the upstream
+/// ignores Range.
+class _OpenedSegment {
+  const _OpenedSegment({
+    required this.headers,
+    required this.total,
+    this.stream,
+    this.client,
+    this.fullBody,
+  });
+  final HttpHeaders headers;
+  final int? total;
+  final Stream<List<int>>? stream;
+  final HttpClient? client;
+  final ({HttpClient client, HttpClientResponse response})? fullBody;
+}
+
+/// Downloads one segment in the background and hands its chunks
+/// to the relay writer as they land, so the player is fed
+/// continuously instead of after each whole segment (1.1.51).
+/// A segment the drive closes early, stalls, or refuses is
+/// resumed from the byte it reached on a fresh signed link;
+/// only exhausting the attempts surfaces an error. A short
+/// segment at true EOF (known total reached, or total unknown)
+/// simply ends the feed.
+class _SegmentFeed {
+  _SegmentFeed(this._session, this.start, this.end, {_OpenedSegment? opened})
+    : _opened = opened;
+
+  final _Session _session;
+  final int start;
+  final int end;
+  _OpenedSegment? _opened;
+
+  int received = 0;
+  bool get arrivedInFull => start + received > end;
+
+  final _queue = <List<int>>[];
+  Completer<void>? _wake;
+  HttpClient? _client;
+  bool _started = false;
+  bool _done = false;
+  bool _cancelled = false;
+  Object? _error;
+
+  void startFetch() {
+    if (_started) return;
+    _started = true;
+    unawaited(_run());
+  }
+
+  void cancel() {
+    _cancelled = true;
+    _client?.close(force: true);
+    _opened?.client?.close(force: true);
+    _opened?.fullBody?.client.close(force: true);
+    _notify();
+  }
+
+  void _notify() {
+    final wake = _wake;
+    _wake = null;
+    wake?.complete();
+  }
+
+  void _push(List<int> chunk) {
+    _queue.add(chunk);
+    _notify();
+  }
+
+  /// Next chunk in order, null at segment end. Throws the
+  /// diagnosed upstream error once resumes are exhausted.
+  Future<List<int>?> next() async {
+    while (_queue.isEmpty && !_done && !_cancelled) {
+      _wake = Completer<void>();
+      await _wake!.future;
+    }
+    if (_queue.isNotEmpty) return _queue.removeAt(0);
+    final error = _error;
+    if (error != null) throw error;
+    return null;
+  }
+
+  Future<void> _run() async {
+    // Resumes re-resolve the signed link from the WebDAV URL;
+    // 139 links expire/refuse often enough to earn one extra.
+    final attempts = _session._is139 ? 3 : 2;
+    var failures = 0;
+    try {
+      while (!_cancelled && start + received <= end) {
+        try {
+          final opened =
+              _opened ?? await _session._openSegment(start + received, end);
+          _opened = null;
+          final Stream<List<int>> stream;
+          if (opened.fullBody != null) {
+            // Range ignored mid-file: slice this segment out of
+            // the full body instead of failing the relay.
+            _client = opened.fullBody!.client;
+            stream = _sliced(opened.fullBody!.response, start + received, end);
+          } else {
+            _client = opened.client;
+            stream = opened.stream!;
+          }
+          // A throttled/stalled drive must fail with a diagnosis,
+          // not hang until the player reports a bare timeout.
+          await for (final chunk in stream.timeout(
+            MediaServerProxy.upstreamStallTimeout,
+          )) {
+            if (_cancelled) break;
+            var data = chunk;
+            final remaining = end - (start + received) + 1;
+            if (data.length > remaining) data = data.sublist(0, remaining);
+            if (data.isEmpty) continue;
+            received += data.length;
+            _push(data);
+            if (start + received > end) break;
+          }
+          _client?.close(force: true);
+          _client = null;
+          if (_cancelled || arrivedInFull) break;
+          // Short segment: the drive closed early. At true EOF
+          // that is the end of the file; with bytes still owed
+          // it must resume, never silently truncate the stream
+          // the player was promised by Content-Length.
+          final total = _session._total;
+          if (total == null || start + received >= total) break;
+          failures++;
+          if (failures >= attempts) {
+            _error = HttpException(
+              _session._diagnose(
+                '上游分段提前结束（${_session._lastHost}，'
+                '已收 $received/${end - start + 1} 字节）· ${_session._shape}',
+              ),
+            );
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+        } on TimeoutException {
+          _client?.close(force: true);
+          _client = null;
+          failures++;
+          if (failures >= attempts) {
+            _error = HttpException(
+              _session._diagnose(
+                '上游传输停滞（${_session._lastHost}，'
+                '${MediaServerProxy.upstreamStallTimeout.inSeconds}秒无数据）'
+                '· ${_session._shape}',
+              ),
+            );
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+        } catch (error) {
+          _client?.close(force: true);
+          _client = null;
+          if (_cancelled) break;
+          // Header strategies already exhausted inside
+          // _openSegment; retrying the same refusal only delays
+          // the diagnosed failure.
+          if (error is HttpException && error.message.contains('非媒体数据')) {
+            _error = error;
+            break;
+          }
+          failures++;
+          if (failures >= attempts) {
+            _error = error;
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+        }
+      }
+    } finally {
+      _done = true;
+      _notify();
+    }
+  }
+
+  /// [start]..[end] window of a full-body stream.
+  Stream<List<int>> _sliced(Stream<List<int>> body, int start, int end) async* {
+    var skipped = 0;
+    var taken = 0;
+    final take = end - start + 1;
+    await for (final chunk in body) {
+      var data = chunk;
+      if (skipped < start) {
+        final skip = min(start - skipped, data.length);
+        skipped += skip;
+        data = data.sublist(skip);
+      }
+      if (data.isEmpty) continue;
+      if (taken + data.length > take) data = data.sublist(0, take - taken);
+      if (data.isEmpty) break;
+      taken += data.length;
+      yield data;
+      if (taken >= take) break;
     }
   }
 }
