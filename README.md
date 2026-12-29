@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.53-blue" alt="Version 1.1.53">
+  <img src="https://img.shields.io/badge/version-1.1.54-blue" alt="Version 1.1.54">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.53**：a139 真相定位——移动云盘返回转码 HLS 主播放列表（独立音频 rendition + 1080p），此前被非媒体识别当错误页拒掉；中转现识别并重写全部播放列表 URI（variant/音频/分片/密钥）为子资源带策略头拉取，点播走播放器 HLS 管线。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.54**：a139 分片回答规范化——播放器以开放区间请求分片、139 回 200 octet-stream 整段时，中转此前回无 Content-Range/长度的 206 致播放器卡住；现整段回 200+准确长度、窗口回 206+合成 Content-Range，无扩展名分片按 TS/fMP4/AAC 首字节标类型，失败诊断带 master→variant→分片全链。
 
 ---
 

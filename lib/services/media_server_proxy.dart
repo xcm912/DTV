@@ -293,6 +293,46 @@ class _Session {
   /// Shape of the last upstream answer, for diagnostics.
   String _shape = '尚未请求上游';
 
+  /// Recent upstream answers in order (master → variant →
+  /// segment …), for the failure page: Jason's 1.1.53 a139
+  /// screenshot showed only the last hop (a 595396-byte
+  /// octet-stream segment answer), so which step of the HLS
+  /// chain the player died on was unknowable. Kind + status +
+  /// length + requested Range only, never a signed URL.
+  final _chain = <String>[];
+
+  void _noteChain(
+    Uri uri,
+    HttpClientResponse response,
+    String? range,
+    bool isPlaylist,
+  ) {
+    final path = uri.path.toLowerCase();
+    final kind = isPlaylist || path.endsWith('.m3u8')
+        ? '列表'
+        : path.endsWith('.ts') ||
+              path.endsWith('.m4s') ||
+              path.endsWith('.aac') ||
+              path.endsWith('.mp4')
+        ? '分片'
+        : path.contains('key')
+        ? '密钥'
+        : _isHls
+        ? '分片'
+        : '资源';
+    final entry =
+        '$kind${response.statusCode}/${response.contentLength}'
+        '${range == null ? '' : '($range)'}';
+    // Consecutive identical segment answers collapse: the chain
+    // should show the path taken, not fifty segment fetches.
+    if (_chain.isEmpty || _chain.last != entry) _chain.add(entry);
+    while (_chain.length > 8) {
+      _chain.removeAt(0);
+    }
+    _shape = '${_shape.split(' 链:').first} 链:${_chain.join('→')}';
+    MediaServerProxy.lastUpstreamShape = _shape;
+  }
+
   int get _segmentSize => _is139
       ? min(MediaServerProxy.segmentBytes, 512 * 1024)
       : MediaServerProxy.segmentBytes;
@@ -567,10 +607,13 @@ class _Session {
               ? (total == null ? 0 : max(0, total - range.suffix!))
               : (range.start ?? 0);
           final length = upstreamResponse.contentLength;
-          if (total != null && length > 0) {
+          if (length > 0) {
+            // A 206 must carry Content-Range even when the
+            // total is unknown (1.1.54: players stall on a
+            // range-less 206).
             response.headers.set(
               HttpHeaders.contentRangeHeader,
-              'bytes $start-${start + length - 1}/$total',
+              'bytes $start-${start + length - 1}/${total ?? '*'}',
             );
           }
           if (length >= 0) response.contentLength = length;
@@ -583,10 +626,10 @@ class _Session {
             : (range.start ?? 0);
         final end = range.end ?? (total == null ? null : total - 1);
         response.statusCode = HttpStatus.partialContent;
-        if (total != null && end != null) {
+        if (end != null) {
           response.headers.set(
             HttpHeaders.contentRangeHeader,
-            'bytes $start-$end/$total',
+            'bytes $start-$end/${total ?? '*'}',
           );
           response.contentLength = end - start + 1;
         }
@@ -947,42 +990,147 @@ class _Session {
         return;
       }
       _copyHeaders(upstreamResponse.headers, response, path: target.path);
+      // A segment the CDN labels octet-stream with an
+      // extensionless URI gives the player nothing to sniff by
+      // name; peek at the first bytes (TS sync / ftyp / ADTS)
+      // and label it correctly before headers go out.
+      var body = result.bodyStream.timeout(
+        MediaServerProxy.upstreamStallTimeout,
+      );
+      if (request.method != 'HEAD') {
+        body = await _sniffSegmentType(body, response, target);
+      }
       final parsed = _Range.parse(range);
+      final length = upstreamResponse.contentLength;
       if (parsed != null && upstreamResponse.statusCode == HttpStatus.ok) {
-        // 139-style partial body or Range ignored, same
-        // normalisation as the file path.
-        final length = upstreamResponse.contentLength;
-        final wanted = parsed.end == null
-            ? null
-            : parsed.end! - (parsed.start ?? 0) + 1;
-        if (upstreamResponse.headers.value(HttpHeaders.contentRangeHeader) !=
-                null ||
-            (wanted != null && length == wanted && (parsed.start ?? 0) > 0)) {
+        // Jason's 1.1.53 a139 diagnostic: the player asked the
+        // segment with an open range (bytes=0-), 139 answered
+        // 200, no Content-Range, 595396 octet-stream bytes —
+        // and the relay answered 206 with neither Content-Range
+        // nor Content-Length (chunked), a shape ExoPlayer/MPV/
+        // AVPlayer stall or refuse on. Every answer below is
+        // standards-shaped: 200 + length for a whole segment,
+        // 206 + synthesised Content-Range + length for a window.
+        final hasRangeHeader =
+            upstreamResponse.headers.value(HttpHeaders.contentRangeHeader) !=
+            null;
+        final wanted =
+            parsed.suffix ??
+            (parsed.end == null ? null : parsed.end! - (parsed.start ?? 0) + 1);
+        if (hasRangeHeader || (wanted != null && length == wanted)) {
+          // 139-style partial body (wrong status, maybe no
+          // Content-Range): rewrite to a real 206.
+          final start = parsed.suffix != null
+              ? max(0, length - parsed.suffix!)
+              : (parsed.start ?? 0);
           response.statusCode = HttpStatus.partialContent;
-          if (length >= 0) response.contentLength = length;
-          if (request.method != 'HEAD') {
-            await response.addStream(result.bodyStream);
+          if (!hasRangeHeader && length > 0) {
+            response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $start-${start + length - 1}/'
+              '${start == 0 ? length : '*'}',
+            );
           }
+          if (length >= 0) response.contentLength = length;
+          if (request.method != 'HEAD') await response.addStream(body);
           return;
         }
-        final start = parsed.start ?? 0;
+        final start = parsed.suffix != null
+            ? (length > 0 ? max(0, length - parsed.suffix!) : 0)
+            : (parsed.start ?? 0);
+        if (start == 0 && parsed.end == null && parsed.suffix == null) {
+          // Open range from 0 answered with the whole segment:
+          // a plain 200 is the honest, playable answer.
+          response.statusCode = HttpStatus.ok;
+          response.headers.removeAll(HttpHeaders.contentRangeHeader);
+          if (length >= 0) response.contentLength = length;
+          if (request.method != 'HEAD') await response.addStream(body);
+          return;
+        }
+        // Range ignored upstream: slice the window here and say
+        // exactly which bytes these are.
+        final end = parsed.end == null
+            ? (length > 0 ? length - 1 : null)
+            : (length > 0 ? min(parsed.end!, length - 1) : parsed.end);
         response.statusCode = HttpStatus.partialContent;
-        if (wanted != null) response.contentLength = wanted;
+        if (end != null && end >= start) {
+          response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $start-$end/${length > 0 ? length : '*'}',
+          );
+          response.contentLength = end - start + 1;
+        }
         if (request.method != 'HEAD') {
-          await _writeSliced(response, result.bodyStream, start, parsed.end);
+          await _writeSliced(response, body, start, end);
         }
         return;
       }
       response.statusCode = upstreamResponse.statusCode;
-      if (upstreamResponse.contentLength >= 0) {
-        response.contentLength = upstreamResponse.contentLength;
+      // A 206 without Content-Range (139) gets one synthesised
+      // from the request window + answer length.
+      if (upstreamResponse.statusCode == HttpStatus.partialContent &&
+          upstreamResponse.headers.value(HttpHeaders.contentRangeHeader) ==
+              null &&
+          parsed != null &&
+          length > 0) {
+        final start = parsed.suffix != null
+            ? max(0, length - parsed.suffix!)
+            : (parsed.start ?? 0);
+        response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-${start + length - 1}/*',
+        );
       }
-      if (request.method != 'HEAD') {
-        await response.addStream(result.bodyStream);
-      }
+      if (length >= 0) response.contentLength = length;
+      if (request.method != 'HEAD') await response.addStream(body);
     } finally {
       result.client.close(force: true);
     }
+  }
+
+  /// Label an octet-stream/extensionless HLS segment by its
+  /// first bytes (TS sync byte every 188, fMP4 ftyp box, ADTS
+  /// sync, ID3) so players that sniff Content-Type accept it.
+  /// Peeks one chunk and replays it; a labelled answer or a
+  /// known extension passes through untouched.
+  Future<Stream<List<int>>> _sniffSegmentType(
+    Stream<List<int>> body,
+    HttpResponse response,
+    Uri target,
+  ) async {
+    final type =
+        response.headers.value(HttpHeaders.contentTypeHeader)?.toLowerCase() ??
+        '';
+    if (type.isNotEmpty && !type.contains('octet-stream')) return body;
+    if (_mimeForExtension(target.path) != null) return body;
+    final iterator = StreamIterator(body);
+    if (!await iterator.moveNext()) return const Stream.empty();
+    final first = iterator.current;
+    String? mime;
+    if (first.length > 188 && first[0] == 0x47 && first[188] == 0x47) {
+      mime = 'video/mp2t';
+    } else if (first.length > 8 &&
+        String.fromCharCodes(first.sublist(4, 8)) == 'ftyp') {
+      mime = target.path.toLowerCase().contains('audio')
+          ? 'audio/mp4'
+          : 'video/mp4';
+    } else if (first.length > 2 &&
+        first[0] == 0xFF &&
+        (first[1] & 0xF6) == 0xF0) {
+      mime = 'audio/aac';
+    } else if (first.length > 3 &&
+        String.fromCharCodes(first.sublist(0, 3)) == 'ID3') {
+      mime = 'audio/mpeg';
+    }
+    if (mime != null) {
+      response.headers.set(HttpHeaders.contentTypeHeader, mime);
+    }
+    return () async* {
+      yield first;
+      while (await iterator.moveNext()) {
+        yield iterator.current;
+      }
+    }();
   }
 
   Future<void> _writeSliced(
@@ -1202,6 +1350,7 @@ class _Session {
               .trimLeft();
           isPlaylist = head.startsWith('#EXTM3U');
         }
+        _noteChain(uri, response, range, isPlaylist);
         return _FetchResult(
           client: client,
           response: response,

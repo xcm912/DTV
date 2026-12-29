@@ -2,6 +2,10 @@
 
 每版更新说明独立撰写，写清该版的新功能、修复与平台影响，禁止复制上一版文案（规范见 [docs/RELEASING.md](docs/RELEASING.md)）。本页按版本倒序汇总摘要，详细内容链接到各版文件。
 
+## 1.1.54（2026-12-29）— a139 分片回答规范化 + 全链诊断
+
+Jason 1.1.53 诊断截图：状态200、主机 hhhtkdhls.mcloud.139.com、Content-Range 无、长度 595396、类型 application/octet-stream、请求 Range bytes=0-——播放器已走到 HLS 分片，139 回整段分片，但中转把开放区间请求答成无 Content-Range、无 Content-Length 的 chunked 206，播放器卡住超时。本版分片回答全部规范化：整段 200+准确长度、窗口 206+合成 Content-Range+长度、139 式部分内容同样合成；无扩展名 octet-stream 分片按首字节（TS 同步字/fMP4 ftyp/ADTS）标类型；失败诊断新增 master→variant→分片全链记录。附逐项回归清单。→ [详细](CHANGELOG-1.1.54.md)
+
 ## 1.1.53（2026-12-29）— a139 真相：转码 HLS 中转
 
 Jason 诊断截图响应体是 `#EXTM3U` 主播放列表：移动云盘返回转码 HLS（独立音频 rendition + 1080p variant），不是文件字节，1.1.51 非媒体识别把它当错误页拒了。本版中转识别播放列表（探针判通过）、把 variant/音频/分片/密钥全部 URI 重写为中转子资源并带策略头拉取，Range 请求回 200 mpegurl，点播地址改名 playlist.m3u8 走播放器 HLS 管线；普通错误页仍换策略重试、普通文件路径不变。附逐项回归清单。→ [详细](CHANGELOG-1.1.53.md)
