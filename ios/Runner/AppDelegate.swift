@@ -132,7 +132,7 @@ final class IduanJuDevice: NSObject, AVPictureInPictureControllerDelegate, AVPla
       // AVFoundation chooses the device's hardware decoder and adaptive HLS
       // variant. Allow enough forward buffering for high bitrate VOD.
       player.automaticallyWaitsToMinimizeStalling = true
-      player.currentItem?.preferredForwardBufferDuration = 12
+      player.currentItem?.preferredForwardBufferDuration = 30
       result(nil)
     case "subtitle":
       result(player.currentItem === captionItem ? caption : "")
