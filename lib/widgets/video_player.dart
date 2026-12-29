@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
 import '../services/ios_video_backend.dart';
@@ -15,6 +14,7 @@ import '../services/iduanju_device.dart';
 import '../services/resilient_video_controller.dart';
 import '../services/live_playback_service.dart';
 import '../services/media_server_proxy.dart';
+import '../services/playback_wakelock.dart';
 import '../services/tvbox_service.dart' show TvBoxPlayback;
 import '../providers/settings_provider.dart';
 import '../providers/android_tv_provider.dart';
@@ -172,6 +172,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   final _fullscreenRevision = ValueNotifier(0);
   Timer? _captionTimer, _pipTimer;
   bool _resumeAfterBackground = false;
+  // Screen stays awake only while actually playing; reference
+  // counted so another player's pause/dispose cannot darken this
+  // one (iOS WebDAV mp4 dimming to sleep, 1.1.51).
+  final _wakelock = PlaybackWakelockLease();
   IosPlaybackEngine _playbackEngine = IosPlaybackEngine.automatic;
   final _displaySettings = PlaybackDisplaySettings();
   PlaybackDisplaySettings get _display =>
@@ -201,7 +205,6 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     );
     _restoreFullscreen = widget.startFullscreen;
     WidgetsBinding.instance.addObserver(this);
-    WakelockPlus.enable();
     if (!widget.isResolving && widget.resolveError == null) {
       _initializePlayer();
       unawaited(_loadDanmaku());
@@ -474,12 +477,25 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       VideoPlayerController controller;
       try {
         if (usingProxy && cmsHls) {
-          controller = await openWithFallback(
-            proxyUri,
-            const {},
-            hlsHint: true,
-            systemTimeout: const Duration(seconds: 20),
-          );
+          try {
+            controller = await openWithFallback(
+              proxyUri,
+              const {},
+              hlsHint: true,
+              systemTimeout: const Duration(seconds: 20),
+            );
+          } catch (_) {
+            // Playback first (Jason red line): a collection stream
+            // whose ad-filter proxy route fails to open must fall
+            // back to the origin playlist (headers preserved, ads
+            // may return) instead of failing outright. CMS was the
+            // only proxied path without this fallback.
+            if (!isCurrent()) return;
+            if (sameRoute) rethrow;
+            usingProxy = false;
+            usingCompatibility = false;
+            controller = await openOrigin();
+          }
         } else if (usingProxy) {
           try {
             controller = await _openVideo(
@@ -539,7 +555,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _reportVideoSize(controller.value.size);
       _playingOrigin = !usingProxy && (direct || proxyUri != uri);
       _usingCompatibility = usingCompatibility;
-      _retryDirectOnError = usingProxy && !sameRoute && !cmsHls;
+      // CMS included: if the filtered route stalls or errors
+      // after opening, retry the origin directly (see
+      // _retryStartup for the iOS kernel-first ordering).
+      _retryDirectOnError = usingProxy && !sameRoute;
       _retryIosCompatibilityOnError =
           allowAutomaticCompatibility &&
           !usingCompatibility &&
@@ -587,6 +606,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         videoPlayerController: controller,
         looping: false,
         allowFullScreen: true,
+        // Chewie would enable on fullscreen entry and disable on
+        // exit; the lease above owns the lock for the whole play.
+        allowedScreenSleep: true,
         deviceOrientationsOnEnterFullScreen:
             controller.value.size.height > controller.value.size.width
             ? const [DeviceOrientation.portraitUp]
@@ -946,6 +968,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   void pauseForNavigation() {
     if (_leavingPage || _isDisposed) return;
     _leavingPage = true;
+    _wakelock.release();
     _requestId++;
     _startupWatchdog?.cancel();
     _cancelOpening();
@@ -973,6 +996,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           }
           if (identical(_fullScreenRoute, route)) {
             _fullScreenRoute = null;
+            // Fullscreen exit must not leave the screen able to sleep
+            // while playback continues inline.
+            _wakelock.refresh();
             if (mounted) widget.onFullscreenChanged?.call(false);
           }
         }),
@@ -1297,7 +1323,13 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _retryStartup() {
     if (_retryScheduled) return true;
     final compatibility = _retryIosCompatibilityOnError;
-    final direct = _retryDirectOnError || _playingOrigin;
+    // iOS CMS: try the MPV kernel on the filtered route first
+    // (codec failure keeps ad filtering + authenticated route);
+    // the reopened player recomputes _retryDirectOnError, so a
+    // second stall falls back to the origin. Everywhere else a
+    // stalled proxy route goes straight to the origin.
+    final proxyToDirect = _retryDirectOnError && !compatibility;
+    final direct = proxyToDirect || _playingOrigin;
     final reopen = _retryDirectOnError || compatibility;
     if (!reopen && !_canSwitchStartupLine) return false;
     _retryScheduled = true;
@@ -1311,7 +1343,9 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         if (reopen) {
           _initializePlayer(
             direct: direct,
-            compatibility: compatibility || _usingCompatibility,
+            compatibility: proxyToDirect
+                ? false
+                : compatibility || _usingCompatibility,
             resumeAt: _playbackStart,
           );
         } else if (widget.onStartupFailure?.call() != true &&
@@ -1356,6 +1390,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     if (_videoController == null || _isDisposed) return;
 
     final value = _videoController!.value;
+    // Buffering with play intent keeps isPlaying true; pause,
+    // completion and errors release the screen. Repeated position
+    // updates re-assert the lock (throttled) against stray disables.
+    _wakelock.setPlaying(
+      value.isPlaying && !value.isCompleted && !value.hasError,
+    );
     _reportVideoSize(value.size);
 
     final seeking = _isSeeking;
@@ -1496,13 +1536,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _fullscreenRevision.dispose();
       _displaySettings.dispose();
     });
-    WakelockPlus.disable();
+    _wakelock.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_isDisposed || _leavingPage) return;
+    if (state == AppLifecycleState.resumed) _wakelock.refresh();
     final settings = widget.enhancedSettings;
     if (settings != null) {
       final video = _videoController;
