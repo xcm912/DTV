@@ -19,6 +19,7 @@ Jason 真机反馈：Win 版打开使用几分钟后，桌面左侧约三分之�
 - **恢复强重绘**：恢复/显示时整窗 `RedrawWindow(RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW)` 加 Flutter `ForceRedraw`，不以透明矩形回来；不透明擦除背景保留。
 - 鼠标捕获释放守卫（拖动/菜单后捕获残留）保持不变。
 - 打包链接修复：首次打包（#106）Windows 原生守卫测试工程单独编译守卫源文件时缺 `dwmapi.lib` 链接（`DwmGetWindowAttribute` 未解析，主程序 CMake 已链），守卫源文件加 MSVC `#pragma comment(lib, "dwmapi.lib")`、测试工程 CMake 显式链 dwmapi，版本号不变。
+- 打包测试修复：第二次打包（#107）守卫测试 31 项断言 30 过 1 败，唯一失败是首次显示后 50 ms 就断言可见窗口命中正常——测试窗口在未切换到的私有桌面上，DWM 短暂 cloaked（未合成）时穿透本就是正确语义，后续恢复/显示断言（等待 350 ms）全过。测试改为等状态稳定再断言并打印 iconic/visible/cloaked/foreground 原始状态；守卫另加真机保护：前台窗口绝不穿透（防 cloaked 标志陈旧让正在用的窗口点不动，Win+D/虚拟桌面时前台不在本窗口、不受影响）。版本号不变。
 
 ## 平台影响
 

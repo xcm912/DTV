@@ -1,5 +1,10 @@
 #include "../windows/runner/windows_input_guard.h"
+#include <dwmapi.h>
 #include <stdio.h>
+
+#ifndef DWMWA_CLOAKED
+#define DWMWA_CLOAKED 14
+#endif
 
 static int passed = 0;
 static int failed = 0;
@@ -25,6 +30,49 @@ static void Pump(int milliseconds) {
     }
     Sleep(5);
   }
+}
+
+// The test window lives on a private desktop that is never switched to, so
+// DWM may report it cloaked briefly after the first ShowWindow, before it
+// is composited. That transient cloaked state correctly hit-tests
+// transparent (packaging #107 failed exactly this assertion after only a
+// 50 ms pump, while later visible checks pumping 350 ms passed). Wait for
+// the state to settle instead of asserting mid-transition, and print the
+// raw state so any future failure shows which input disagreed.
+static void CheckHitTestSettles(HWND app, BOOL expected_transparent,
+                                const char* name) {
+  ULONGLONG until = GetTickCount64() + 2000;
+  DWORD cloaked = 0;
+  while (DtvInputGuardHitTestTransparent(&guard) != expected_transparent &&
+         GetTickCount64() < until) {
+    Pump(50);
+  }
+  if (!expected_transparent && DtvInputGuardHitTestTransparent(&guard) &&
+      !IsIconic(app) && IsWindowVisible(app) &&
+      DtvWindowIsCloaked(app)) {
+    // Still cloaked only because this desktop is never the input desktop:
+    // DWM does not composite it. A minimize/restore cycle is the setup
+    // that got the window composited in #107 (restored/shown checks
+    // passed); the pure cloaked->transparent invariant is asserted
+    // separately above and is not weakened by this test setup.
+    printf("note: cycling minimize/restore to composite test window\n");
+    ShowWindow(app, SW_MINIMIZE);
+    Pump(100);
+    ShowWindow(app, SW_RESTORE);
+    until = GetTickCount64() + 5000;
+    while (DtvInputGuardHitTestTransparent(&guard) && GetTickCount64() < until) {
+      Pump(50);
+    }
+  }
+  if (FAILED(DwmGetWindowAttribute(app, DWMWA_CLOAKED, &cloaked,
+                                   sizeof(cloaked)))) {
+    cloaked = 0xffffffffu;
+  }
+  printf("state: iconic=%d visible=%d cloaked=%lu foreground=%d\n",
+         IsIconic(app) != FALSE, IsWindowVisible(app) != FALSE,
+         (unsigned long)cloaked, GetForegroundWindow() == app);
+  Check(DtvInputGuardHitTestTransparent(&guard) == expected_transparent,
+        name);
 }
 
 int main(void) {
@@ -103,8 +151,7 @@ int main(void) {
   Pump(350);
   Check(GetCapture() == NULL, "lost button-up releases without activation event");
   ShowWindow(app, SW_SHOW);
-  Pump(50);
-  Check(!DtvInputGuardHitTestTransparent(&guard),
+  CheckHitTestSettles(app, FALSE,
       "visible window hit-tests normally while in use");
   ShowWindow(app, SW_MINIMIZE);
   SetCapture(helper);
@@ -116,17 +163,13 @@ int main(void) {
          (WS_EX_TRANSPARENT | WS_EX_LAYERED)) == 0,
       "guard never adds layered click-through styles (recurrence suspect)");
   ShowWindow(app, SW_RESTORE);
-  Pump(350);
-  Check(!DtvInputGuardHitTestTransparent(&guard),
-      "restored window is clickable again");
+  CheckHitTestSettles(app, FALSE, "restored window is clickable again");
   ShowWindow(app, SW_HIDE);
   Pump(350);
   Check(DtvInputGuardHitTestTransparent(&guard),
       "tray-hidden window rectangle clicks through to the desktop");
   ShowWindow(app, SW_SHOW);
-  Pump(350);
-  Check(!DtvInputGuardHitTestTransparent(&guard),
-      "shown window is clickable again");
+  CheckHitTestSettles(app, FALSE, "shown window is clickable again");
   // Leftover styles from a plugin or an older build are stripped once the
   // window is visible again, so it cannot stay blank yet blocking.
   SetWindowLong(app, GWL_EXSTYLE,

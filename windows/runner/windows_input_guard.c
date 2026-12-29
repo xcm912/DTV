@@ -50,8 +50,14 @@ BOOL DtvWindowIsCloaked(HWND window) {
 BOOL DtvInputGuardHitTestTransparent(DtvWindowsInputGuard* guard) {
   HWND window = guard->window;
   if (!window || !IsWindow(window)) return FALSE;
-  return DtvWindowShouldClickThrough(IsIconic(window),
-                                     IsWindowVisible(window),
+  if (IsIconic(window) || !IsWindowVisible(window)) return TRUE;
+  // The foreground window is by definition on the active desktop and in
+  // use; a stale cloaked flag must never make it unclickable. Show-desktop
+  // (Win+D) and virtual-desktop switches move foreground elsewhere, so
+  // cloaked click-through still applies exactly when the user cannot see
+  // this window.
+  if (GetForegroundWindow() == window) return FALSE;
+  return DtvWindowShouldClickThrough(FALSE, TRUE,
                                      DtvWindowIsCloaked(window));
 }
 
