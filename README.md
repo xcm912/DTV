@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.52-blue" alt="Version 1.1.52">
+  <img src="https://img.shields.io/badge/version-1.1.53-blue" alt="Version 1.1.53">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -74,7 +74,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 配置订阅 | 订阅 URL，支持自动更新 | 一份订阅批量导入源与配置；TV/桌面可手机扫码填链接 |
 | TVBox Python 源 | 导入 `.py` 文件（支持多选批量）/ 在线添加 URL / 手机扫码 | 内嵌 CPython 运行 Spider 源；导入做大小与 Spider 类校验；只加信任的源 |
 | 猫爪 JS 源 | 导入 `.js` 单文件 / 在线接口添加 | 设置 → 增强功能 → 猫爪js源；接入全局搜索与详情，支持分类/筛选/分页/多线路；内置 Node 运行时 |
-| WebDAV | 添加服务器地址/账号（扫码填写） | 设置 → 增强功能 → WebDAV；目录浏览，影视播放、音乐底部音频播放器同目录合集播放（flac/mp3/m4a 等）、照片同文件夹连续查看，多服务器管理 |
+| WebDAV | 添加服务器地址/账号（扫码填写） | 设置 → 增强功能 → WebDAV；目录浏览，影视播放（含移动云盘等网盘返回的转码 HLS 中转）、音乐底部音频播放器同目录合集播放（flac/mp3/m4a 等）、照片同文件夹连续查看，多服务器管理 |
 | Emby 影音库 | 添加服务器地址/账号（扫码填写） | 设置 → 增强功能 → Emby；浏览电影/剧集/季/集与海报墙、搜索，直链优先播放 |
 | 海阔规则 | 规则导入 | 小程序规则运行（分类、搜索、详情、播放），含口令与云地址处理 |
 | 网页源 | 站点发现/添加 | 网页解析类源，独立 SDK 与发现脚本 |
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.52**：播放保亮改引用计数——iOS WebDAV mp4 播放中屏幕变暗直到息屏，根因是全局保亮开关被多个播放器各自开关、任一暂停/销毁就关掉正在播的那个；现所有视频路径（影视/WebDAV/Emby/直播含 iOS FLV）播放中保亮、暂停/退出释放，互不影响；采集 m3u8 代理路由失败自动回退直连，播放优先于去广告。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.53**：a139 真相定位——移动云盘返回转码 HLS 主播放列表（独立音频 rendition + 1080p），此前被非媒体识别当错误页拒掉；中转现识别并重写全部播放列表 URI（variant/音频/分片/密钥）为子资源带策略头拉取，点播走播放器 HLS 管线。
 
 ---
 

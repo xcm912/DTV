@@ -1128,5 +1128,169 @@ void main() {
       expect(body, contains('link expired'));
       expect(body, isNot(contains('SECRETTOKEN')));
     });
+    // 1.1.53, Jason's a139 diagnostic body: #EXTM3U master
+    // playlist with a separate audio rendition — 139 returns a
+    // transcoded HLS stream, not file bytes. The relay must
+    // recognise it (probe passes), rewrite every URI to relay
+    // sub-resources, and fetch variant/segment/key with the
+    // header strategy and signed query untouched.
+    test('139 HLS master playlist is rewritten and relayed', () async {
+      final segment = List.generate(5000, (i) => i % 251);
+      final seen = <String, Map<String, String?>>{};
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        seen[request.uri.path] = {
+          'query': request.uri.query,
+          'referer': request.headers.value(HttpHeaders.refererHeader),
+          'range': request.headers.value(HttpHeaders.rangeHeader),
+        };
+        final path = request.uri.path;
+        void text(String body) {
+          request.response.statusCode = 200;
+          // 139 labels playlists text/plain.
+          request.response.headers.contentType = ContentType.text;
+          request.response.contentLength = body.length;
+          request.response.write(body);
+        }
+
+        if (path == '/signed/master.m3u8') {
+          text(
+            '#EXTM3U\n#EXT-X-VERSION:4\n'
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="und",'
+            'NAME="audio1",DEFAULT=YES,AUTOSELECT=YES,'
+            'URI="stream/0/audio.m3u8?sign=aud%2F1"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=3000000,'
+            'CODECS="avc1.4D4003,mp4a.40.2",RESOLUTION=1920x1080,'
+            'AUDIO="aac"\n'
+            'stream/0/video.m3u8?sign=vid%2F2\n',
+          );
+        } else if (path == '/signed/stream/0/video.m3u8') {
+          text(
+            '#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:10\n'
+            '#EXT-X-MAP:URI="init.mp4?sign=map1"\n'
+            '#EXT-X-KEY:METHOD=AES-128,URI="key.bin?sign=key1",IV=0x01\n'
+            '#EXTINF:10.0,\nseg0.ts?sign=seg1\n'
+            '#EXTINF:10.0,\n'
+            'http://127.0.0.1:${cdn.port}/signed/abs/seg1.ts?sign=seg2\n'
+            '#EXT-X-ENDLIST\n',
+          );
+        } else if (path == '/signed/stream/0/audio.m3u8') {
+          text(
+            '#EXTM3U\n#EXT-X-TARGETDURATION:10\n'
+            '#EXTINF:10.0,\na0.aac?sign=audseg\n#EXT-X-ENDLIST\n',
+          );
+        } else if (path.endsWith('.ts') || path.endsWith('.aac')) {
+          final range = request.headers.value(HttpHeaders.rangeHeader);
+          final m = range == null
+              ? null
+              : RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range);
+          final start = m == null ? 0 : int.parse(m.group(1)!);
+          final end = (m == null || m.group(2)!.isEmpty)
+              ? segment.length - 1
+              : int.parse(m.group(2)!);
+          request.response.statusCode = 206;
+          request.response.headers.set(
+            'content-range',
+            'bytes $start-$end/${segment.length}',
+          );
+          request.response.headers.contentType = ContentType('video', 'mp2t');
+          request.response.contentLength = end - start + 1;
+          request.response.add(segment.sublist(start, end + 1));
+        } else {
+          // init.mp4 / key.bin
+          request.response.statusCode = 200;
+          request.response.headers.contentType = ContentType.binary;
+          request.response.contentLength = 4;
+          request.response.add([1, 2, 3, 4]);
+        }
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final dav = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dav.listen((request) async {
+        request.response.statusCode = 302;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://127.0.0.1:${cdn.port}/signed/master.m3u8?sign=master1',
+        );
+        await request.response.close();
+      });
+      addTearDown(() => dav.close(force: true));
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${dav.port}/a139/movie.mp4'),
+        const {},
+        knownLength: 236949636,
+      );
+      // Probe (Range bytes=0-0) sees the playlist and passes.
+      expect(await MediaServerProxy.probe(proxyUrl), isNull);
+      expect(MediaServerProxy.isHls(proxyUrl), isTrue);
+
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      Future<(int, String?, String)> get(Uri url, {String? range}) async {
+        final request = await client.getUrl(url);
+        if (range != null) {
+          request.headers.set(HttpHeaders.rangeHeader, range);
+        }
+        final response = await request.close();
+        final body = await response.transform(utf8.decoder).join();
+        return (
+          response.statusCode,
+          response.headers.contentType?.mimeType,
+          body,
+        );
+      }
+
+      // Range request on the master gets the whole rewritten
+      // playlist, 200 + mpegurl, rendition preserved.
+      final (status, mime, master) = await get(
+        proxyUrl,
+        range: 'bytes=0-262143',
+      );
+      expect(status, 200);
+      expect(mime, 'application/vnd.apple.mpegurl');
+      expect(master, contains('#EXT-X-MEDIA:TYPE=AUDIO'));
+      expect(master, isNot(contains('stream/0/')));
+      final uris = RegExp(
+        r'URI="([^"]+)"',
+      ).allMatches(master).map((m) => m.group(1)!).toList();
+      final lines = master
+          .split('\n')
+          .where((l) => l.isNotEmpty && !l.startsWith('#'))
+          .toList();
+      expect(uris.single, contains('/hls/'));
+      expect(uris.single, endsWith('/audio.m3u8'));
+      expect(lines.single, endsWith('/video.m3u8'));
+
+      Uri resolve(String path) => proxyUrl.resolve(path);
+      // Audio rendition playlist rewrites its segment too.
+      final (_, _, audio) = await get(resolve(uris.single));
+      expect(audio, contains('/hls/'));
+      expect(audio, contains('a0.aac'));
+      // Variant playlist: map/key/relative+absolute segments.
+      final (_, _, variant) = await get(resolve(lines.single));
+      expect(variant, contains('URI="/'));
+      expect(variant, contains('init.mp4'));
+      expect(variant, contains('key.bin'));
+      expect(variant, isNot(contains('sign=')));
+      final segLine = variant
+          .split('\n')
+          .firstWhere((l) => l.endsWith('seg0.ts'));
+      // Segment bytes relay with Range and strategy headers;
+      // the signed query reached the CDN untouched.
+      final segRequest = await client.getUrl(resolve(segLine));
+      segRequest.headers.set(HttpHeaders.rangeHeader, 'bytes=100-199');
+      final segResponse = await segRequest.close();
+      final segBytes = await segResponse.fold<List<int>>(
+        [],
+        (all, c) => all..addAll(c),
+      );
+      expect(segResponse.statusCode, 206);
+      expect(segBytes, segment.sublist(100, 200));
+      expect(seen['/signed/stream/0/seg0.ts']?['query'], 'sign=seg1');
+      expect(seen['/signed/stream/0/seg0.ts']?['referer'], isNotNull);
+      expect(seen['/signed/stream/0/video.m3u8']?['query'], 'sign=vid%2F2');
+      expect(seen['/signed/stream/0/audio.m3u8']?['query'], 'sign=aud%2F1');
+    });
   });
 }
