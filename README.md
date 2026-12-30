@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.56-blue" alt="Version 1.1.56">
+  <img src="https://img.shields.io/badge/version-1.1.57-blue" alt="Version 1.1.57">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.56**：a139 清晰度始终低修复——139 转码 HLS 中转只保留最高档 variant 与配对音频（此前整梯交给播放器自适应长期停低档），播放信息新增「转码档位」显示转码上限；采集播放与去广告零改动。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.57**：其他网盘 4K 大文件播放失败修复——WebDAV 中转会话级并发预算防多路探测连接饿死、分段缓存/在途共享、2 MiB×8 分段，打开超时改为数据在流就不误判（仅中转地址）；采集播放与去广告零改动。
 
 ---
 

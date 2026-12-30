@@ -50,20 +50,61 @@ class MediaServerProxy {
   /// Segment size / concurrency for parallel upstream reads.
   /// Public so tests can shrink the segment to exercise the path
   /// with a small payload.
-  // 4 MiB segments (1.1.55). 1.1.51 shrank segments to
-  // 512 KiB because a whole segment was buffered before the
-  // player saw a byte; segments stream chunk by chunk now, so
-  // size no longer delays the first byte — but 512 KiB meant a
-  // 4K stream at 80 Mbps needed ~20 segment round trips a
-  // second, each re-resolving the signed link through the
-  // WebDAV server (an AList API call + redirect + fresh TLS)
-  // on a brand-new HttpClient. That setup cost, not the drive,
-  // capped relay throughput below 4K bitrates. Segments are
-  // large again, the signed link is cached per session, and
-  // one HttpClient is shared so connections are reused.
+  // Segment sizing history: 512 KiB segments (1.1.51) needed
+  // ~20 round trips a second at 80 Mbps, each re-resolving
+  // the signed link on a fresh HttpClient — that setup cost
+  // capped throughput (fixed 1.1.55: resolved-link cache +
+  // shared client + 4 MiB segments). Jason's 1.1.56 screenshot
+  // then showed a 27.6 GB 4K file whose every 4 MiB segment
+  // answered 206 yet playback still timed out: with the link
+  // cache in place a segment request is cheap again, and the
+  // binding constraint became head-of-line latency — the
+  // writer waits on the head segment while later segments sit
+  // downloaded, and one slow 4 MiB segment on a throttled
+  // per-connection drive stalls the whole stream. 2 MiB
+  // segments × 8 in flight halve that latency and balance
+  // load across connections better; a session-wide slot
+  // budget (below) stops parallel player requests from
+  // multiplying upstream connections past the pool.
   // 139 keeps its gentle 512 KiB single-connection policy.
-  static int segmentBytes = 4 * 1024 * 1024;
-  static int segmentConcurrency = 6;
+  static int segmentBytes = 2 * 1024 * 1024;
+  static int segmentConcurrency = 8;
+
+  /// Completed-segment cache budget per session (1.1.57).
+  /// Players re-request the same windows constantly while
+  /// probing a large file (head, moov/tail, resume point,
+  /// then the same bytes again to actually play), and every
+  /// repeat used to go back upstream. 96 MiB holds the probe
+  /// windows plus ~10 s of 80 Mbps 4K around the playhead.
+  static int segmentCacheBytes = 96 * 1024 * 1024;
+
+  /// Last moment upstream bytes actually flowed through any
+  /// relay session, and a running byte count. The player
+  /// widget uses this to tell "slow but flowing" from "dead"
+  /// when judging an open timeout: Jason's 27.6 GB file had
+  /// segments landing the whole time and was still declared
+  /// 视频连接超时 by a fixed initialize deadline.
+  static DateTime? lastActivityAt;
+  static int bytesRelayed = 0;
+
+  static void _noteActivity(int bytes) {
+    lastActivityAt = DateTime.now();
+    bytesRelayed += bytes;
+  }
+
+  /// True when [uri] is a live media-server relay URL (as
+  /// opposed to the collection ad-filter proxy, also loopback,
+  /// whose open timeouts must stay exactly as they were).
+  static bool isRelayUrl(Uri uri) =>
+      (uri.host == '127.0.0.1' || uri.host == 'localhost') &&
+      uri.pathSegments.isNotEmpty &&
+      _sessions.containsKey(uri.pathSegments.first);
+
+  /// True when relay bytes flowed within [within].
+  static bool relayFlowing(Duration within) {
+    final at = lastActivityAt;
+    return at != null && DateTime.now().difference(at) <= within;
+  }
 
   /// Last upstream diagnostic (host + status, never the signed
   /// URL) so a failed drive can be identified from the UI/log
@@ -375,6 +416,8 @@ class _Session {
   void dispose() {
     _httpClient?.close(force: true);
     _httpClient = null;
+    _segmentCache.clear();
+    _segmentCacheUsed = 0;
   }
 
   /// Final CDN URI after the WebDAV redirect, cached so segment
@@ -385,6 +428,90 @@ class _Session {
   /// a fresh signed link exactly as before.
   Uri? _resolvedUri;
   int get _concurrency => _is139 ? 1 : MediaServerProxy.segmentConcurrency;
+
+  /// Completed segments by `start-end` window, LRU-evicted to
+  /// [MediaServerProxy.segmentCacheBytes]. A repeat request
+  /// for the same window (probe → play, retry, seek back)
+  /// is served from memory instead of the drive.
+  final _segmentCache = <String, List<int>>{};
+  int _segmentCacheUsed = 0;
+
+  /// Segments currently downloading, by window: a second
+  /// relay request needing the same window waits for the
+  /// first download instead of opening a duplicate upstream
+  /// connection for identical bytes.
+  final _segmentInflight = <String, Completer<List<int>?>>{};
+
+  List<int>? _cachedSegment(String key) {
+    final bytes = _segmentCache.remove(key);
+    if (bytes == null) return null;
+    _segmentCache[key] = bytes; // refresh LRU position
+    return bytes;
+  }
+
+  void _storeSegment(String key, List<int> bytes) {
+    if (bytes.length > MediaServerProxy.segmentCacheBytes) return;
+    final replaced = _segmentCache.remove(key);
+    if (replaced != null) _segmentCacheUsed -= replaced.length;
+    _segmentCache[key] = bytes;
+    _segmentCacheUsed += bytes.length;
+    while (_segmentCacheUsed > MediaServerProxy.segmentCacheBytes &&
+        _segmentCache.length > 1) {
+      final oldest = _segmentCache.keys.first;
+      _segmentCacheUsed -= _segmentCache.remove(oldest)!.length;
+    }
+  }
+
+  /// Session-wide upstream slot budget (1.1.57). Before this,
+  /// every player Range request spawned its own
+  /// [_concurrency] segment downloads: AVPlayer/ExoPlayer
+  /// probing a 27 GB file with several concurrent requests
+  /// multiplied into 18–24 upstream connections against a
+  /// 12-connection pool, so later requests (often the very
+  /// probe the player was waiting on) queued inside
+  /// HttpClient behind prefetch segments whose writer was
+  /// blocked on the player not reading — data flowing
+  /// everywhere except where it was needed, then a timeout.
+  /// Now all relay requests of a session share [_concurrency]
+  /// slots; the first segment of a request (the probe/play
+  /// head) queues ahead of prefetch segments. Small single
+  /// reads and playlist fetches bypass the budget — the pool
+  /// headroom (12 vs 8) is theirs.
+  int _slotsUsed = 0;
+  final _slotWaitersHigh = <Completer<void>>[];
+  final _slotWaitersLow = <Completer<void>>[];
+
+  Future<bool> _acquireSlot(
+    bool highPriority,
+    bool Function() cancelled,
+  ) async {
+    if (_slotsUsed < _concurrency &&
+        _slotWaitersHigh.isEmpty &&
+        _slotWaitersLow.isEmpty) {
+      _slotsUsed++;
+      return true;
+    }
+    final waiter = Completer<void>();
+    (highPriority ? _slotWaitersHigh : _slotWaitersLow).add(waiter);
+    await waiter.future;
+    if (cancelled()) {
+      _releaseSlot();
+      return false;
+    }
+    return true;
+  }
+
+  void _releaseSlot() {
+    final queue = _slotWaitersHigh.isNotEmpty
+        ? _slotWaitersHigh
+        : _slotWaitersLow;
+    if (queue.isNotEmpty) {
+      // Slot transfers to the waiter; count unchanged.
+      queue.removeAt(0).complete();
+    } else if (_slotsUsed > 0) {
+      _slotsUsed--;
+    }
+  }
 
   static bool _is139Host(String host) {
     final h = host.toLowerCase();
@@ -723,35 +850,59 @@ class _Session {
     var firstEnd = endCap == null
         ? start + firstSize - 1
         : min(endCap, start + firstSize - 1);
-    _OpenedSegment first;
-    try {
-      first = await _openSegment(start, firstEnd);
-    } catch (error) {
-      if (error is HttpException && !error.message.contains('416')) {
-        // A refusal (403/404) will not heal by clamping.
-        rethrow;
+    // Repeat request for a window already downloaded (probe →
+    // play, retry): serve the head from the segment cache
+    // without touching upstream at all. Needs a known total
+    // to answer Content-Range/Content-Length honestly.
+    final knownTotal = _total ?? knownLength;
+    final cachedFirst = knownTotal == null
+        ? null
+        : _cachedSegment('$start-$firstEnd');
+    _OpenedSegment? first;
+    var slotHeld = false;
+    if (cachedFirst == null) {
+      // The head segment takes a session slot at high
+      // priority; the feed it is handed to releases it.
+      slotHeld = await _acquireSlot(true, () => false);
+      try {
+        first = await _openSegment(start, firstEnd);
+      } catch (error) {
+        if (error is HttpException && !error.message.contains('416')) {
+          // A refusal (403/404) will not heal by clamping.
+          _releaseSlot();
+          rethrow;
+        }
+        // Some CDNs 416 a segment whose end runs past EOF instead
+        // of clamping it. Probe the total and retry clamped.
+        final total = await _probeTotal();
+        if (total == null || total <= start) {
+          _releaseSlot();
+          rethrow;
+        }
+        endCap = total - 1;
+        firstEnd = min(endCap, start + firstSize - 1);
+        try {
+          first = await _openSegment(start, firstEnd);
+        } catch (_) {
+          _releaseSlot();
+          rethrow;
+        }
       }
-      // Some CDNs 416 a segment whose end runs past EOF instead
-      // of clamping it. Probe the total and retry clamped.
-      final total = await _probeTotal();
-      if (total == null || total <= start) rethrow;
-      endCap = total - 1;
-      firstEnd = min(endCap, start + firstSize - 1);
-      first = await _openSegment(start, firstEnd);
     }
     final response = request.response;
-    if (first.playlist != null) {
-      final result = first.playlist!;
+    if (first?.playlist != null) {
+      final result = first!.playlist!;
       try {
         await _servePlaylist(request, result);
       } finally {
         result.client.close(force: true);
+        if (slotHeld) _releaseSlot();
       }
       return;
     }
-    if (first.fullBody != null) {
+    if (first?.fullBody != null) {
       // Upstream ignores Range: stream-slice the full body.
-      final result = first.fullBody!;
+      final result = first!.fullBody!;
       try {
         _copyHeaders(result.response.headers, response);
         final total = _totalLength(result.response);
@@ -774,12 +925,24 @@ class _Session {
         await _writeSliced(response, result.bodyStream, start, end);
       } finally {
         result.client.close(force: true);
+        if (slotHeld) _releaseSlot();
       }
       return;
     }
-    final total = first.total ?? _total;
+    final total = first?.total ?? _total ?? knownTotal;
     final lastByte = endCap ?? (total == null ? null : total - 1);
-    _copyHeaders(first.headers, response);
+    if (first != null) {
+      _copyHeaders(first.headers, response);
+    } else {
+      // Cached head: no upstream headers to copy; label by
+      // extension exactly as _copyHeaders would.
+      response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+      response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+      final mime = _mimeForExtension(upstream.path);
+      if (mime != null) {
+        response.headers.set(HttpHeaders.contentTypeHeader, mime);
+      }
+    }
     response.statusCode = ranged ? HttpStatus.partialContent : HttpStatus.ok;
     if (ranged && lastByte != null) {
       response.headers.set(
@@ -790,7 +953,14 @@ class _Session {
     if (lastByte != null) response.contentLength = lastByte - start + 1;
 
     final feeds = <_SegmentFeed>[
-      _SegmentFeed(this, start, firstEnd, opened: first),
+      _SegmentFeed(
+        this,
+        start,
+        firstEnd,
+        opened: first,
+        highPriority: true,
+        slotHeld: slotHeld,
+      ),
     ];
     var nextFetch = firstEnd + 1;
     var index = 0;
@@ -829,6 +999,7 @@ class _Session {
           continue;
         }
         response.add(chunk);
+        MediaServerProxy._noteActivity(chunk.length);
         await response.flush();
       }
     } catch (_) {
@@ -1085,9 +1256,7 @@ class _Session {
   Map<String, String> _playlistAttrs(String line) {
     final attrs = <String, String>{};
     final body = line.substring(line.indexOf(':') + 1);
-    for (final m in RegExp(
-      r'([A-Z0-9-]+)=("[^"]*"|[^,]*)',
-    ).allMatches(body)) {
+    for (final m in RegExp(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)').allMatches(body)) {
       var value = m.group(2)!;
       if (value.startsWith('"') && value.endsWith('"')) {
         value = value.substring(1, value.length - 1);
@@ -1493,9 +1662,7 @@ class _Session {
         // Cache the resolved CDN link for the next segment.
         // Only for the file itself (target == null), never for
         // HLS sub-resources, and only once it answered media.
-        if (target == null &&
-            uri != upstream &&
-            response.statusCode < 400) {
+        if (target == null && uri != upstream && response.statusCode < 400) {
           _resolvedUri = uri;
         }
         // Small text answer: read it whole so an HLS playlist
@@ -1693,13 +1860,33 @@ class _OpenedSegment {
 /// segment at true EOF (known total reached, or total unknown)
 /// simply ends the feed.
 class _SegmentFeed {
-  _SegmentFeed(this._session, this.start, this.end, {_OpenedSegment? opened})
-    : _opened = opened;
+  _SegmentFeed(
+    this._session,
+    this.start,
+    this.end, {
+    _OpenedSegment? opened,
+    this.highPriority = false,
+    bool slotHeld = false,
+  }) : _opened = opened,
+       _slotHeld = slotHeld;
 
   final _Session _session;
   final int start;
   final int end;
   _OpenedSegment? _opened;
+
+  /// Head segment of a relay request: queues ahead of
+  /// prefetch segments for a session upstream slot.
+  final bool highPriority;
+  bool _slotHeld;
+
+  String get _key => '$start-$end';
+
+  /// Bytes collected for the segment cache; only kept when
+  /// the window fits the cache budget.
+  final _collected = <int>[];
+  bool get _collectable =>
+      end - start + 1 <= MediaServerProxy.segmentCacheBytes;
 
   int received = 0;
   bool get arrivedInFull => start + received > end;
@@ -1734,6 +1921,8 @@ class _SegmentFeed {
 
   void _push(List<int> chunk) {
     _queue.add(chunk);
+    if (_collectable) _collected.addAll(chunk);
+    MediaServerProxy._noteActivity(chunk.length);
     _notify();
   }
 
@@ -1755,7 +1944,37 @@ class _SegmentFeed {
     // 139 links expire/refuse often enough to earn one extra.
     final attempts = _session._is139 ? 3 : 2;
     var failures = 0;
+    Completer<List<int>?>? inflight;
     try {
+      // Cache / in-flight sharing first (1.1.57): a window
+      // already downloaded, or downloading for another relay
+      // request, never goes upstream twice. Only when this
+      // feed has no pre-opened upstream answer.
+      if (_opened == null) {
+        final cached = _session._cachedSegment(_key);
+        if (cached != null) {
+          received = cached.length;
+          _push(cached);
+          return;
+        }
+        final shared = _session._segmentInflight[_key];
+        if (shared != null) {
+          final bytes = await shared.future;
+          if (_cancelled) return;
+          if (bytes != null) {
+            received = bytes.length;
+            _push(bytes);
+            return;
+          }
+          // The other download failed; fetch it ourselves.
+        }
+      }
+      inflight = Completer<List<int>?>();
+      _session._segmentInflight[_key] = inflight;
+      if (!_slotHeld) {
+        _slotHeld = await _session._acquireSlot(highPriority, () => _cancelled);
+        if (!_slotHeld) return;
+      }
       while (!_cancelled && start + received <= end) {
         try {
           final opened =
@@ -1845,6 +2064,23 @@ class _SegmentFeed {
         }
       }
     } finally {
+      // Publish to the cache / waiting feeds only a complete
+      // window; a partial one must never be served as whole.
+      List<int>? complete;
+      if (arrivedInFull && _collectable && _collected.length == received) {
+        complete = List<int>.of(_collected);
+        _session._storeSegment(_key, complete);
+      }
+      if (inflight != null) {
+        if (identical(_session._segmentInflight[_key], inflight)) {
+          _session._segmentInflight.remove(_key);
+        }
+        if (!inflight.isCompleted) inflight.complete(complete);
+      }
+      if (_slotHeld) {
+        _slotHeld = false;
+        _session._releaseSlot();
+      }
       _done = true;
       _notify();
     }

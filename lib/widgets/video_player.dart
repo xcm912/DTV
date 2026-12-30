@@ -741,6 +741,55 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
   }
 
+  /// Open deadline for [uri]. Ordinary sources keep the plain
+  /// fixed timeout — collection playback and its ad-filter
+  /// proxy included, byte for byte. A WebDAV relay URL is
+  /// different: opening a 27 GB 4K file makes the player probe
+  /// head/moov/resume windows for a long while, and Jason's
+  /// diagnostic showed every relay segment answering 206 with
+  /// data flowing the whole time, yet the fixed initialize
+  /// deadline declared 视频连接超时. For relay URLs the deadline
+  /// therefore only bites when data has actually stopped: it
+  /// extends while relay bytes keep landing, up to a hard cap
+  /// so a truly stuck open still fails with a diagnosis.
+  Future<void> _openWithDeadline(
+    Future<void> opening,
+    Uri uri,
+    Duration timeout,
+  ) async {
+    if (!MediaServerProxy.isRelayUrl(uri)) {
+      await opening.timeout(timeout);
+      return;
+    }
+    var done = false;
+    Object? error;
+    unawaited(
+      opening.then(
+        (_) => done = true,
+        onError: (Object e) {
+          done = true;
+          error = e;
+        },
+      ),
+    );
+    final started = DateTime.now();
+    var deadline = started.add(timeout);
+    const hardCap = Duration(seconds: 90);
+    while (!done) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (done) break;
+      final now = DateTime.now();
+      if (now.isBefore(deadline)) continue;
+      final flowing = MediaServerProxy.relayFlowing(const Duration(seconds: 4));
+      if (flowing && now.difference(started) < hardCap) {
+        deadline = now.add(timeout);
+        continue;
+      }
+      throw TimeoutException('视频连接超时', timeout);
+    }
+    if (error != null) throw error!;
+  }
+
   Future<VideoPlayerController> _openVideo(
     Uri uri,
     Map<String, String> headers,
@@ -763,25 +812,33 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final cancelled = Completer<void>();
     _openingControllers[controller] = cancelled;
     try {
-      await Future.any<void>([
-        controller.initialize(),
-        cancelled.future.then(
-          (_) => throw StateError('Playback request superseded'),
-        ),
-      ]).timeout(timeout);
+      await _openWithDeadline(
+        Future.any<void>([
+          controller.initialize(),
+          cancelled.future.then(
+            (_) => throw StateError('Playback request superseded'),
+          ),
+        ]),
+        uri,
+        timeout,
+      );
       _checkOpening(controller, requestId);
-      await Future.any<void>([
-        _startVideo(
-          controller,
-          volume,
-          startAt,
-          requestId,
-          restoreState: restoreState,
-        ),
-        cancelled.future.then(
-          (_) => throw StateError('Playback request superseded'),
-        ),
-      ]).timeout(const Duration(seconds: 12));
+      await _openWithDeadline(
+        Future.any<void>([
+          _startVideo(
+            controller,
+            volume,
+            startAt,
+            requestId,
+            restoreState: restoreState,
+          ),
+          cancelled.future.then(
+            (_) => throw StateError('Playback request superseded'),
+          ),
+        ]),
+        uri,
+        const Duration(seconds: 12),
+      );
       return controller;
     } catch (_) {
       if (_openingControllers.remove(controller) != null) {
