@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
+import '../services/hdr_format.dart';
 import '../services/ios_video_backend.dart';
 import '../services/playback_tuning.dart';
 import '../services/player_kernel.dart';
@@ -188,6 +189,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   // one (iOS WebDAV mp4 dimming to sleep, 1.1.51).
   final _wakelock = PlaybackWakelockLease();
   IosPlaybackEngine _playbackEngine = IosPlaybackEngine.automatic;
+  // HDR/DV format detected from title + file name before
+  // opening (the only evidence on the system kernel), and
+  // the one-shot downgrade hint when DV ends up on MPV.
+  HdrInfo _detectedHdr = const HdrInfo(HdrFormat.unknown);
+  String? _hdrHint;
+  Timer? _hdrHintTimer;
   final _displaySettings = PlaybackDisplaySettings();
   PlaybackDisplaySettings get _display =>
       widget.enhancedSettings ?? _displaySettings;
@@ -333,6 +340,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final sourceUrl = source?.url;
     try {
       var uri = sourceUrl ?? Uri.parse(widget.url);
+      // DV/HDR detection from the release name (title + file
+      // name; the WebDAV relay URL keeps the original file
+      // name segment). Drives the iOS kernel policy below
+      // and the info panel's HDR row.
+      _detectedHdr = detectHdrFromName(
+        '${widget.title} ${Uri.decodeComponent(uri.path)}',
+      );
+      HdrPlaybackState.detected = _detectedHdr;
       final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
       final isWindows = defaultTargetPlatform == TargetPlatform.windows;
       final isAdBlockEnabled = ref.read(adBlockEnabledProvider);
@@ -484,6 +499,18 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         systemTimeout: Duration(
           seconds: cmsHls
               ? 20
+              // Dolby Vision on iOS: AVPlayer is the only
+              // native DV path, MPV degrades it (P7/P8 to
+              // HDR10, P5 wrong colours). Automatic mode
+              // already tries the system kernel first; give
+              // it the full window instead of the 9 s probe
+              // so a slow-opening DV remux is not silently
+              // downgraded to MPV. Manual kernel choice is
+              // untouched (allowAutomaticCompatibility is
+              // false then). Fallback to MPV still happens
+              // on real failure — playback first.
+              : allowAutomaticCompatibility && _detectedHdr.isDolbyVision
+              ? 20
               : allowAutomaticCompatibility
               ? 9
               : widget.onStartupFailure != null
@@ -573,6 +600,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _reportVideoSize(controller.value.size);
       _playingOrigin = !usingProxy && (direct || proxyUri != uri);
       _usingCompatibility = usingCompatibility;
+      HdrPlaybackState.kernel = isIOS
+          ? (usingCompatibility ? HdrKernel.mpv : HdrKernel.iosSystem)
+          : isWindows
+          ? HdrKernel.mpv
+          : PlayerKernelStore.current == PlayerKernel.mpv
+          ? HdrKernel.mpv
+          : HdrKernel.exoplayer;
+      _updateHdrHint(usingCompatibility: usingCompatibility);
       // CMS included: if the filtered route stalls or errors
       // after opening, retry the origin directly (see
       // _retryStartup for the iOS kernel-first ordering).
@@ -601,7 +636,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             : _retryDirectOnError
             ? 4
             : _retryIosCompatibilityOnError
-            ? 7
+            // DV on the system kernel: a stall retry switches
+            // to MPV and downgrades DV, so only do it after
+            // the full window, not the 7 s probe.
+            ? (_detectedHdr.isDolbyVision ? 20 : 7)
             : _canSwitchStartupLine
             ? 8
             : 20;
@@ -1640,6 +1678,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _startupEarlyCheck?.cancel();
     _pipTimer?.cancel();
     _captionTimer?.cancel();
+    _hdrHintTimer?.cancel();
     if (widget.enhancedSettings?.inPictureInPicture == true) {
       unawaited(IduanJuDevice.stopPictureInPicture().catchError((Object _) {}));
     }
@@ -1720,8 +1759,67 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       children: [
         Offstage(offstage: placeholder != null, child: host),
         if (placeholder != null) placeholder,
+        if (_hdrHint case final String hint)
+          Positioned(
+            top: 12,
+            left: 16,
+            right: 16,
+            child: Center(
+              child: Material(
+                color: Colors.black.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => _hdrHint = null),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      hint,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
+  }
+
+  /// One-shot hint when Dolby Vision lands on MPV, which
+  /// cannot reshape it: P5 colours go wrong, P7/P8 lose the
+  /// dynamic metadata. Manual MPV choice is respected — this
+  /// only tells Jason, it never switches behind his back.
+  void _updateHdrHint({required bool usingCompatibility}) {
+    _hdrHintTimer?.cancel();
+    final onMpv =
+        usingCompatibility ||
+        defaultTargetPlatform == TargetPlatform.windows ||
+        (defaultTargetPlatform == TargetPlatform.android &&
+            PlayerKernelStore.current == PlayerKernel.mpv);
+    String? hint;
+    if (_detectedHdr.isDolbyVision && onMpv) {
+      hint = _detectedHdr.dvProfile == 5
+          ? '杜比视界 P5：当前 MPV 内核不支持，颜色可能异常'
+                '${defaultTargetPlatform == TargetPlatform.iOS ? '，切系统播放器可原生播放' : ''}'
+          : '杜比视界 ${_detectedHdr.tag}：MPV 按 HDR10 底图播放'
+                '${defaultTargetPlatform == TargetPlatform.iOS ? '，系统播放器可原生杜比视界' : ''}';
+    }
+    if (hint == null) {
+      if (_hdrHint != null && mounted) setState(() => _hdrHint = null);
+      return;
+    }
+    if (mounted) setState(() => _hdrHint = hint);
+    _hdrHintTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted && !_isDisposed) setState(() => _hdrHint = null);
+    });
   }
 
   String _kernelLabel() {
