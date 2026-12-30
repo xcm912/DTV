@@ -388,10 +388,42 @@ class _WebSourceViewState extends State<_WebSourceView> {
             if (uri == null) throw const FormatException('网页未返回可播放的 HTTP(S) 地址');
             if (!mounted) return;
             final title = args['title'];
+            // Optional episode list from the page script:
+            // episodes: [{url, title, headers}], index: n.
+            // With it, finishing one auto-plays the next like
+            // every other source; without it, single play.
+            final rawEpisodes = args['episodes'];
+            final episodes = <({Uri url, String title, Map<String, String> headers})>[];
+            if (rawEpisodes is List) {
+              for (final raw in rawEpisodes.take(2000)) {
+                if (raw is! Map) continue;
+                final episodeUrl = HikerHttp.url(raw['url'], widget.source.address);
+                if (episodeUrl == null) continue;
+                final episodeTitle = raw['title'];
+                episodes.add((
+                  url: episodeUrl,
+                  title: episodeTitle is String && episodeTitle.isNotEmpty
+                      ? episodeTitle
+                      : '第${episodes.length + 1}集',
+                  headers: HikerHttp.headers(raw['headers']),
+                ));
+              }
+            }
+            final rawIndex = args['index'];
+            var initial = rawIndex is int ? rawIndex : 0;
+            if (initial < 0 || initial >= episodes.length) {
+              initial = episodes.indexWhere((e) => e.url == uri);
+              if (initial < 0) initial = 0;
+            }
             unawaited(Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => PlayPage(
               videoUrl: uri.toString(),
               title: title is String && title.isNotEmpty ? title : widget.source.title,
               isLive: false, httpHeaders: HikerHttp.headers(args['headers']),
+              episodeTitles: episodes.map((e) => e.title).toList(),
+              initialEpisode: initial,
+              resolveEpisode: episodes.length > 1
+                  ? (index) async => (url: episodes[index].url, headers: episodes[index].headers)
+                  : null,
             ))));
           default:
             reply['error'] = '网页源接口暂不支持';
