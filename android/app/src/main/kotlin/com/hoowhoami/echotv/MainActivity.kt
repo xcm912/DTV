@@ -42,11 +42,11 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // TV only: remote volume keys adjust the system media stream
-        // (the stream the player actually plays through) instead of
-        // the default stream, so the remote and the in-app volume are
-        // one and the same. Phones/tablets keep default behaviour.
-        if (isTvDevice()) volumeControlStream = AudioManager.STREAM_MUSIC
+        // All Android (TV/phone/tablet): hardware volume keys
+        // adjust the system media stream — the single volume the
+        // player, slider and gesture all share (Jason 1.1.61
+        // 移动端音量同步) — instead of the default stream.
+        volumeControlStream = AudioManager.STREAM_MUSIC
     }
 
     private fun isTvDevice(): Boolean {
@@ -121,9 +121,9 @@ class MainActivity : FlutterActivity() {
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dtv/android_tv")
             .setMethodCallHandler { call, result ->
-                // Dart only calls the volume methods in TV mode
-                // (including fallback-detected boxes the native check
-                // misses), so they are not gated on isTvDevice() here.
+                // Dart calls the volume methods on every Android
+                // device (TV/phone/tablet system-volume sync), so
+                // they are not gated on isTvDevice() here.
                 when (call.method) {
                     "isTv" -> result.success(isTvDevice())
                     "getVolume" -> result.success(volumeState())
@@ -155,7 +155,8 @@ class MainActivity : FlutterActivity() {
                         }
                         audio.setStreamVolume(
                             AudioManager.STREAM_MUSIC,
-                            (fraction * max).toInt().coerceIn(0, max), 0)
+                            kotlin.math.round(fraction * max).toInt()
+                                .coerceIn(0, max), 0)
                         result.success(volumeState())
                     }
                     else -> result.notImplemented()
