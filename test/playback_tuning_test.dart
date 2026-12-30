@@ -22,7 +22,10 @@ void main() {
     // so the first 4K buffering is not starved (1.1.61).
     expect(vod['demuxer-max-bytes'], '${192 * 1024 * 1024}');
     expect(vod['video-sync'], 'audio');
-    expect(vod['framedrop'], 'vo');
+    // Creation (unknown size) assumes UHD for framedrop/cache
+    // too, not just bytes (1.1.62); retune corrects for 1080p.
+    expect(vod['framedrop'], 'decoder+vo');
+    expect(vod['cache-secs'], '120');
     expect(live['framedrop'], 'vo');
     // Live explicitly sheds the VOD cache set applied at creation.
     expect(live['cache-pause'], 'no');
@@ -35,7 +38,7 @@ void main() {
     expect(uhd['demuxer-max-bytes'], '${768 * 1024 * 1024}');
     expect(uhd['vd-lavc-threads'], '0');
     expect(uhd['cache-pause-wait'], '3');
-    expect(uhd['audio-buffer'], '1.0');
+    expect(uhd['audio-buffer'], '0.5'); // 1.1.62: smaller queue, less drop-chasing on recovery
     expect(uhd['cache-secs'], '120');
     expect(uhd['demuxer-readahead-secs'], '60');
     expect(uhd['interpolation'], 'no');
@@ -115,5 +118,19 @@ void main() {
     expect(calls.single.arguments, {'player': 42});
     messenger.setMockMethodCallHandler(channel, null);
     await tuneIosSystemPlayback(43);
+  });
+
+  test('retune never shrinks demuxer cache below creation budget', () {
+    final retuned = mpvPlaybackProperties(
+      isLive: false, width: 1920, height: 1080,
+      platform: MpvPlatform.windows, minForwardMb: 768,
+    );
+    expect(retuned['demuxer-max-bytes'], '${768 * 1024 * 1024}');
+    expect(retuned['framedrop'], 'vo');
+    final highBitrate = mpvPlaybackProperties(
+      isLive: false, width: 3840, height: 2160, bitrate: 80000000,
+      platform: MpvPlatform.ios,
+    );
+    expect(highBitrate['cache-pause-wait'], '5');
   });
 }
