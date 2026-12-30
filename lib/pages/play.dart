@@ -262,7 +262,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
               child: Text(minutes == 0 ? '关闭定时' : '$minutes 分钟后关闭')),
         ],
       ),
-    if (widget.episodeTitles.length > 1) ...[
+    if (!widget.isLive && widget.episodeTitles.length > 1) ...[
       TvFocusBorder(borderRadius: 20, child: FilterChip(label: const Text('自动连播'), selected: _autoPlay,
         onSelected: (value) => setState(() => _autoPlay = value))),
       const SizedBox(width: 8),

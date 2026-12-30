@@ -41,11 +41,12 @@ class PlaybackInfo {
       if (_number('demuxer-cache-duration') case final double cache
           when cache > 0)
         '缓冲${cache < 10 ? cache.toStringAsFixed(1) : cache.toStringAsFixed(0)}s',
-      // Cumulative drops include startup/seek hiccups; only
-      // a sustained rate is worth alarming Jason about.
+      // Cumulative drops include startup/seek hiccups; show
+      // both numbers so a bare total (Jason: 丢帧38) is never
+      // mistaken for a per-minute rate.
       if (_dropRatePerMinute case final double rate when rate >= 6)
-        '丢帧${rate.toStringAsFixed(0)}/分钟'
-      else if (_dropTotal >= 30) '丢帧$_dropTotal',
+        '丢帧${rate.toStringAsFixed(0)}/分钟（累计$_dropTotal）'
+      else if (_dropTotal >= 30) '丢帧累计$_dropTotal',
     ].join('  ');
   }
 
@@ -62,13 +63,15 @@ class PlaybackInfo {
   String _dropRow(String key) {
     final count = _number(key);
     if (count == null) return '暂不可用';
-    final rate = _dropRatePerMinute;
+    // Per-counter rate: decoder vs render is the whole point
+    // of the split; a shared merged rate hid which side drops.
+    final rate = _number('$key-rate-per-minute');
     final fps = _number('container-fps');
     final share = rate != null && fps != null && fps > 0
         ? '，占 ${(rate / 60 / fps * 100).toStringAsFixed(2)}%'
         : '';
     final rateText = rate == null
-        ? ''
+        ? '（速率采样中）'
         : '（近1分钟 ${rate.toStringAsFixed(1)}/分钟$share）';
     final normal = count < 10 && (rate == null || rate < 6)
         ? '，偶发属正常（启动/拖动）'
@@ -112,6 +115,12 @@ class PlaybackInfo {
     },
     '解码丢帧': _dropRow('decoder-frame-drop-count'),
     '渲染丢帧': _dropRow('frame-drop-count'),
+    if (_number('playback-speed') case final double speed when speed > 0)
+      '播放倍速': '${speed.toStringAsFixed(2)}x',
+    if (_number('played-seconds') case final double played when played > 0)
+      '已播时长': played >= 60
+          ? '${(played / 60).toStringAsFixed(1)} 分钟'
+          : '${played.toStringAsFixed(0)} 秒',
     '缓冲时长': switch (_number('demuxer-cache-duration')) {
       final double cache when cache > 0 => '${cache.toStringAsFixed(1)} 秒',
       _ => '暂不可用',
@@ -152,14 +161,21 @@ class PlaybackInfo {
       return '软件解码跟不上（硬解未启用或编码不支持）';
     }
     final rate = _dropRatePerMinute;
-    if (rate != null && rate < 6) {
-      return '当前流畅（丢帧为偶发，速率正常）';
+    if (rate == null) {
+      // No rate yet: cumulative counters include startup/seek
+      // drops from long ago; do not convict on them.
+      return decoderDrops + renderDrops > 0
+          ? '采样中（丢帧速率为准，累计数含启动/拖动）'
+          : '当前流畅（缓冲健康、无丢帧）';
     }
-    if (decoderDrops > renderDrops && decoderDrops > 0) {
+    if (rate < 6) return '当前流畅（丢帧为偶发，速率正常）';
+    final decoderRate =
+        _number('decoder-frame-drop-count-rate-per-minute') ?? 0;
+    final renderRate = _number('frame-drop-count-rate-per-minute') ?? 0;
+    if (decoderRate >= renderRate && decoderRate > 0) {
       return '解码跟不上（解码丢帧为主，看 HW/SW 与编码）';
     }
-    if (renderDrops > 0) return '渲染跟不上（缓冲健康但渲染丢帧）';
-    return '当前流畅（缓冲健康、无丢帧）';
+    return '渲染跟不上（缓冲健康但渲染丢帧）';
   }
 
   String _positive(String key, String suffix) {
@@ -193,16 +209,28 @@ Future<PlaybackInfo> playerPlaybackInfo(Player? player) async {
     final cache = double.tryParse(info.values['demuxer-cache-duration'] ?? '');
     if (cache != null && cache >= 0) noteBufferSample(cache);
     final trend = bufferTrendPerSecond(_bufferSamples);
-    final drops = (double.tryParse(info.values['decoder-frame-drop-count'] ?? '') ?? 0) +
-        (double.tryParse(info.values['frame-drop-count'] ?? '') ?? 0);
-    noteDropSample(drops);
+    final decoderDrops =
+        double.tryParse(info.values['decoder-frame-drop-count'] ?? '') ?? 0;
+    final renderDrops =
+        double.tryParse(info.values['frame-drop-count'] ?? '') ?? 0;
+    noteDropSample(decoderDrops + renderDrops);
+    noteDropSample(decoderDrops, _decoderDropSamples);
+    noteDropSample(renderDrops, _renderDropSamples);
     final dropRate = dropRatePerMinute(_dropSamples);
+    final decoderRate = dropRatePerMinute(_decoderDropSamples);
+    final renderRate = dropRatePerMinute(_renderDropSamples);
     final state = player!.state;
     final track = state.tracks.video.where((track) => track.id == state.track.video.id).firstOrNull ??
         state.tracks.video.where((track) => track.w != null).firstOrNull;
     return PlaybackInfo({...info.values, ..._relayValues(),
       if (trend != null) 'buffer-trend': '$trend',
       if (dropRate != null) 'drop-rate-per-minute': '$dropRate',
+      if (decoderRate != null)
+        'decoder-frame-drop-count-rate-per-minute': '$decoderRate',
+      if (renderRate != null)
+        'frame-drop-count-rate-per-minute': '$renderRate',
+      'playback-speed': '${player.state.rate}',
+      'played-seconds': '${player.state.position.inSeconds}',
       if (track?.bitrate case final int rate when rate > 0) 'track-video-bitrate': '$rate',
     });
   }
@@ -258,15 +286,18 @@ double? bufferTrendPerSecond(List<(DateTime, double)> samples) {
 /// include startup/seek hiccups, so the rate over the last
 /// minute is the honest health signal.
 final _dropSamples = <(DateTime, double)>[];
+final _decoderDropSamples = <(DateTime, double)>[];
+final _renderDropSamples = <(DateTime, double)>[];
 
-void noteDropSample(double totalDrops) {
+void noteDropSample(double totalDrops, [List<(DateTime, double)>? into]) {
+  final samples = into ?? _dropSamples;
   final now = DateTime.now();
   // Counter reset (new stream) restarts the window.
-  if (_dropSamples.isNotEmpty && totalDrops < _dropSamples.last.$2) {
-    _dropSamples.clear();
+  if (samples.isNotEmpty && totalDrops < samples.last.$2) {
+    samples.clear();
   }
-  _dropSamples.add((now, totalDrops));
-  _dropSamples.removeWhere(
+  samples.add((now, totalDrops));
+  samples.removeWhere(
     (s) => now.difference(s.$1) > const Duration(seconds: 60),
   );
 }

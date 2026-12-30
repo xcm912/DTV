@@ -43,6 +43,7 @@ class ResilientVideoController extends VideoPlayerController {
   bool _recovering = false;
   bool _released = false;
   int _recoveryId = 0;
+  int _bufferingStallExtensions = 0;
 
   /// seekTo publishes the requested position before the decoder reaches it.
   bool get isSeeking => _seekTarget != null;
@@ -115,6 +116,9 @@ class ResilientVideoController extends VideoPlayerController {
         !next.isPlaying || next.isCompleted || next.hasError ||
         next.position != previous.position) {
       _clearStallTimer();
+      if (next.position != previous.position) {
+        _bufferingStallExtensions = 0;
+      }
     }
     if (!_released && watchForStalls && !_recovering && next.isInitialized &&
         !isSeeking &&
@@ -133,6 +137,14 @@ class ResilientVideoController extends VideoPlayerController {
     final current = value;
     if (_released || _recovering || !current.isPlaying || current.isCompleted ||
         current.hasError) {
+      return;
+    }
+    // Legitimate cache-pause buffering (slow drive refilling
+    // the cushion) is not a dead stream: give it up to two
+    // extra windows (60s total) before declaring a stall.
+    if (current.isBuffering && _bufferingStallExtensions < 2) {
+      _bufferingStallExtensions++;
+      _stallTimer = Timer(const Duration(seconds: 20), _reportStall);
       return;
     }
     unawaited(pause().catchError((Object _) {}));

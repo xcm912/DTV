@@ -118,6 +118,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   bool _isOptimizing = false;
   bool _autoSelecting = false;
   Timer? _autoSelectionTimer;
+  final _pageEnteredAt = DateTime.now();
   Timer? _backgroundProbeTimer;
   // Coalesces probe-result rebuilds: every measured source used to
   // setState the whole page (blur backdrop + episode Wrap + source
@@ -529,16 +530,24 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         !_availableSources.any((source) => !_autoAttempted.contains(source))) {
       return;
     }
-    final measuredOk = _qualityInfoMap.values
+    final measured = _qualityInfoMap.values
         .where((quality) => !quality.hasError)
-        .length;
-    if ((_isSearching || _isOptimizing) && measuredOk < 3) {
-      // Playback first (Jason: 测速很慢，播放失败是致命的). Give
-      // probes a short bounded window to rank sources, then start
-      // with the fastest measured so far; probes keep filling the
-      // list in the background. Three measured sources are enough
-      // to pick from, so do not wait for the slowest probe.
-      _autoSelectionTimer ??= Timer(const Duration(milliseconds: 1200), () {
+        .toList();
+    // One clearly fast source is enough to start; three
+    // measured sources are enough to rank. The 1.2s probe
+    // window runs from page entry, not from first results:
+    // a slow search used to pay search time + a fresh 1.2s
+    // floor on top (Jason: 采集转圈很久).
+    final enoughMeasured =
+        measured.length >= 3 ||
+        measured.any((quality) => quality.speedKBps >= 500);
+    final windowLeft =
+        const Duration(milliseconds: 1200) -
+        DateTime.now().difference(_pageEnteredAt);
+    if ((_isSearching || _isOptimizing) &&
+        !enoughMeasured &&
+        windowLeft > Duration.zero) {
+      _autoSelectionTimer ??= Timer(windowLeft, () {
         unawaited(_startAutomaticPlayback());
       });
     } else {

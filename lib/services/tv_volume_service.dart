@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// What a remote volume key asks for on Android TV.
@@ -35,16 +36,29 @@ class TvVolumeState {
   }
 }
 
-/// Android TV system-volume bridge (AudioManager STREAM_MUSIC in
-/// MainActivity). On TV the system media volume is the single volume:
-/// the player itself runs at full gain, the remote volume keys adjust
-/// the system stream, and the in-app slider reads/writes the same
-/// stream, so the two can never drift apart. Only call this when
-/// isTvMode is true; phones/tablets/Windows/iOS keep the in-app
-/// player volume exactly as before.
+/// System-volume bridge: Android AudioManager STREAM_MUSIC in
+/// MainActivity (channel dtv/android_tv, TV + phone + tablet),
+/// iOS AVAudioSession outputVolume + MPVolumeView in AppDelegate
+/// (channel dtv/system_volume). On Android/iOS the system media
+/// volume is the single volume (Jason 1.1.61: iPad/平板/移动端
+/// 音量要同步): the player runs at full gain, hardware keys,
+/// in-app slider/gesture and mute all move the same stream.
+/// Windows keeps the in-app player volume (desktop convention).
 class TvVolumeService {
   TvVolumeService([MethodChannel? channel])
-    : _channel = channel ?? const MethodChannel('dtv/android_tv');
+    : _channel =
+          channel ??
+          MethodChannel(
+            defaultTargetPlatform == TargetPlatform.iOS
+                ? 'dtv/system_volume'
+                : 'dtv/android_tv',
+          );
+
+  /// Android (TV/phone/tablet) and iOS/iPadOS sync to the
+  /// system volume; Windows does not.
+  static bool get useSystemVolume =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
 
   final MethodChannel _channel;
 

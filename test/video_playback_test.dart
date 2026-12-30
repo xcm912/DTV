@@ -623,6 +623,10 @@ void main() {
       expect(service.requests, hasLength(stalled ? 2 : 1));
       compatibility.ready(0);
       await tester.pump();
+      // Resume seek is async since 1.1.62 (must not hold the
+      // spinner); let it land before asserting.
+      await tester.pump();
+      await tester.pump();
       expect(compatibility.seeks, [resume]);
       expect(find.byWidgetPredicate((widget) => widget is Chewie), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -661,7 +665,9 @@ void main() {
       expect(next.isFullScreen, isTrue);
       expect(next.videoPlayerController.value.isPlaying, playing);
       expect(next.videoPlayerController.value.playbackSpeed, 1.5);
-      expect(next.videoPlayerController.value.volume, .7);
+      // System volume is the single volume on iOS: player
+      // gain stays 1.0 across the backend switch (1.1.62).
+      expect(next.videoPlayerController.value.volume, 1.0);
       expect(compatibility.seeks, [const Duration(seconds: 24)]);
       expect(compatibility.seeksWhilePlaying, isEmpty);
       expect(compatibility.played.isNotEmpty, playing);

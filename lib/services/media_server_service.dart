@@ -5,6 +5,41 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xml/xml.dart';
 
+/// Natural filename order: digit runs compare numerically, so
+/// 第2集 sorts before 第10集 (plain lexicographic put 10 first,
+/// which also broke same-folder auto-next order). Pure.
+int naturalCompare(String a, String b) {
+  final left = a.toLowerCase();
+  final right = b.toLowerCase();
+  var i = 0, j = 0;
+  bool digit(String s, int at) =>
+      at < s.length && s.codeUnitAt(at) >= 0x30 && s.codeUnitAt(at) <= 0x39;
+  while (i < left.length && j < right.length) {
+    if (digit(left, i) && digit(right, j)) {
+      var iEnd = i, jEnd = j;
+      while (digit(left, iEnd)) {
+        iEnd++;
+      }
+      while (digit(right, jEnd)) {
+        jEnd++;
+      }
+      final ln = left.substring(i, iEnd).replaceFirst(RegExp(r'^0+'), '');
+      final rn = right.substring(j, jEnd).replaceFirst(RegExp(r'^0+'), '');
+      if (ln.length != rn.length) return ln.length.compareTo(rn.length);
+      final byDigits = ln.compareTo(rn);
+      if (byDigits != 0) return byDigits;
+      i = iEnd;
+      j = jEnd;
+    } else {
+      final byChar = left[i].compareTo(right[j]);
+      if (byChar != 0) return byChar;
+      i++;
+      j++;
+    }
+  }
+  return (left.length - i).compareTo(right.length - j);
+}
+
 /// WebDAV / Emby media servers (Jason 1.1.38 增强功能).
 ///
 /// Credentials live only in local SharedPreferences (same store as
@@ -470,7 +505,7 @@ class WebDavClient {
     }
     entries.sort((a, b) {
       if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      return naturalCompare(a.name, b.name);
     });
     return entries;
   }

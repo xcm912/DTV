@@ -35,7 +35,7 @@ void main() {
       'frame-drop-count': '120',
     });
     expect(starved.summary, contains('缓冲0.4s'));
-    expect(starved.summary, contains('丢帧120'));
+    expect(starved.summary, contains('丢帧累计120'));
     expect(starved.details['卡顿判断'], contains('供数不足'));
     const soft = PlaybackInfo({
       'hwdec-current': 'no', 'demuxer-cache-duration': '30',
@@ -96,10 +96,22 @@ void main() {
       'hwdec-current': 'videotoolbox', 'container-fps': '25',
       'decoder-frame-drop-count': '10', 'frame-drop-count': '400',
       'demuxer-cache-duration': '20', 'drop-rate-per-minute': '120',
+      'decoder-frame-drop-count-rate-per-minute': '2',
+      'frame-drop-count-rate-per-minute': '118',
     });
-    expect(sustained.summary, contains('丢帧120/分钟'));
-    expect(sustained.details['渲染丢帧'], contains('占 8.00%'));
+    expect(sustained.summary, contains('丢帧120/分钟（累计410）'));
+    // Per-counter rate: render row shows its own 118, not merged.
+    expect(sustained.details['渲染丢帧'], contains('118.0/分钟'));
+    expect(sustained.details['解码丢帧'], contains('2.0/分钟'));
     expect(sustained.details['卡顿判断'], contains('渲染跟不上'));
+    // Cumulative-only (Jason: 丢帧38) must not convict.
+    const cumulativeOnly = PlaybackInfo({
+      'hwdec-current': 'videotoolbox', 'container-fps': '24',
+      'decoder-frame-drop-count': '20', 'frame-drop-count': '18',
+      'demuxer-cache-duration': '20',
+    });
+    expect(cumulativeOnly.summary, contains('丢帧累计38'));
+    expect(cumulativeOnly.details['卡顿判断'], contains('采样中'));
     final t0 = DateTime(2026, 12, 30);
     expect(dropRatePerMinute([(t0, 0), (t0.add(const Duration(seconds: 30)), 30),
         (t0.add(const Duration(seconds: 60)), 60)]), closeTo(60, 0.01));

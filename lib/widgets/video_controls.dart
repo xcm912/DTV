@@ -131,11 +131,17 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   bool _isLocked = false;
   bool _volumeHovered = false;
   bool _cursorHidden = false;
-  // Android TV system volume (single source of truth there; see
+  // System volume (single source of truth on Android/iOS; see
   // TvVolumeService). Null until the first native read lands.
   TvVolumeState? _tvVolume;
   bool _tvVolumeSyncStarted = false;
   final _tvVolumeService = TvVolumeService();
+  Timer? _volumePollTimer;
+  DateTime? _lastVolumeWriteAt;
+  bool _volumeWriteInFlight = false;
+  double? _pendingVolumeWrite;
+
+  bool get _useSystemVolume => TvVolumeService.useSystemVolume;
   bool _volumeFocused = false;
   // On TV there is no hover, so keep the slider expanded and visible;
   // elsewhere it expands on hover/focus. Collapsed = ExcludeFocus.
@@ -267,6 +273,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     _chewieController?.removeListener(_onChewieChanged);
     _hideTimer?.cancel();
     _hintTimer?.cancel();
+    _volumePollTimer?.cancel();
     _keyboardFocus.removeListener(_onRootFocusChange);
     _keyboardFocus.dispose();
     for (final node in _barFocus.values) {
@@ -479,20 +486,54 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     _cancelAndRestartTimer();
   }
 
-  /// First TV build: read the system volume for the slider/icon and
-  /// pin the player itself to full gain so the system stream is the
-  /// only volume (remote keys, slider and mute all move it).
+  /// First build: read the system volume for the slider/icon and
+  /// pin the player itself to full gain so the system stream is
+  /// the only volume (hardware keys, slider, gesture and mute
+  /// all move it). Then poll once a second so external changes
+  /// (hardware keys, control centre, CEC) move the slider too;
+  /// on iOS the hidden MPVolumeView suppresses the system HUD,
+  /// so external changes also surface our own hint.
   void _ensureTvVolumeSync() {
-    if (_tvVolumeSyncStarted || !_isTv) return;
+    if (_tvVolumeSyncStarted || !_useSystemVolume) return;
     _tvVolumeSyncStarted = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _videoPlayerController?.setVolume(1.0);
       final state = await _tvVolumeService.current();
       if (mounted && state != null) setState(() => _tvVolume = state);
     });
+    _volumePollTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+      final state = await _tvVolumeService.current();
+      if (!mounted || state == null) return;
+      final previous = _tvVolume;
+      if (previous != null &&
+          (previous.effectiveVolume - state.effectiveVolume).abs() < 0.001 &&
+          previous.muted == state.muted) {
+        return;
+      }
+      setState(() => _tvVolume = state);
+      final volume = state.effectiveVolume;
+      if (volume > 0) _lastVolume = volume;
+      // Our own slider/gesture writes echo back through the
+      // poll; only hint for genuinely external changes.
+      final wroteRecently =
+          _lastVolumeWriteAt != null &&
+          DateTime.now().difference(_lastVolumeWriteAt!) <
+              const Duration(milliseconds: 1500);
+      if (previous != null && !wroteRecently) {
+        _showActionHint(
+          state.muted ? '静音' : '音量: ${(volume * 100).toInt()}%',
+          volume == 0
+              ? LucideIcons.volumeX
+              : volume < 0.5
+              ? LucideIcons.volume1
+              : LucideIcons.volume2,
+        );
+      }
+    });
   }
 
   Future<void> _adjustTvVolume(TvVolumeAction action) async {
+    _lastVolumeWriteAt = DateTime.now();
     _videoPlayerController?.setVolume(1.0);
     final state = await _tvVolumeService.adjust(action);
     if (!mounted || state == null) return;
@@ -510,14 +551,36 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   }
 
   Future<void> _setTvVolume(double fraction) async {
+    _lastVolumeWriteAt = DateTime.now();
     _videoPlayerController?.setVolume(1.0);
     // Optimistic local state so the slider tracks the drag; the
     // native read-back (quantised to stream steps) then replaces it.
     setState(
       () => _tvVolume = TvVolumeState(volume: fraction, muted: false),
     );
-    final state = await _tvVolumeService.setVolume(fraction);
-    if (mounted && state != null) setState(() => _tvVolume = state);
+    // Coalesce drag writes: one channel call in flight, latest
+    // value wins, instead of a call per drag pixel.
+    if (_volumeWriteInFlight) {
+      _pendingVolumeWrite = fraction;
+      return;
+    }
+    _volumeWriteInFlight = true;
+    try {
+      var value = fraction;
+      while (true) {
+        final state = await _tvVolumeService.setVolume(value);
+        if (mounted && state != null && _pendingVolumeWrite == null) {
+          setState(() => _tvVolume = state);
+        }
+        final pending = _pendingVolumeWrite;
+        if (pending == null || !mounted) break;
+        _pendingVolumeWrite = null;
+        value = pending;
+        _lastVolumeWriteAt = DateTime.now();
+      }
+    } finally {
+      _volumeWriteInFlight = false;
+    }
   }
 
   static bool _isArrowKey(LogicalKeyboardKey key) =>
@@ -1701,7 +1764,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   Widget _buildVolumeButton(BuildContext context) {
     // On TV this shows the system media volume, not the player's
     // internal gain (pinned to 1.0 there).
-    final volume = _isTv
+    final volume = _useSystemVolume
         ? (_tvVolume?.effectiveVolume ?? 1.0)
         : (_videoPlayerController?.value.volume ?? 1.0);
     IconData iconData = LucideIcons.volume2;
@@ -1721,7 +1784,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             icon: iconData,
             focusNode: _barNode('volume'),
             onTap: () {
-              if (_isTv) {
+              if (_useSystemVolume) {
                 _adjustTvVolume(TvVolumeAction.toggleMute);
               } else if (volume > 0) {
                 _lastVolume = volume;
@@ -1766,7 +1829,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                       child: Slider(
                         value: volume,
                         onChanged: (val) {
-                          if (_isTv) {
+                          if (_useSystemVolume) {
                             // Slider writes the system volume; the
                             // player stays at full gain and nothing
                             // is persisted as an in-app volume.
@@ -1815,7 +1878,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       // 右侧：音量
       _dragHintType = 'volume';
       _dragStartVolume = (_dragStartVolume + delta).clamp(0.0, 1.0);
-      if (_isTv) {
+      if (_useSystemVolume) {
         _setTvVolume(_dragStartVolume);
       } else {
         _videoPlayerController!.setVolume(_dragStartVolume);
@@ -1953,7 +2016,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       onVerticalDragStart: (details) {
         if (_isLocked) return;
         _dragStartOffset = details.localPosition;
-        _dragStartVolume = _isTv
+        _dragStartVolume = _useSystemVolume
         ? (_tvVolume?.effectiveVolume ?? 1.0)
         : (_videoPlayerController?.value.volume ?? 0.0);
         _dragStartBrightness =

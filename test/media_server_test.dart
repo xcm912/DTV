@@ -1881,4 +1881,12 @@ void main() {
     expect(filterDavEntries(entries, ' 电影 ').single.isDirectory, isTrue);
     expect(filterDavEntries(entries, '不存在'), isEmpty);
   });
+
+  test('natural sort puts episode 2 before episode 10', () {
+    final names = ['第10集.mkv', '第2集.mkv', '第1集.mkv', 'E10.mp4', 'E2.mp4']
+      ..sort(naturalCompare);
+    expect(names, ['E2.mp4', 'E10.mp4', '第1集.mkv', '第2集.mkv', '第10集.mkv']);
+    expect(naturalCompare('a02', 'a2'), 0);
+    expect(naturalCompare('Movie 2024', 'Movie 99'), greaterThan(0));
+  });
 }

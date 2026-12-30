@@ -171,6 +171,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _usingCompatibility = false;
   bool _endNotified = false;
   Timer? _startupWatchdog;
+  Timer? _startupEarlyCheck;
   Duration _playbackStart = Duration.zero;
   String? _errorMessage;
   DateTime? _openStartedAt;
@@ -273,6 +274,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       ++_requestId;
       _cancelOpening();
       _startupWatchdog?.cancel();
+      _startupEarlyCheck?.cancel();
       _retryDirectOnError = false;
       _retryIosCompatibilityOnError = false;
       _canSwitchStartupLine = false;
@@ -301,6 +303,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         !_isDisposed && !_leavingPage && requestId == _requestId;
 
     _startupWatchdog?.cancel();
+    _startupEarlyCheck?.cancel();
     _retryDirectOnError = false;
     _retryIosCompatibilityOnError = false;
     _canSwitchStartupLine = false;
@@ -406,9 +409,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           widget.isLive &&
               liveFormat != LiveMediaFormat.progressive &&
               !['.mp4', '.mov', '.mpd', '.mkv', '.webm'].any(path.endsWith);
-      // Android TV: player gain stays at full and the system media
-      // volume is the single volume (remote keys/slider/mute move
-      // it), so no persisted in-app volume is applied there.
+      // Android/iOS: player gain stays at full and the system
+      // media volume is the single volume (hardware keys /
+      // slider / gesture / mute move it), so no persisted
+      // in-app volume is applied there. Windows keeps it.
       // No Theme/MediaQuery here: this runs during initState. The
       // dispatcher view gives the same viewport isTvMode would see.
       final view = WidgetsBinding.instance.platformDispatcher.implicitView;
@@ -419,7 +423,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             ? Size.zero
             : view.physicalSize / view.devicePixelRatio,
       );
-      final double volume = isTv
+      final double volume =
+          (isTv ||
+              defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)
           ? 1.0
           : (restoreState?.volume ?? ref.read(playerVolumeProvider));
       final requestedStart = _playbackStart;
@@ -577,7 +584,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _canSwitchStartupLine = !sameRoute && widget.onStartupFailure != null;
       // A resume command updates value.position optimistically. Require
       // movement past that target before declaring startup successful.
-      _playbackStart = controller.value.position;
+      // Async resume seek may not have landed yet: keep the
+    // requested start so a fallback reopen resumes there
+    // instead of at 0.
+    _playbackStart = requestedStart > controller.value.position
+        ? requestedStart
+        : controller.value.position;
       final watchSourceStartup =
           (widget.probeTvBoxMedia || cmsHls) && !widget.isLive;
       if (_retryDirectOnError ||
@@ -596,6 +608,28 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         final startupWait = requestedStart > Duration.zero && wait < 20
             ? 20
             : wait;
+        // Activity-aware early check (CMS): at 6s, a line with
+        // zero buffered and no position movement is dead —
+        // fall back then instead of spinning the full 12s.
+        // Buffered data growing means a slow-but-alive CDN:
+        // keep the full window (cutting it would lose the
+        // ad-filtered route on lines that would have played).
+        if (cmsHls && startupWait > 6 && requestedStart == Duration.zero) {
+          _startupEarlyCheck?.cancel();
+          _startupEarlyCheck = Timer(const Duration(seconds: 6), () {
+            final value = controller.value;
+            final buffered = value.buffered.fold<Duration>(
+              Duration.zero,
+              (sum, range) => sum + (range.end - range.start),
+            );
+            if (isCurrent() &&
+                !_startupAdvanced &&
+                buffered == Duration.zero &&
+                value.position <= _playbackStart) {
+              _retryStartup();
+            }
+          });
+        }
         _startupWatchdog = Timer(Duration(seconds: startupWait), () {
           final value = controller.value;
           if (isCurrent() &&
@@ -887,18 +921,23 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _checkOpening(controller, requestId);
     final id = IduanJuDevice.playerId(controller);
     final mediaPlayer = IduanJuDevice.mediaPlayer(id);
+    // Retune runs in the background: creation already applied
+    // the tuning set, this only refines cache by resolution,
+    // and serial tune(≤3s)+volume(≤2s) sat in front of play()
+    // on every collection open (Jason: 转圈很久).
     if (mediaPlayer != null) {
-      await tuneMpvPlayback(
-        mediaPlayer,
-        isLive: widget.isLive,
-      ).timeout(const Duration(seconds: 3), onTimeout: () {});
+      unawaited(
+        tuneMpvPlayback(
+          mediaPlayer,
+          isLive: widget.isLive,
+        ).timeout(const Duration(seconds: 3), onTimeout: () {}),
+      );
     } else if (defaultTargetPlatform == TargetPlatform.iOS &&
         IosVideoBackend.isInstalled &&
         id >= 0 &&
         !widget.isLive) {
-      await tuneIosSystemPlayback(id);
+      unawaited(tuneIosSystemPlayback(id));
     }
-    _checkOpening(controller, requestId);
     try {
       await controller.setVolume(volume).timeout(const Duration(seconds: 2));
     } catch (_) {
@@ -919,11 +958,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _checkOpening(controller, requestId);
     }
     if (startAt > Duration.zero && startAt < controller.value.duration) {
-      try {
-        await controller.seekTo(startAt).timeout(const Duration(seconds: 8));
-      } catch (_) {
-        // Continue from the current position if the resume seek fails.
-      }
+      // Resume seek must not hold the spinner: playback is
+      // already running, seek lands when it lands.
+      unawaited(
+        controller
+            .seekTo(startAt)
+            .timeout(const Duration(seconds: 8))
+            .catchError((Object _) {}),
+      );
     }
     _checkOpening(controller, requestId);
     if (restoreState?.isPlaying == true) {
@@ -1047,6 +1089,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _wakelock.release();
     _requestId++;
     _startupWatchdog?.cancel();
+    _startupEarlyCheck?.cancel();
     _cancelOpening();
     final video = _videoController ?? _chewieController?.videoPlayerController;
     video?.removeListener(_videoListener);
@@ -1140,67 +1183,70 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
                   height: 44,
                   child: HorizontalMouseScroll(
                     builder: (context, controller) => ListView.separated(
-                    controller: controller,
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: sources.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (context, index) {
-                      final option = sources[index];
-                      final theme = Theme.of(context);
-                      return RemoteAction(
-                        onActivate: () => Navigator.pop(context, (null, index)),
-                        child: GestureDetector(
-                          onTap: () => Navigator.pop(context, (null, index)),
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Container(
-                              alignment: Alignment.center,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                              ),
-                              decoration: BoxDecoration(
-                                color: option.selected
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurface.withValues(
-                                        alpha: 0.06,
+                      controller: controller,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: sources.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final option = sources[index];
+                        final theme = Theme.of(context);
+                        return RemoteAction(
+                          onActivate: () =>
+                              Navigator.pop(context, (null, index)),
+                          child: GestureDetector(
+                            onTap: () => Navigator.pop(context, (null, index)),
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: Container(
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: option.selected
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.onSurface.withValues(
+                                          alpha: 0.06,
+                                        ),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (option.selected) ...[
+                                      Icon(
+                                        Icons.check_circle,
+                                        size: 14,
+                                        color:
+                                            theme.brightness == Brightness.dark
+                                            ? Colors.black
+                                            : Colors.white,
                                       ),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (option.selected) ...[
-                                    Icon(
-                                      Icons.check_circle,
-                                      size: 14,
-                                      color: theme.brightness == Brightness.dark
-                                          ? Colors.black
-                                          : Colors.white,
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Text(
+                                      option.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: option.selected
+                                            ? (theme.brightness ==
+                                                      Brightness.dark
+                                                  ? Colors.black
+                                                  : Colors.white)
+                                            : theme.colorScheme.onSurface,
+                                      ),
                                     ),
-                                    const SizedBox(width: 6),
                                   ],
-                                  Text(
-                                    option.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                      color: option.selected
-                                          ? (theme.brightness == Brightness.dark
-                                                ? Colors.black
-                                                : Colors.white)
-                                          : theme.colorScheme.onSurface,
-                                    ),
-                                  ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -1413,6 +1459,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _retryIosCompatibilityOnError = false;
     _canSwitchStartupLine = false;
     _startupWatchdog?.cancel();
+    _startupEarlyCheck?.cancel();
     final requestId = _requestId;
     scheduleMicrotask(() {
       if (!_isDisposed && requestId == _requestId) {
@@ -1484,15 +1531,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _retryIosCompatibilityOnError = false;
       _canSwitchStartupLine = false;
       _startupWatchdog?.cancel();
+      _startupEarlyCheck?.cancel();
     }
     if (value.hasError) {
       if (_retryStartup()) return;
       final now = DateTime.now();
       final healthySinceReopen =
-          value.position > _lastErrorReopenPosition + const Duration(seconds: 120) ||
+          value.position >
+              _lastErrorReopenPosition + const Duration(seconds: 120) ||
           (_lastErrorReopenAt != null &&
-              now.difference(_lastErrorReopenAt!) >
-                  const Duration(minutes: 2));
+              now.difference(_lastErrorReopenAt!) > const Duration(minutes: 2));
       if (healthySinceReopen) _errorReopenStreak = 0;
       if (!widget.isLive &&
           _startupAdvanced &&
@@ -1589,6 +1637,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   void dispose() {
     _isDisposed = true;
     _startupWatchdog?.cancel();
+    _startupEarlyCheck?.cancel();
     _pipTimer?.cancel();
     _captionTimer?.cancel();
     if (widget.enhancedSettings?.inPictureInPicture == true) {
