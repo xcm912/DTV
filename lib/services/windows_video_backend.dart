@@ -39,6 +39,7 @@ class _CappedMediaKitViewState extends State<_CappedMediaKitView> {
   final _subs = <StreamSubscription<dynamic>>[];
   ({int width, int height})? _applied;
   bool _scheduled = false;
+  Timer? _resizeDebounce;
 
   VideoController get _controller => widget.view.controller;
   Player get _player => _controller.player;
@@ -79,6 +80,7 @@ class _CappedMediaKitViewState extends State<_CappedMediaKitView> {
 
   @override
   void dispose() {
+    _resizeDebounce?.cancel();
     for (final sub in _subs) {
       sub.cancel();
     }
@@ -87,10 +89,23 @@ class _CappedMediaKitViewState extends State<_CappedMediaKitView> {
   }
 
   void _schedule() {
-    if (_scheduled || !mounted) return;
-    _scheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scheduled = false;
+    if (!mounted) return;
+    // First cap applies immediately; later resizes (fullscreen
+    // / rotation transitions change the box every frame)
+    // debounce 250ms so setSize does not reallocate the
+    // texture per frame and burst-drop VO frames.
+    if (_applied == null && _resizeDebounce == null) {
+      if (_scheduled) return;
+      _scheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _scheduled = false;
+        if (mounted) _applyCap();
+      });
+      return;
+    }
+    _resizeDebounce?.cancel();
+    _resizeDebounce = Timer(const Duration(milliseconds: 250), () {
+      _resizeDebounce = null;
       if (mounted) _applyCap();
     });
   }
