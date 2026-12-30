@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:echotv/services/media_server_proxy.dart';
+import 'package:echotv/services/playback_tuning.dart';
 import 'package:echotv/services/media_server_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -1747,5 +1748,55 @@ void main() {
       expect(MediaServerProxy.lastUpstreamShape, contains('列表'));
       expect(MediaServerProxy.lastUpstreamShape, contains('分片'));
     });
+  });
+
+  test('4K memory budgets stay inside the mobile jetsam envelope', () {
+    // 1.1.58 crash: the segment cache stored bytes in a
+    // growable List<int> (8 bytes per byte), so its 96 MiB
+    // budget held ~768 MiB. Budget is now 48 MiB of real
+    // Uint8List, and the mobile demuxer packet cache caps
+    // at 256 MiB forward + 64 MiB back. Total compressed-
+    // packet memory must stay well under half a small
+    // iPad's jetsam limit, leaving room for the decoded
+    // 4K frame pool and Flutter itself.
+    expect(MediaServerProxy.segmentCacheBytes,
+        lessThanOrEqualTo(48 * 1024 * 1024));
+    final ios = mpvPlaybackProperties(
+      isLive: false,
+      platform: MpvPlatform.ios,
+      width: 3840,
+      height: 2160,
+      bitrate: 80000000,
+    );
+    final forward = int.parse(ios['demuxer-max-bytes']!);
+    final back = int.parse(ios['demuxer-max-back-bytes']!);
+    expect(forward + back + MediaServerProxy.segmentCacheBytes,
+        lessThanOrEqualTo(384 * 1024 * 1024));
+  });
+
+  test('WebDAV folder search filters by name, case-insensitive', () {
+    DavEntry e(String name, {bool dir = false}) => DavEntry(
+          name: name,
+          href: 'http://nas/$name',
+          isDirectory: dir,
+        );
+    final entries = [
+      e('电影', dir: true),
+      e('Avatar.2022.4K.mkv'),
+      e('avatar花絮.mp4'),
+      e('周杰伦 - 晴天.flac'),
+      e('README.txt'),
+    ];
+    // Empty / blank query restores the whole folder.
+    expect(filterDavEntries(entries, ''), entries);
+    expect(filterDavEntries(entries, '   '), entries);
+    // Case-insensitive Latin + Chinese substring.
+    expect(
+      filterDavEntries(entries, 'AVATAR').map((x) => x.name),
+      ['Avatar.2022.4K.mkv', 'avatar花絮.mp4'],
+    );
+    expect(filterDavEntries(entries, '晴天').single.name, '周杰伦 - 晴天.flac');
+    expect(filterDavEntries(entries, ' 电影 ').single.isDirectory, isTrue);
+    expect(filterDavEntries(entries, '不存在'), isEmpty);
   });
 }
