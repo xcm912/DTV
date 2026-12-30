@@ -1,5 +1,6 @@
 import 'package:media_kit/media_kit.dart';
 
+import 'hdr_format.dart';
 import 'media_server_proxy.dart';
 import 'playback_tuning.dart';
 
@@ -21,6 +22,21 @@ class PlaybackInfo {
     _number('packet-video-bitrate'), _number('video-bitrate'), _number('track-video-bitrate'),
   ].nonNulls.where((rate) => rate > 0).firstOrNull;
 
+  /// HDR/DV format of the open stream: mpv properties when
+  /// present, the player's name detection otherwise.
+  HdrInfo get hdr => detectHdrFromMpvValues(
+    values,
+    nameHint: HdrPlaybackState.detected,
+  );
+
+  HdrKernel get _kernel {
+    // A readable hwdec property means an mpv player answered;
+    // otherwise trust what the player widget recorded (iOS
+    // system / ExoPlayer expose no mpv properties).
+    if (values.containsKey('hwdec-current')) return HdrKernel.mpv;
+    return HdrPlaybackState.kernel;
+  }
+
   String get summary {
     final hw = values['hwdec-current'];
     final codec = _text('video-format')?.toUpperCase();
@@ -34,6 +50,10 @@ class PlaybackInfo {
       // downgrade (Jason, 1.1.60).
       if (height != null && height > 0)
         height >= 2100 ? '4K ${height.round()}P' : '${height.round()}P',
+      // HDR tag next to resolution, SenPlayer-style: DV P7 /
+      // HDR10+ / HLG at a glance (SDR stays unlabelled here,
+      // the detail row still says it).
+      if (hdr.isHdr) hdr.tag,
       if (fps != null && fps > 0) '${fps.toStringAsFixed(fps % 1 < .005 ? 0 : 2)}FPS',
       if (bitrate != null && bitrate > 0) '${(bitrate / 1000000).toStringAsFixed(1)}Mbps',
       // Buffer cushion is the fastest tell for 4K stutter:
@@ -104,6 +124,12 @@ class PlaybackInfo {
       '清晰度来源': '网盘转码流（非原文件，档位见下；WebDAV 入口拿不到原画）'
     else if (_text('drive-label') case final String drive)
       '清晰度来源': '$drive 原文件直传（DTV 中转不转码、不缩放）',
+    // HDR format + what this kernel does with it, next to
+    // the clarity-source row: DV P7 on MPV is an HDR10
+    // fallback, on the iOS system kernel it is native —
+    // say which, never let a downgrade pass silently.
+    if (hdr.format != HdrFormat.unknown)
+      'HDR格式': hdr.supportLabel(_kernel),
     if (_number('supply-mbps') case final double supply when supply > 0)
       '中转供数': '${supply.toStringAsFixed(1)} Mbps（近30秒均值）',
     '源帧率': _positive('container-fps', ' FPS'),
@@ -191,6 +217,10 @@ Future<PlaybackInfo> readPlaybackInfo(Future<String> Function(String) getPropert
     'decoder-frame-drop-count', 'frame-drop-count',
     'demuxer-cache-duration', 'avsync', 'video-params/pixelformat',
     'video-params/primaries', 'video-params/gamma',
+    // DV profile (newer libmpv; absent on old builds, the
+    // read tolerates it) and signal peak for the HDR row.
+    'video-params/dolby-vision-profile', 'video-params/dovi-profile',
+    'video-params/sig-peak',
   ];
   final values = <String, String>{};
   await Future.wait(names.map((name) async {
