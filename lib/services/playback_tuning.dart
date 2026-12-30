@@ -37,10 +37,17 @@ MpvPlatform get currentMpvPlatform => switch (defaultTargetPlatform) {
 /// - `hwdec` is owned by media_kit_video's VideoController (`auto`, which
 ///   resolves to d3d11va on Windows and videotoolbox on iOS with software
 ///   fallback); overriding it after creation can break that fallback.
-/// - Conditional profile groups from a desktop mpv.conf (HDR tone mapping,
-///   deband, 4K60 light mode) cannot be expressed as plain properties;
-///   the resolution/fps-aware branches below cover the 4K60 case, and HDR
-///   output is left to libmpv defaults under the embedded VO.
+/// - Conditional profile groups from a desktop mpv.conf (deband,
+///   4K60 light mode) cannot be expressed as plain properties;
+///   the resolution/fps-aware branches below cover the 4K60 case.
+/// - HDR: the embedded VO renders into an SDR Flutter texture
+///   (no HDR passthrough — that needs gpu-next, which the
+///   render API cannot host), so HDR sources are tone-mapped.
+///   The properties below pin that mapping to the BT.2390
+///   curve at the BT.2408 SDR reference peak instead of
+///   libmpv's dimmer defaults; they only engage for PQ/HLG
+///   sources, SDR content is untouched (inverse tone mapping
+///   stays off — no fake SDR-to-HDR expansion).
 ///
 /// Compressed packet limits, not decoded 4K frame allocations.
 Map<String, String> mpvPlaybackProperties({
@@ -110,6 +117,23 @@ Map<String, String> mpvPlaybackProperties({
       // visually near-identical for film content.
       'hdr-compute-peak': 'no',
     },
+    // HDR tone mapping into the SDR texture (1.1.64,对标
+    // SenPlayer HDR 管线中不动架构可做的部分): BT.2390 is
+    // the standard film roll-off (the old gpu VO default,
+    // pinned so libmpv upgrades cannot silently change the
+    // look); target-peak 203 is the BT.2408 SDR reference
+    // white — the historical 100-nit assumption is why HDR
+    // looked dim/grey on SDR screens. gamut-mapping-mode
+    // and hdr-reference-white only exist on gpu-next builds;
+    // on the embedded gpu VO setting them fails and the
+    // apply loop tolerates it per property, so a future
+    // media_kit with libplacebo picks them up for free.
+    // None of these touch SDR sources.
+    'tone-mapping': 'bt.2390',
+    'target-peak': '203',
+    'gamut-mapping-mode': 'perceptual',
+    'hdr-reference-white': '203',
+    'inverse-tone-mapping': 'no',
     'hr-seek': 'yes',
     'hr-seek-framedrop': 'yes',
     // Software-decode fallback threading (Hi10P / unsupported profiles);
