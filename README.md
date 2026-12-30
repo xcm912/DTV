@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.57-blue" alt="Version 1.1.57">
+  <img src="https://img.shields.io/badge/version-1.1.58-blue" alt="Version 1.1.58">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.57**：其他网盘 4K 大文件播放失败修复——WebDAV 中转会话级并发预算防多路探测连接饿死、分段缓存/在途共享、2 MiB×8 分段，打开超时改为数据在流就不误判（仅中转地址）；采集播放与去广告零改动。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.58**：其他网盘 4K 仍失败彻查——iOS 高兼容内核包装的中转地址此前不被活动感知超时识别（固定 15 秒判死）、单读不记活动、206 响应头等首段上游才发（撞内核自身读超时）；现解包识别、全路径记活动、在途上游算存活、探针确认后响应头先行、失败页加打开耗时/内核/中转请求/已供字节状态行；采集播放与去广告零改动。
 
 ---
 
