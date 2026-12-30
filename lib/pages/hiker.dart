@@ -14,6 +14,7 @@ import '../widgets/hiker_cover.dart';
 import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/favorite_button.dart';
 import '../providers/android_tv_provider.dart';
 import '../widgets/qr_input_panel.dart';
 import '../widgets/tv_file_import.dart';
@@ -599,7 +600,25 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
 
   @override
   Widget build(BuildContext context) => ZenScaffold(
-    appBar: AppBar(title: Text(widget.video.title)),
+    appBar: AppBar(
+      title: Text(widget.video.title),
+      actions: [
+        FavoriteButton(
+          favorite: Favorite(
+            title: widget.video.title,
+            sourceName: widget.source.name,
+            cover: widget.video.poster,
+            year: widget.video.year ?? '',
+            totalEpisodes: 0,
+            saveTime: 0,
+            searchTitle: widget.video.title,
+            kind: 'hiker',
+            sourceId: widget.source.id,
+            itemId: widget.video.id,
+          ),
+        ),
+      ],
+    ),
     body: FutureBuilder(
       future: _detail,
       builder: (context, snapshot) {
