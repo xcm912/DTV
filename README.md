@@ -212,7 +212,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 - **iOS**：自动选择（默认，系统优先、播不了切 MPV）/ MPV / 系统播放器（省电、画中画与后台播放）。
 - **Windows**：MPV（libmpv，含画质缩放与缓存调优；无系统原生后端）。
 
-MPV 调优包含精确跳转、点播缓存加大、卡顿暂停缓冲、中文字幕优先与 GBK 字幕兼容等（见 [CHANGELOG-1.1.19.md](CHANGELOG-1.1.19.md)）。
+MPV 调优包含精确跳转、点播缓存加大、卡顿暂停缓冲、中文字幕优先与 GBK 字幕兼容等（1.1.19 起）。
 
 ---
 
