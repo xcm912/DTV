@@ -13,7 +13,9 @@ import '../services/cms_service.dart';
 import '../services/video_result_grouping.dart';
 import '../services/douban_service.dart';
 import '../services/config_service.dart';
+import '../providers/favorites_provider.dart';
 import '../providers/history_provider.dart';
+import '../widgets/favorite_button.dart';
 import '../services/video_quality_service.dart';
 import '../services/source_optimizer_service.dart';
 import '../services/tvbox_service.dart';
@@ -1323,6 +1325,14 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
         }
       });
     }
+    // Favorite state follows the unified store (home row removal
+    // while this page is open reflects here too).
+    final favorites = ref.watch(favoritesProvider).value;
+    if (favorites != null) {
+      _isFavorite = favorites.any(
+        (f) => f.identity == _detailFavorite().identity,
+      );
+    }
     final theme = Theme.of(context);
     final viewport = MediaQuery.sizeOf(context);
     final isIOS = theme.platform == TargetPlatform.iOS;
@@ -1392,6 +1402,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                           fontWeight: FontWeight.bold,
                         ),
                       ),
+                      // Windows/desktop detail had no favorite
+                      // entry before 1.1.63 (TV/mobile did); the
+                      // app-bar heart keeps the frozen desktop
+                      // layout otherwise untouched.
+                      actions: [FavoriteButton(favorite: _detailFavorite())],
                     ),
                     SliverToBoxAdapter(
                       child: Padding(
