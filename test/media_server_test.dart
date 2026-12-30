@@ -649,6 +649,101 @@ void main() {
       expect(maxInFlight, greaterThan(1));
     });
 
+    // 1.1.57: Jason's 27.6 GB 4K screenshot — every segment
+    // answered 206, data flowing, still 视频连接超时. Parallel
+    // player probe requests multiplied upstream connections
+    // past the pool, and repeat windows went upstream again.
+    // Now: a session-wide slot budget caps upstream segment
+    // downloads across all relay requests, completed windows
+    // are cached, and relay activity is visible so the open
+    // deadline can tell flowing from dead.
+    test(
+      'slow upstream: slot budget caps concurrency, repeats hit cache',
+      () async {
+        final payload = List.generate(200000, (i) => i % 251);
+        var inFlight = 0;
+        var maxInFlight = 0;
+        var upstreamHits = 0;
+        final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        cdn.listen((request) async {
+          upstreamHits++;
+          inFlight++;
+          if (inFlight > maxInFlight) maxInFlight = inFlight;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          final range = request.headers.value(HttpHeaders.rangeHeader)!;
+          final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+          final start = int.parse(m.group(1)!);
+          final end = int.parse(m.group(2)!);
+          request.response.statusCode = 206;
+          request.response.headers.set(
+            'content-range',
+            'bytes $start-$end/${payload.length}',
+          );
+          request.response.contentLength = end - start + 1;
+          request.response.add(payload.sublist(start, end + 1));
+          await request.response.close();
+          inFlight--;
+        });
+        addTearDown(() => cdn.close(force: true));
+        final oldSegment = MediaServerProxy.segmentBytes;
+        final oldFirst = MediaServerProxy.firstChunkBytes;
+        final oldConcurrency = MediaServerProxy.segmentConcurrency;
+        MediaServerProxy.segmentBytes = 4096;
+        MediaServerProxy.firstChunkBytes = 4096;
+        MediaServerProxy.segmentConcurrency = 3;
+        addTearDown(() {
+          MediaServerProxy.segmentBytes = oldSegment;
+          MediaServerProxy.firstChunkBytes = oldFirst;
+          MediaServerProxy.segmentConcurrency = oldConcurrency;
+        });
+        final proxyUrl = await MediaServerProxy.open(
+          Uri.parse('http://127.0.0.1:${cdn.port}/movie.mp4'),
+          const {},
+          knownLength: payload.length,
+        );
+        expect(MediaServerProxy.isRelayUrl(proxyUrl), isTrue);
+        expect(
+          MediaServerProxy.isRelayUrl(
+            Uri.parse('http://127.0.0.1:9/other/movie.mp4'),
+          ),
+          isFalse,
+        );
+        final client = HttpClient();
+        addTearDown(() => client.close(force: true));
+        Future<List<int>> get(String range) async {
+          final request = await client.getUrl(proxyUrl);
+          request.headers.set(HttpHeaders.rangeHeader, range);
+          final response = await request.close();
+          return response.fold<List<int>>([], (all, c) => all..addAll(c));
+        }
+
+        // Four concurrent probe-style requests at different
+        // offsets share the 3-slot budget instead of each
+        // spawning its own segment downloads.
+        final results = await Future.wait([
+          get('bytes=0-'),
+          get('bytes=50000-'),
+          get('bytes=100000-'),
+          get('bytes=150000-'),
+        ]);
+        expect(results[0], payload);
+        expect(results[1], payload.sublist(50000));
+        expect(results[3], payload.sublist(150000));
+        expect(maxInFlight, lessThanOrEqualTo(3));
+        expect(maxInFlight, greaterThan(1));
+        expect(
+          MediaServerProxy.relayFlowing(const Duration(seconds: 4)),
+          isTrue,
+        );
+
+        // Repeat of the same window: served from the segment
+        // cache, zero new upstream hits.
+        final hitsBefore = upstreamHits;
+        expect(await get('bytes=0-'), payload);
+        expect(upstreamHits, hitsBefore);
+      },
+    );
+
     // 1.1.55: segments reuse the resolved CDN link and shared
     // connections instead of re-resolving through the WebDAV
     // server per segment — at 512 KiB segments that setup cost
@@ -1412,10 +1507,7 @@ void main() {
       expect(master, isNot(contains('640x360')));
       expect(master, isNot(contains('1280x720')));
       expect(master, isNot(contains('I-FRAME')));
-      expect(
-        RegExp(r'#EXT-X-STREAM-INF').allMatches(master).length,
-        1,
-      );
+      expect(RegExp(r'#EXT-X-STREAM-INF').allMatches(master).length, 1);
       // Paired audio + subtitles kept, unreferenced audio gone.
       expect(master, contains('GROUP-ID="aac-high"'));
       expect(master, contains('GROUP-ID="subs"'));
@@ -1426,8 +1518,9 @@ void main() {
       final variantLine = master
           .split('\n')
           .firstWhere((l) => l.endsWith('video.m3u8'));
-      final variantResponse =
-          await (await client.getUrl(proxyUrl.resolve(variantLine))).close();
+      final variantResponse = await (await client.getUrl(
+        proxyUrl.resolve(variantLine),
+      )).close();
       final variant = await variantResponse.transform(utf8.decoder).join();
       expect(variant, contains('seg0.ts'));
       expect(variant, contains('/hls/'));
