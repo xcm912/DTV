@@ -66,7 +66,17 @@ Map<String, String> mpvPlaybackProperties({
   // jetsam limit; 384 MiB forward + 96 MiB back alone could
   // approach it on a 3-4 GB iPad. ~25 s at 80 Mbps is the
   // mobile cushion ceiling; Windows keeps the deep cache.
-  final baseForwardMb = isWindows ? (uhd ? 768 : 256) : (uhd ? 192 : 96);
+  // Creation-time tuning runs before the track opens, so the
+  // dimensions are unknown (0x0): size the packet cache for
+  // UHD there. The old creation default (96 MiB mobile) was
+  // the cushion the first 4K buffering actually ran on until
+  // the widget retuned after initialize — and a demuxer that
+  // starts starved keeps saw-toothing (Jason: 播几分钟卡一下).
+  // The cache only fills as bytes arrive, so a small file
+  // never allocates the UHD budget.
+  final cacheUhd = uhd || (width == 0 && height == 0 && !isLive);
+  final baseForwardMb =
+      isWindows ? (cacheUhd ? 768 : 256) : (cacheUhd ? 192 : 96);
   final capForwardMb = isWindows ? 1024 : 256;
   final bitrateForwardMb = bitrate > 0 ? (bitrate / 8 * 45 / 1048576).ceil() : 0;
   final forwardMb = bitrateForwardMb > baseForwardMb
@@ -130,12 +140,16 @@ Map<String, String> mpvPlaybackProperties({
       'correct-downscaling': 'no',
       'sigmoid-upscaling': 'no',
     } else if (isWindows) ...{
-      // Desktop quality scalers; only engage when actually resizing.
-      'scale': 'spline36',
+      // Bilinear everywhere on Windows too (1.1.61): the
+      // spline36/mitchell/sigmoid stack cost more GPU than
+      // the frame budget on integrated graphics for the
+      // 1080p collection streams Jason watches most, showing
+      // up as VO frame drops; sharpness loss is marginal.
+      'scale': 'bilinear',
       'cscale': 'bilinear',
-      'dscale': 'mitchell',
-      'sigmoid-upscaling': 'yes',
-      'correct-downscaling': 'yes',
+      'dscale': 'bilinear',
+      'sigmoid-upscaling': 'no',
+      'correct-downscaling': 'no',
       'linear-downscaling': 'no',
     } else ...{
       // iOS: efficient scalers, battery over marginal sharpness.
@@ -153,7 +167,7 @@ Map<String, String> mpvPlaybackProperties({
       // Wait for a fuller cushion before resuming a stalled 4K
       // stream: resuming on 1s of cache just stalls again and
       // the audio clock runs ahead of the dropped video.
-      'cache-pause-wait': uhd ? '3' : '1',
+      'cache-pause-wait': cacheUhd ? '3' : '1',
       'cache-secs': uhd ? '120' : '60',
       'demuxer-readahead-secs': uhd ? '60' : '30',
       // A deeper audio queue rides out network jitter without
@@ -295,4 +309,17 @@ Future<void> tuneIosSystemPlayback(int playerId) async {
   final h = even(sourceHeight * scale);
   if (w < 2 || h < 2) return null;
   return (width: w, height: h);
+}
+
+/// What the render texture is actually doing right now, for
+/// the playback-info panel (Jason asked whether 4K gets
+/// downgraded: 2160p is 4K, but the panel must show source
+/// vs rendered size so he can see it). Written by the capped
+/// media_kit view whenever it applies or lifts the texture
+/// cap; null when no cap is in force (rendering at source
+/// size) or no media_kit surface is mounted (ExoPlayer /
+/// AVFoundation render at display size natively).
+class RenderTextureState {
+  static ({int width, int height, int sourceWidth, int sourceHeight})?
+      applied;
 }

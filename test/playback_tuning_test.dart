@@ -18,7 +18,9 @@ void main() {
   test('VOD buffers compressed packets and live playback avoids extra latency', () {
     final vod = mpvPlaybackProperties(isLive: false);
     final live = mpvPlaybackProperties(isLive: true);
-    expect(vod['demuxer-max-bytes'], '${96 * 1024 * 1024}');
+    // Unknown dimensions = creation time: UHD-sized cushion
+    // so the first 4K buffering is not starved (1.1.61).
+    expect(vod['demuxer-max-bytes'], '${192 * 1024 * 1024}');
     expect(vod['video-sync'], 'audio');
     expect(vod['framedrop'], 'vo');
     expect(live['framedrop'], 'vo');
@@ -43,9 +45,9 @@ void main() {
     expect(movie['scale'], 'bilinear'); // 4K downscale cost at any fps
     // The bilinear light mode is only for non-live desktop UHD >= 50fps.
     expect(mpvPlaybackProperties(isLive: true, desktop: true, width: 3840, fps: 60)['scale'],
-        'spline36');
+        'bilinear');
     expect(mpvPlaybackProperties(isLive: false, desktop: true, width: 1920, height: 1080, fps: 60)['scale'],
-        'spline36');
+        'bilinear');
     expect(uhd['scale'], 'bilinear');
     expect(uhd['framedrop'], 'decoder+vo');
     expect(uhd['hdr-compute-peak'], 'no');
@@ -62,9 +64,10 @@ void main() {
       bitrate: 80000000);
     expect(int.parse(remuxWin['demuxer-max-bytes']!),
         greaterThan(384 * 1024 * 1024));
-    // Low bitrate keeps the base cushion.
+    // Known small source + low bitrate keeps the small base.
     expect(mpvPlaybackProperties(isLive: false,
-        platform: MpvPlatform.ios, bitrate: 5000000)['demuxer-max-bytes'],
+        platform: MpvPlatform.ios, width: 1280, height: 720,
+        bitrate: 5000000)['demuxer-max-bytes'],
         '${96 * 1024 * 1024}');
   });
 
@@ -84,15 +87,15 @@ void main() {
 
   test('windows and ios tuning carries mpv quality options, other platforms gated', () async {
     final win = mpvPlaybackProperties(isLive: false, platform: MpvPlatform.windows);
-    expect(win['scale'], 'spline36');
+    expect(win['scale'], 'bilinear');
     expect(win['hr-seek'], 'yes');
-    expect(win['demuxer-max-bytes'], '${256 * 1024 * 1024}');
+    expect(win['demuxer-max-bytes'], '${768 * 1024 * 1024}');
     expect(win['slang'], contains('zh'));
     expect(win, isNot(contains('vo')));
     expect(win, isNot(contains('hwdec')));
     final ios = mpvPlaybackProperties(isLive: false, platform: MpvPlatform.ios);
     expect(ios['scale'], 'bilinear');
-    expect(ios['demuxer-max-bytes'], '${96 * 1024 * 1024}');
+    expect(ios['demuxer-max-bytes'], '${192 * 1024 * 1024}');
     final live = mpvPlaybackProperties(isLive: true, platform: MpvPlatform.windows);
     expect(live['cache-pause'], 'no');
 

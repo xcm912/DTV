@@ -154,7 +154,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _retryDirectOnError = false;
   bool _retryIosCompatibilityOnError = false;
   bool _canSwitchStartupLine = false;
-  bool _reopenedAfterError = false;
+  // Long-play auto-recovery budget (1.1.61): a signed drive
+  // link expiring minutes into a film errors the player;
+  // reopening at the same position on a fresh link is the
+  // recovery. Once-per-widget was not enough for a two-hour
+  // film (first expiry recovered, second = 播放失败), so
+  // the budget refills after healthy playback and only
+  // rapid-fire failures give up.
+  int _errorReopenStreak = 0;
+  DateTime? _lastErrorReopenAt;
+  Duration _lastErrorReopenPosition = Duration.zero;
   bool _introSkipped = false;
   bool _retryScheduled = false;
   bool _startupAdvanced = false;
@@ -243,7 +252,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             oldWidget.referer != widget.referer ||
             !mapEquals(oldWidget.httpHeaders, widget.httpHeaders))) {
       _fallbackPlayback = null;
-      _reopenedAfterError = false;
+      _errorReopenStreak = 0;
       final previous = _videoController?.value;
       if (previous?.isInitialized == true && _startupAdvanced && !_isSeeking) {
         oldWidget.onProgress?.call(
@@ -1444,7 +1453,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       retry();
       return;
     }
-    _reopenedAfterError = false;
+    _errorReopenStreak = 0;
     unawaited(
       _initializePlayer(
         resumeAt: _videoController?.value.position ?? _playbackStart,
@@ -1478,12 +1487,21 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
     if (value.hasError) {
       if (_retryStartup()) return;
+      final now = DateTime.now();
+      final healthySinceReopen =
+          value.position > _lastErrorReopenPosition + const Duration(seconds: 120) ||
+          (_lastErrorReopenAt != null &&
+              now.difference(_lastErrorReopenAt!) >
+                  const Duration(minutes: 2));
+      if (healthySinceReopen) _errorReopenStreak = 0;
       if (!widget.isLive &&
           _startupAdvanced &&
-          !_reopenedAfterError &&
+          _errorReopenStreak < 3 &&
           value.position > Duration.zero &&
           value.position < value.duration) {
-        _reopenedAfterError = true;
+        _errorReopenStreak++;
+        _lastErrorReopenAt = now;
+        _lastErrorReopenPosition = value.position;
         final request = _requestId;
         scheduleMicrotask(() {
           if (!_isDisposed && _requestId == request) {
@@ -1638,7 +1656,6 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     // 核心修正：监听去广告开关，变化时重新初始化播放器
     ref.listen(adBlockEnabledProvider, (previous, next) {
       if (!widget.isLive && previous != next) {
-        _reopenedAfterError = false;
         _initializePlayer(resumeAt: _videoController?.value.position);
       }
     });

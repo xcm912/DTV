@@ -64,8 +64,8 @@ class _PlaybackInfoViewState extends State<PlaybackInfoView> {
       );
     }
     final details = {..._info.details};
-    if (size.width > 0 && size.height > 0 && details['分辨率'] == '暂不可用') {
-      details['分辨率'] = '${size.width.round()} × ${size.height.round()}';
+    if (size.width > 0 && size.height > 0 && details['源分辨率'] == '暂不可用') {
+      details['源分辨率'] = '${size.width.round()} × ${size.height.round()}';
     }
     // Non-MPV kernels (Android ExoPlayer, iOS system) expose no
     // mpv properties; say so plainly instead of a panel of

@@ -746,6 +746,88 @@ void main() {
     );
 
 
+    // 1.1.61: Jason's Baidu film died minutes in — signed
+    // link expiry / throttle 403s mid-stream burned the
+    // monotonic header-strategy budget (4 lifetime advances)
+    // and the next refusal was fed to the player as a hard
+    // failure. Strategies now cycle within the segment
+    // fetch and feeds resume more times, so a refusal wave
+    // costs a re-resolve, never the stream.
+    test('mid-stream 403 wave re-resolves and keeps supplying', () async {
+      final payload = List.generate(100000, (i) => i % 251);
+      var refusalsLeft = 9;
+      var served = 0;
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        if (refusalsLeft > 0) {
+          refusalsLeft--;
+          request.response.statusCode = 403;
+          request.response.headers.contentType = ContentType.text;
+          request.response.write('link expired');
+          await request.response.close();
+          return;
+        }
+        served++;
+        final range = request.headers.value(HttpHeaders.rangeHeader)!;
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+        final start = int.parse(m.group(1)!);
+        final end = int.parse(m.group(2)!);
+        request.response.statusCode = 206;
+        request.response.headers.set(
+          'content-range',
+          'bytes $start-$end/${payload.length}',
+        );
+        request.response.headers.contentType = ContentType('video', 'mp4');
+        request.response.contentLength = end - start + 1;
+        request.response.add(payload.sublist(start, end + 1));
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      // AList-style: WebDAV host 302s to the drive CDN, so a
+      // refusal re-resolves through the dav host for a fresh
+      // signed link (different authority, like Jason's LAN
+      // AList → baidupcs).
+      final dav = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dav.listen((request) async {
+        request.response.statusCode = 302;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://localhost:${cdn.port}/signed/movie.mp4?sign=fresh',
+        );
+        await request.response.close();
+      });
+      addTearDown(() => dav.close(force: true));
+      final oldSegment = MediaServerProxy.segmentBytes;
+      final oldFirst = MediaServerProxy.firstChunkBytes;
+      final oldConcurrency = MediaServerProxy.segmentConcurrency;
+      MediaServerProxy.segmentBytes = 4096;
+      MediaServerProxy.firstChunkBytes = 4096;
+      MediaServerProxy.segmentConcurrency = 2;
+      addTearDown(() {
+        MediaServerProxy.segmentBytes = oldSegment;
+        MediaServerProxy.firstChunkBytes = oldFirst;
+        MediaServerProxy.segmentConcurrency = oldConcurrency;
+      });
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${dav.port}/dav/baidu/movie.mp4'),
+        const {},
+        knownLength: payload.length,
+      );
+      expect(MediaServerProxy.lastDriveLabel, '百度网盘');
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final response = await request.close();
+      final bytes = await response.fold<List<int>>(
+        [],
+        (all, c) => all..addAll(c),
+      );
+      expect(response.statusCode, 206);
+      expect(bytes, payload);
+      expect(served, greaterThan(0));
+    });
+
     // 1.1.58: Jason's 1.1.57 screenshots — Baidu segments
     // landing yet timing out, and a LAN file whose chain
     // showed only the 1-byte probe. Root causes: the iOS
