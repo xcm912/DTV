@@ -4,11 +4,68 @@ import UIKit
 import WebKit
 import AVKit
 import AVFoundation
+import MediaPlayer
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private let hikerEvaluator = HikerWebEvaluator()
   private let iduanjuDevice = IduanJuDevice()
+  private var volumeView: MPVolumeView?
+  private var volumeBeforeMute: Float = 0.5
+
+  private func systemVolumeState() -> [String: Any] {
+    let volume = AVAudioSession.sharedInstance().outputVolume
+    return ["volume": Double(volume), "muted": volume == 0]
+  }
+
+  private func volumeSlider() -> UISlider? {
+    if volumeView == nil {
+      try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+      try? AVAudioSession.sharedInstance().setActive(true)
+      let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+      // In the hierarchy but near-invisible: hidden/alpha 0
+      // breaks the slider write. Its presence suppresses the
+      // system volume HUD; Dart shows its own hint instead.
+      view.alpha = 0.01
+      view.isUserInteractionEnabled = false
+      window?.rootViewController?.view.insertSubview(view, at: 0)
+      volumeView = view
+    }
+    return volumeView?.subviews.compactMap { $0 as? UISlider }.first
+  }
+
+  private func handleSystemVolume(_ call: FlutterMethodCall) -> Any? {
+    switch call.method {
+    case "getVolume":
+      return systemVolumeState()
+    case "setVolume":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let fraction = Float(min(1, max(0, args["volume"] as? Double ?? 0)))
+      volumeSlider()?.setValue(fraction, animated: false)
+      if fraction > 0 { volumeBeforeMute = fraction }
+      return systemVolumeState()
+    case "adjustVolume":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let direction = args["direction"] as? Int ?? 0
+      let current = AVAudioSession.sharedInstance().outputVolume
+      if direction == 0 {
+        // No system mute API: remember and restore.
+        if current > 0 {
+          volumeBeforeMute = current
+          volumeSlider()?.setValue(0, animated: false)
+        } else {
+          volumeSlider()?.setValue(volumeBeforeMute, animated: false)
+        }
+      } else {
+        let next = min(1, max(0, current + Float(direction) * 0.0625))
+        volumeSlider()?.setValue(next, animated: false)
+        if next > 0 { volumeBeforeMute = next }
+      }
+      return systemVolumeState()
+    default:
+      return FlutterMethodNotImplemented
+    }
+  }
 
   override func application(
     _ application: UIApplication,
@@ -60,6 +117,19 @@ import AVFoundation
         let plugin = self.valuePublished(byPlugin: "FVPVideoPlayerPlugin") as? NSObject
         self.iduanjuDevice.handle(call, result: result, plugin: plugin,
           view: self.window?.rootViewController?.view)
+      }
+    }
+    if let registrar = registrar(forPlugin: "DTVSystemVolume") {
+      // System volume is the single volume on iOS/iPadOS
+      // (Jason 1.1.61 移动端音量同步): player gain pinned to
+      // 1.0 in Dart, slider/gesture/mute write the system
+      // volume through a near-invisible MPVolumeView (the only
+      // public write path), hardware keys/control centre read
+      // back via AVAudioSession.outputVolume.
+      let channel = FlutterMethodChannel(name: "dtv/system_volume", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard let self = self else { result(FlutterMethodNotImplemented); return }
+        result(self.handleSystemVolume(call))
       }
     }
     if let registrar = registrar(forPlugin: "DTVHikerEvaluator") {
