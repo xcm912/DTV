@@ -157,6 +157,14 @@ class SkipConfig {
   );
 }
 
+/// One home-screen favorite (Jason 1.1.63). Legacy entries (detail
+/// page, pre-1.1.63) only carry title/cover/year and [origin] 'vod';
+/// they keep working unchanged. New entries add [kind] (vod /
+/// webdav / emby / tvbox / catpaw / hiker / web / iduanju),
+/// [sourceId] (the configured source/server/plugin id), [itemId]
+/// (folder URL, Emby item id, source video id, ...) and a small
+/// string [payload] with reopen hints (Emby type, douban id...).
+/// Credentials and signed URLs are never stored here.
 class Favorite {
   final String title;
   final String sourceName;
@@ -166,7 +174,90 @@ class Favorite {
   final int saveTime;
   final String searchTitle;
   final String origin;
-  Favorite({required this.title, required this.sourceName, required this.cover, required this.year, required this.totalEpisodes, required this.saveTime, required this.searchTitle, this.origin = 'vod'});
-  Map<String, dynamic> toJson() => {'title': title, 'source_name': sourceName, 'cover': cover, 'year': year, 'total_episodes': totalEpisodes, 'save_time': saveTime, 'search_title': searchTitle, 'origin': origin};
-  factory Favorite.fromJson(Map<String, dynamic> json) => Favorite(title: json['title'] ?? '', sourceName: json['source_name'] ?? '', cover: json['cover'] ?? '', year: json['year'] ?? '', totalEpisodes: json['total_episodes'] ?? 0, saveTime: json['save_time'] ?? 0, searchTitle: json['search_title'] ?? '', origin: json['origin'] ?? 'vod');
+  final String kind;
+  final String sourceId;
+  final String itemId;
+  final Map<String, String> payload;
+
+  Favorite({
+    required this.title,
+    required this.sourceName,
+    required this.cover,
+    required this.year,
+    required this.totalEpisodes,
+    required this.saveTime,
+    required this.searchTitle,
+    this.origin = 'vod',
+    String? kind,
+    this.sourceId = '',
+    this.itemId = '',
+    this.payload = const {},
+  }) : kind = kind ?? origin;
+
+  /// Stable identity for toggle/remove. Aggregated VOD favorites
+  /// (and legacy ones) key by title, matching play history;
+  /// source favorites key by source + item so two drives can hold
+  /// a same-named series independently.
+  String get identity => itemId.isEmpty
+      ? '$kind||$searchTitle'
+      : '$kind|$sourceId|$itemId';
+
+  Favorite copyWith({int? saveTime, int? totalEpisodes, String? cover}) =>
+      Favorite(
+        title: title,
+        sourceName: sourceName,
+        cover: cover ?? this.cover,
+        year: year,
+        totalEpisodes: totalEpisodes ?? this.totalEpisodes,
+        saveTime: saveTime ?? this.saveTime,
+        searchTitle: searchTitle,
+        origin: origin,
+        kind: kind,
+        sourceId: sourceId,
+        itemId: itemId,
+        payload: payload,
+      );
+
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'source_name': sourceName,
+    'cover': cover,
+    'year': year,
+    'total_episodes': totalEpisodes,
+    'save_time': saveTime,
+    'search_title': searchTitle,
+    'origin': origin,
+    'kind': kind,
+    'source_id': sourceId,
+    'item_id': itemId,
+    'payload': payload,
+  };
+
+  factory Favorite.fromJson(Map<String, dynamic> json) {
+    String text(Object? value) => value?.toString() ?? '';
+    int number(Object? value) =>
+        value is num ? value.toInt() : int.tryParse(text(value)) ?? 0;
+    final rawPayload = json['payload'];
+    return Favorite(
+      title: text(json['title']),
+      sourceName: text(json['source_name']),
+      cover: text(json['cover']),
+      year: text(json['year']),
+      totalEpisodes: number(json['total_episodes']),
+      saveTime: number(json['save_time']),
+      searchTitle: text(json['search_title']).isEmpty
+          ? text(json['title'])
+          : text(json['search_title']),
+      origin: text(json['origin']).isEmpty ? 'vod' : text(json['origin']),
+      kind: text(json['kind']).isEmpty ? null : text(json['kind']),
+      sourceId: text(json['source_id']),
+      itemId: text(json['item_id']),
+      payload: rawPayload is Map
+          ? {
+              for (final entry in rawPayload.entries)
+                entry.key.toString(): entry.value?.toString() ?? '',
+            }
+          : const {},
+    );
+  }
 }
