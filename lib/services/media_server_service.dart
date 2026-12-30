@@ -314,6 +314,19 @@ String davFileExtension(String name) {
   return cleaned.substring(dot + 1).trim().toLowerCase();
 }
 
+/// Filter one folder's entries by file name (Jason 1.1.60:
+/// search inside the current WebDAV folder). Case-insensitive,
+/// whitespace-trimmed; an empty query returns everything. The
+/// folder list is a single Depth:1 PROPFIND, so this filters
+/// the complete folder, never a partial page.
+List<DavEntry> filterDavEntries(List<DavEntry> entries, String query) {
+  final needle = query.trim().toLowerCase();
+  if (needle.isEmpty) return entries;
+  return entries
+      .where((entry) => entry.name.toLowerCase().contains(needle))
+      .toList();
+}
+
 class DavEntry {
   const DavEntry({
     required this.name,
