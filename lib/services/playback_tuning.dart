@@ -51,6 +51,7 @@ Map<String, String> mpvPlaybackProperties({
   double bitrate = 0,
   bool desktop = false,
   MpvPlatform platform = MpvPlatform.other,
+  int minForwardMb = 0,
 }) {
   final isWindows = platform == MpvPlatform.windows || desktop;
   final uhd = width >= 3800 || height >= 2100;
@@ -79,9 +80,14 @@ Map<String, String> mpvPlaybackProperties({
       isWindows ? (cacheUhd ? 768 : 256) : (cacheUhd ? 192 : 96);
   final capForwardMb = isWindows ? 1024 : 256;
   final bitrateForwardMb = bitrate > 0 ? (bitrate / 8 * 45 / 1048576).ceil() : 0;
-  final forwardMb = bitrateForwardMb > baseForwardMb
+  var forwardMb = bitrateForwardMb > baseForwardMb
       ? (bitrateForwardMb > capForwardMb ? capForwardMb : bitrateForwardMb)
       : baseForwardMb;
+  // Retune after initialize must never shrink the packet cache
+  // below the creation budget: shrinking evicts already-cached
+  // packets right when playback starts (1080p collection
+  // streams were created at the UHD budget, then cut).
+  if (forwardMb < minForwardMb) forwardMb = minForwardMb;
   return {
     // Audio-master sync is the stable choice for 23.976 sources on 60 Hz
     // panels; interpolation costs more GPU than the judder it removes.
@@ -92,12 +98,12 @@ Map<String, String> mpvPlaybackProperties({
     // hwdec copy-back saturation) queues every late frame and
     // never catches up — the classic 4K judder-then-stall.
     // Smaller sources keep reference frames intact.
-    'framedrop': uhd && !isLive ? 'decoder+vo' : 'vo',
+    'framedrop': cacheUhd && !isLive ? 'decoder+vo' : 'vo',
     // Never let hwdec refuse a codec the hardware can do:
     // AV1/HEVC 10-bit fall back to software silently when the
     // codec is missing from this list on some libmpv builds.
     'hwdec-codecs': 'h264,hevc,vp8,vp9,av1,mpeg2video,mpeg4,mjpeg',
-    if (uhd && !isLive) ...{
+    if (cacheUhd && !isLive) ...{
       // Per-frame HDR peak detection is a full-frame GPU pass
       // every frame; on integrated graphics it alone can eat
       // the 4K frame budget. Static metadata tone mapping is
@@ -111,7 +117,7 @@ Map<String, String> mpvPlaybackProperties({
     // mpv.conf hints at, smaller sources start faster with 4.
     // 0 = one thread per core; a fixed 8 underuses many-core
     // desktops and oversubscribes small TV boxes alike.
-    'vd-lavc-threads': uhd ? '0' : '4',
+    'vd-lavc-threads': cacheUhd ? '0' : '4',
     // Network sources: give slow CDNs time before declaring failure.
     'network-timeout': '30',
     // Subtitles: Chinese-first track preference, legacy GBK subtitle files,
@@ -167,12 +173,19 @@ Map<String, String> mpvPlaybackProperties({
       // Wait for a fuller cushion before resuming a stalled 4K
       // stream: resuming on 1s of cache just stalls again and
       // the audio clock runs ahead of the dropped video.
-      'cache-pause-wait': cacheUhd ? '3' : '1',
-      'cache-secs': uhd ? '120' : '60',
-      'demuxer-readahead-secs': uhd ? '60' : '30',
+      // High-bitrate sources need a deeper resume cushion or
+      // pause/resume/drop cycles; low-bitrate (collection,
+      // 139 transcode) resumes fast.
+      'cache-pause-wait': bitrate > 25000000
+          ? '5'
+          : cacheUhd
+          ? '3'
+          : '1',
+      'cache-secs': cacheUhd ? '120' : '60',
+      'demuxer-readahead-secs': cacheUhd ? '60' : '30',
       // A deeper audio queue rides out network jitter without
       // the audio/video drift a starved 0.2s default produces.
-      'audio-buffer': uhd ? '1.0' : '0.5',
+      'audio-buffer': '0.5',
     } else ...{
       // Explicit live values: the backends now apply the VOD
       // cache set at player creation (before loadfile, so the
@@ -196,6 +209,7 @@ Future<void> applyMpvPlaybackProperties(
   double bitrate = 0,
   bool desktop = false,
   MpvPlatform? platform,
+  int minForwardMb = 0,
 }) async {
   final effective = platform ?? currentMpvPlatform;
   // mpv tuning only touches a libmpv player: Windows / iOS always, Android
@@ -210,6 +224,7 @@ Future<void> applyMpvPlaybackProperties(
     bitrate: bitrate,
     desktop: desktop,
     platform: effective,
+    minForwardMb: minForwardMb,
   ).entries) {
     try {
       await setProperty(entry.key, entry.value);
@@ -264,6 +279,9 @@ Future<void> tuneMpvPlayback(Player player, {required bool isLive}) async {
       bitrate: bitrate,
       desktop: platform == MpvPlatform.windows,
       platform: platform,
+      // Creation applied the unknown-size (UHD) budget; the
+      // retune may raise it for bitrate but never shrink it.
+      minForwardMb: platform == MpvPlatform.windows ? 768 : 192,
     );
   }
 }
