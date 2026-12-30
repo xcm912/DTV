@@ -87,6 +87,17 @@ class MediaServerProxy {
   static DateTime? lastActivityAt;
   static int bytesRelayed = 0;
 
+  /// Player requests received by the relay since the last
+  /// [open], and upstream fetches currently waiting on
+  /// response headers. Jason's 1.1.57 screenshots split two
+  /// ways: Baidu segments landing yet still timing out, and a
+  /// LAN file whose chain showed only the 1-byte probe — with
+  /// no way to tell whether the player ever asked the relay
+  /// for bytes, or asked and queued behind a slow upstream
+  /// header wait that counted as "not flowing".
+  static int relayRequests = 0;
+  static int _inFlightFetches = 0;
+
   static void _noteActivity(int bytes) {
     lastActivityAt = DateTime.now();
     bytesRelayed += bytes;
@@ -95,15 +106,48 @@ class MediaServerProxy {
   /// True when [uri] is a live media-server relay URL (as
   /// opposed to the collection ad-filter proxy, also loopback,
   /// whose open timeouts must stay exactly as they were).
-  static bool isRelayUrl(Uri uri) =>
-      (uri.host == '127.0.0.1' || uri.host == 'localhost') &&
-      uri.pathSegments.isNotEmpty &&
-      _sessions.containsKey(uri.pathSegments.first);
+  static bool isRelayUrl(Uri uri) {
+    // The iOS/Android MPV kernels wrap the address in a
+    // dtv-video-compatibility: URI carrying the real URL in
+    // ?url= — 1.1.57's activity-aware deadline checked the
+    // wrapped form, never matched, and the compatibility
+    // kernel kept the fixed 15 s deadline that killed Jason's
+    // Baidu 4K open while segments were landing.
+    var candidate = uri;
+    if (candidate.scheme == 'dtv-video-compatibility') {
+      final inner = Uri.tryParse(candidate.queryParameters['url'] ?? '');
+      if (inner == null) return false;
+      candidate = inner;
+    }
+    return (candidate.host == '127.0.0.1' ||
+            candidate.host == 'localhost') &&
+        candidate.pathSegments.isNotEmpty &&
+        _sessions.containsKey(candidate.pathSegments.first);
+  }
 
-  /// True when relay bytes flowed within [within].
+  /// True when relay bytes flowed within [within], or an
+  /// upstream fetch is still waiting on response headers (a
+  /// throttled drive's time-to-first-byte can exceed the
+  /// activity window while the open is perfectly alive; the
+  /// fetch itself is bounded by its own 25 s timeout).
   static bool relayFlowing(Duration within) {
+    if (_inFlightFetches > 0) return true;
     final at = lastActivityAt;
     return at != null && DateTime.now().difference(at) <= within;
+  }
+
+  /// One-line relay state for the failure page: how long the
+  /// open ran, which kernel, how many player requests reached
+  /// the relay, bytes served, and how stale the last byte is.
+  static String relayStats({Duration? openElapsed, String? kernel}) {
+    final at = lastActivityAt;
+    final ago = at == null
+        ? '无'
+        : '${DateTime.now().difference(at).inSeconds}秒前';
+    final mb = (bytesRelayed / 1048576).toStringAsFixed(1);
+    return '打开${openElapsed?.inSeconds ?? '?'}秒 内核${kernel ?? '?'} '
+        '中转请求$relayRequests次 已供${mb}MB 最后活动$ago '
+        '在途上游$_inFlightFetches';
   }
 
   /// Last upstream diagnostic (host + status, never the signed
@@ -163,6 +207,9 @@ class MediaServerProxy {
     lastDiagnostic = null;
     lastUpstreamShape = null;
     lastHlsVariant = null;
+    relayRequests = 0;
+    bytesRelayed = 0;
+    lastActivityAt = null;
     final token = base64UrlEncode(
       List.generate(24, (_) => _random.nextInt(256)),
     ).replaceAll('=', '');
@@ -220,6 +267,7 @@ class MediaServerProxy {
             '上游返回的不是媒体数据（${session._lastHost}）· ${session._shape}',
           );
         }
+        session._mediaConfirmed = true;
         return null;
       }
     } catch (error) {
@@ -260,6 +308,8 @@ class MediaServerProxy {
         return;
       }
       session.used = DateTime.now();
+      relayRequests++;
+      _noteActivity(0);
       // Push every chunk to the player as it lands: with the
       // default output buffering, small streamed chunks sit in
       // the relay until the buffer fills, recreating the
@@ -336,6 +386,11 @@ class _Session {
   /// relay() then serves the rewritten master playlist and
   /// relayResource() the variant/segment/key URIs inside it.
   bool _isHls = false;
+
+  /// Probe proved the upstream answers file bytes (not a
+  /// playlist), so a segmented relay may send its 206 headers
+  /// to the player before the first upstream segment lands.
+  bool _mediaConfirmed = false;
 
   /// Playlist sub-resources by id, plus reverse dedupe so a
   /// re-fetched master playlist reuses ids for unchanged URIs.
@@ -492,8 +547,21 @@ class _Session {
       return true;
     }
     final waiter = Completer<void>();
-    (highPriority ? _slotWaitersHigh : _slotWaitersLow).add(waiter);
-    await waiter.future;
+    final queue = highPriority ? _slotWaitersHigh : _slotWaitersLow;
+    queue.add(waiter);
+    // A cancelled feed must leave the queue promptly: zombie
+    // waiters from a superseded open attempt otherwise hold
+    // their place ahead of the live attempt's head segment.
+    while (!waiter.isCompleted) {
+      await Future.any([
+        waiter.future,
+        Future<void>.delayed(const Duration(milliseconds: 200)),
+      ]);
+      if (cancelled() && !waiter.isCompleted) {
+        queue.remove(waiter);
+        return false;
+      }
+    }
     if (cancelled()) {
       _releaseSlot();
       return false;
@@ -860,7 +928,20 @@ class _Session {
         : _cachedSegment('$start-$firstEnd');
     _OpenedSegment? first;
     var slotHeld = false;
-    if (cachedFirst == null) {
+    // Headers first (1.1.58): when the probe already proved
+    // file bytes and the listing gave the total, the 206
+    // headers go to the player immediately instead of after
+    // the first upstream segment's header wait. AVPlayer /
+    // ExoPlayer / MPV all run their own read timeouts that
+    // DTV's activity-aware deadline cannot extend; a Baidu
+    // time-to-first-byte past those killed the open while
+    // the relay was working. Dart only sends headers with
+    // the first body byte, so the writer below detaches the
+    // socket with headers written, then streams raw bytes
+    // (Content-Length is exact, no chunked framing needed).
+    final headersFirst =
+        cachedFirst == null && _mediaConfirmed && knownTotal != null;
+    if (cachedFirst == null && !headersFirst) {
       // The head segment takes a session slot at high
       // priority; the feed it is handed to releases it.
       slotHeld = await _acquireSlot(true, () => false);
@@ -951,6 +1032,10 @@ class _Session {
       );
     }
     if (lastByte != null) response.contentLength = lastByte - start + 1;
+    Socket? socket;
+    if (headersFirst) {
+      socket = await response.detachSocket(writeHeaders: true);
+    }
 
     final feeds = <_SegmentFeed>[
       _SegmentFeed(
@@ -998,9 +1083,13 @@ class _Session {
           fillPending();
           continue;
         }
-        response.add(chunk);
-        MediaServerProxy._noteActivity(chunk.length);
-        await response.flush();
+        if (socket != null) {
+          socket.add(chunk);
+          await socket.flush();
+        } else {
+          response.add(chunk);
+          await response.flush();
+        }
       }
     } catch (_) {
       // Player went away (seek/close) or a segment failed after
@@ -1009,10 +1098,16 @@ class _Session {
       for (final feed in feeds) {
         feed.cancel();
       }
+      socket?.destroy();
       rethrow;
     } finally {
       for (final feed in feeds) {
         feed.cancel();
+      }
+      if (socket != null) {
+        try {
+          await socket.close();
+        } catch (_) {}
       }
     }
   }
@@ -1527,6 +1622,12 @@ class _Session {
       'm3u8': 'application/vnd.apple.mpegurl',
       'ogg': 'audio/ogg',
       'wav': 'audio/wav',
+      'm2ts': 'video/mp2t',
+      'mts': 'video/mp2t',
+      'wmv': 'video/x-ms-wmv',
+      'mpg': 'video/mpeg',
+      'mpeg': 'video/mpeg',
+      '3gp': 'video/3gpp',
     }[ext];
   }
 
@@ -1601,6 +1702,7 @@ class _Session {
   }) async {
     final client = _client;
     HttpClientRequest? lastRequest;
+    MediaServerProxy._inFlightFetches++;
     try {
       var uri = startUri;
       final cookies = <String, List<Cookie>>{};
@@ -1705,6 +1807,8 @@ class _Session {
         lastRequest?.abort();
       } catch (_) {}
       rethrow;
+    } finally {
+      MediaServerProxy._inFlightFetches--;
     }
   }
 
@@ -1825,8 +1929,17 @@ class _FetchResult {
   final List<int>? bufferedBody;
   final bool isPlaylist;
 
+  /// Body bytes tapped for relay activity: every relay path
+  /// (single reads and playlist resources included, which
+  /// 1.1.57 never noted) now counts as flowing for the
+  /// player's activity-aware open deadline.
   Stream<List<int>> get bodyStream =>
-      bufferedBody != null ? Stream.value(bufferedBody!) : response;
+      (bufferedBody != null ? Stream.value(bufferedBody!) : response).map((
+        chunk,
+      ) {
+        MediaServerProxy._noteActivity(chunk.length);
+        return chunk;
+      });
 }
 
 /// One opened segment request: either a partial body stream to
@@ -1922,7 +2035,6 @@ class _SegmentFeed {
   void _push(List<int> chunk) {
     _queue.add(chunk);
     if (_collectable) _collected.addAll(chunk);
-    MediaServerProxy._noteActivity(chunk.length);
     _notify();
   }
 
@@ -1954,12 +2066,21 @@ class _SegmentFeed {
         final cached = _session._cachedSegment(_key);
         if (cached != null) {
           received = cached.length;
+          MediaServerProxy._noteActivity(cached.length);
           _push(cached);
           return;
         }
         final shared = _session._segmentInflight[_key];
         if (shared != null) {
-          final bytes = await shared.future;
+          List<int>? bytes;
+          while (!shared.isCompleted) {
+            await Future.any([
+              shared.future,
+              Future<void>.delayed(const Duration(milliseconds: 200)),
+            ]);
+            if (_cancelled) return;
+          }
+          bytes = await shared.future;
           if (_cancelled) return;
           if (bytes != null) {
             received = bytes.length;

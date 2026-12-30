@@ -744,6 +744,125 @@ void main() {
       },
     );
 
+
+    // 1.1.58: Jason's 1.1.57 screenshots — Baidu segments
+    // landing yet timing out, and a LAN file whose chain
+    // showed only the 1-byte probe. Root causes: the iOS
+    // compatibility kernel wraps the relay URL in a
+    // dtv-video-compatibility: URI the activity deadline
+    // never matched; single reads never noted activity; and
+    // the 206 headers waited on the first upstream segment,
+    // past the kernels' own read timeouts. Now the wrapped
+    // URL is recognised, headers go out before the first
+    // segment lands (probe-confirmed media + known total),
+    // and relay requests/bytes are counted for the failure
+    // page.
+    test('headers first, wrapped relay url, request counting', () async {
+      final payload = List.generate(300000, (i) => i % 251);
+      var upstreamDelay = Duration.zero;
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        if (upstreamDelay > Duration.zero) {
+          await Future<void>.delayed(upstreamDelay);
+        }
+        final range = request.headers.value(HttpHeaders.rangeHeader)!;
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+        final start = int.parse(m.group(1)!);
+        final end = int.parse(m.group(2)!);
+        request.response.statusCode = 206;
+        request.response.headers.set(
+          'content-range',
+          'bytes $start-$end/${payload.length}',
+        );
+        request.response.headers.set(
+          'content-type',
+          'application/octet-stream',
+        );
+        request.response.contentLength = end - start + 1;
+        request.response.add(payload.sublist(start, end + 1));
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${cdn.port}/movie.mp4'),
+        const {},
+        knownLength: payload.length,
+      );
+      // Probe (bytes=0-0) confirms media, as in the app.
+      expect(await MediaServerProxy.probe(proxyUrl), isNull);
+      // The MPV-kernel wrapped form is still a relay URL.
+      final wrapped = Uri(
+        scheme: 'dtv-video-compatibility',
+        queryParameters: {'url': proxyUrl.toString()},
+      );
+      expect(MediaServerProxy.isRelayUrl(wrapped), isTrue);
+      expect(
+        MediaServerProxy.isRelayUrl(
+          Uri(
+            scheme: 'dtv-video-compatibility',
+            queryParameters: {'url': 'https://example.com/x.mp4'},
+          ),
+        ),
+        isFalse,
+      );
+
+      // Upstream now takes 800 ms to answer headers; the
+      // relay's 206 headers must reach the player first.
+      upstreamDelay = const Duration(milliseconds: 800);
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final watch = Stopwatch()..start();
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final response = await request.close();
+      final headerMs = watch.elapsedMilliseconds;
+      expect(response.statusCode, 206);
+      expect(headerMs, lessThan(600));
+      expect(
+        response.headers.value(HttpHeaders.contentRangeHeader),
+        'bytes 0-${payload.length - 1}/${payload.length}',
+      );
+      // octet-stream upstream label corrected by extension.
+      expect(
+        response.headers.contentType?.mimeType,
+        'video/mp4',
+      );
+      final bytes = await response.fold<List<int>>(
+        [],
+        (all, chunk) => all..addAll(chunk),
+      );
+      expect(bytes, payload);
+      // Failure-page stats: player request counted, bytes
+      // served, activity fresh.
+      expect(MediaServerProxy.relayRequests, greaterThanOrEqualTo(1));
+      expect(MediaServerProxy.bytesRelayed, greaterThan(0));
+      expect(
+        MediaServerProxy.relayStats(
+          openElapsed: const Duration(seconds: 3),
+          kernel: 'iOS系统',
+        ),
+        contains('中转请求'),
+      );
+      // A small single read after the probe also flows and
+      // notes activity (the LAN screenshot shape).
+      upstreamDelay = Duration.zero;
+      final small = await client.getUrl(proxyUrl);
+      small.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1');
+      final smallResponse = await small.close();
+      expect(smallResponse.statusCode, 206);
+      expect(
+        await smallResponse.fold<List<int>>(
+          [],
+          (all, chunk) => all..addAll(chunk),
+        ),
+        payload.sublist(0, 2),
+      );
+      expect(
+        MediaServerProxy.relayFlowing(const Duration(seconds: 4)),
+        isTrue,
+      );
+    });
+
     // 1.1.55: segments reuse the resolved CDN link and shared
     // connections instead of re-resolving through the WebDAV
     // server per segment — at 512 KiB segments that setup cost

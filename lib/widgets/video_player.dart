@@ -164,6 +164,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   Timer? _startupWatchdog;
   Duration _playbackStart = Duration.zero;
   String? _errorMessage;
+  DateTime? _openStartedAt;
   Size? _reportedVideoSize;
   TvBoxPlayback? _fallbackPlayback;
   ({Uri url, Map<String, String> headers})? _iosFlv;
@@ -306,6 +307,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     oldController?.removeListener(_videoListener);
     scheduleMicrotask(() => oldController?.pause());
     _cancelOpening();
+    _openStartedAt = DateTime.now();
     _videoController = null;
     _reportedVideoSize = null;
     setState(() {
@@ -761,6 +763,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       await opening.timeout(timeout);
       return;
     }
+    // Relay opens get a floor window: the iOS system kernel
+    // attempt is only 9 s (so automatic fallback can engage),
+    // shorter than a throttled drive's first-byte time on a
+    // 4K file even when everything is working. Collection and
+    // ad-filter routes never reach this branch.
+    final window = timeout < const Duration(seconds: 20)
+        ? const Duration(seconds: 20)
+        : timeout;
     var done = false;
     Object? error;
     unawaited(
@@ -773,7 +783,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       ),
     );
     final started = DateTime.now();
-    var deadline = started.add(timeout);
+    var deadline = started.add(window);
     const hardCap = Duration(seconds: 90);
     while (!done) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -782,10 +792,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       if (now.isBefore(deadline)) continue;
       final flowing = MediaServerProxy.relayFlowing(const Duration(seconds: 4));
       if (flowing && now.difference(started) < hardCap) {
-        deadline = now.add(timeout);
+        deadline = now.add(window);
         continue;
       }
-      throw TimeoutException('视频连接超时', timeout);
+      throw TimeoutException('视频连接超时', window);
     }
     if (error != null) throw error!;
   }
@@ -1648,6 +1658,19 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     );
   }
 
+  String _kernelLabel() {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return _usingCompatibility ? 'iOS高兼容MPV' : 'iOS系统';
+    }
+    if (defaultTargetPlatform == TargetPlatform.windows) return 'WinMPV';
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return PlayerKernelStore.current == PlayerKernel.mpv
+          ? '安卓MPV'
+          : '安卓ExoPlayer';
+    }
+    return defaultTargetPlatform.name;
+  }
+
   Widget? _playbackPlaceholder() {
     final error = widget.resolveError ?? _errorMessage;
     if (error != null) {
@@ -1676,6 +1699,20 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Text(
                   '诊断：$diagnostic',
+                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  MediaServerProxy.relayStats(
+                    openElapsed: _openStartedAt == null
+                        ? null
+                        : DateTime.now().difference(_openStartedAt!),
+                    kernel: _kernelLabel(),
+                  ),
                   style: const TextStyle(color: Colors.white54, fontSize: 12),
                   textAlign: TextAlign.center,
                 ),
