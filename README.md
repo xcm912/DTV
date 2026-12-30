@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.62-blue" alt="Version 1.1.62">
+  <img src="https://img.shields.io/badge/version-1.1.63-blue" alt="Version 1.1.63">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -63,7 +63,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 海报信息 | 卡片显示「年份 · ⭐评分」，无评分显示「暂无评分」；每页 30 条无限滚动 |
 | 全局搜索 | 一次搜索聚合全部已启用源（采集源、TVBox、猫爪、海阔、网页源、iDuanJu），慢源/失败源不阻塞已返回结果 |
 | 继续观看 | 首页观看记录，断点续播；TV 遥控可达删除与清空 |
-| 收藏 | 详情页收藏切换并持久化（TV 详情页主操作排含收藏按钮） |
+| 收藏 | 左侧分类栏「直播」下方（手机底部导航同位置）新增「收藏」入口；采集详情、WebDAV 剧集文件夹、TVBox/猫爪/海阔/网页源、Emby、iDuanJu 均可点心形收藏，收藏页海报墙点开即播（WebDAV 整文件夹队列、Emby 整季队列、其他源全部剧集），长按/菜单取消收藏 |
 | 青少年模式 | 自定义关键字过滤，命中关键字的资源被过滤（设置 → 青少年模式） |
 
 ### 资源源（均需用户自行添加）
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.62**：丢帧严查（累计/速率口径分开、队头停滞 6 秒换链、调参时机与 retune 不缩缓存）；WebDAV 视频与 Emby 同季剧集自动连播（自然序）、网页源直开选集协议；采集首帧提速（砍 1.2 秒地板、开播去串行、去广告代理预取 variant、watchdog 活动感知，去广告逻辑零改动）；iPad/平板/手机音量与系统同步（滑杆/手势/静音/硬件键同一系统音量，Win 保持应用内音量）。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.63**：统一收藏——左侧栏「直播」下方新增「收藏」入口（手机底部导航同位置），采集详情/WebDAV 文件夹/TVBox/猫爪/海阔/网页源/Emby/iDuanJu 点心形收藏，收藏页海报墙点开即播（WebDAV 整文件夹自然序队列、Emby 整季队列、其他源全部剧集、采集续播），源失效可移除不崩溃，旧收藏兼容。
 
 ---
 
