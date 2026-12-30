@@ -18,6 +18,7 @@ import '../widgets/playback_line_picker.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/remote_action.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/favorite_button.dart';
 import '../widgets/friendly_error.dart';
 import '../widgets/tv_file_import.dart';
 import 'hiker.dart';
@@ -934,7 +935,27 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
 
   @override
   Widget build(BuildContext context) => ZenScaffold(
-    appBar: AppBar(title: Text(widget.video.title)),
+    appBar: AppBar(
+      title: Text(widget.video.title),
+      actions: [
+        // Favorite this title from this source (Jason 1.1.63);
+        // home tap reopens here with all episodes.
+        FavoriteButton(
+          favorite: Favorite(
+            title: widget.video.title,
+            sourceName: widget.source.name,
+            cover: widget.video.poster,
+            year: widget.video.year ?? '',
+            totalEpisodes: widget.video.playGroups.firstOrNull?.urls.length ?? 0,
+            saveTime: 0,
+            searchTitle: widget.video.title,
+            kind: widget.catPaw ? 'catpaw' : 'tvbox',
+            sourceId: widget.source.id,
+            itemId: widget.video.id,
+          ),
+        ),
+      ],
+    ),
     body: FutureBuilder(
       future: _detail,
       builder: (context, snapshot) {
