@@ -471,21 +471,38 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
     // A film must never overlap the music.
     await DavAudioPlayerController.instance.stop();
     if (!mounted) return;
-    final relay = await _relay(entry);
+    // Same-folder videos form the episode queue (natural
+    // order from the listing), like music tracks and photos:
+    // finishing one auto-plays the next (Jason 1.1.61: WebDAV
+    // 视频播完不会自动下一集 — the queue was never passed).
+    final videos = entries.where((e) => e.kind == DavKind.video).toList();
+    final initial = videos.indexWhere((e) => e.href == entry.href);
+    Future<({Uri url, Map<String, String> headers})> resolveVideo(
+      int index,
+    ) async {
+      final relayed = await _relay(videos[index]);
+      // 139 returns a transcoded HLS master playlist for some
+      // files (1.1.53): rename the relay URL to .m3u8 so the
+      // player picks its HLS pipeline. The relay routes by
+      // token, so the name is free to change.
+      final url = MediaServerProxy.isHls(relayed.url)
+          ? relayed.url.replace(
+              pathSegments: [
+                ...relayed.url.pathSegments.take(1),
+                'playlist.m3u8',
+              ],
+            )
+          : relayed.url;
+      return (url: url, headers: relayed.headers);
+    }
+
+    final first = await resolveVideo(initial < 0 ? 0 : initial);
+    final relay = (url: first.url, headers: first.headers);
     // Surface an upstream refusal (139-style) as a readable
     // message instead of only a player timeout.
     final diagnostic = await MediaServerProxy.probe(relay.url);
     if (!mounted) return;
-    // 139 returns a transcoded HLS master playlist for some
-    // files (1.1.53): rename the relay URL to .m3u8 so the
-    // player picks its HLS pipeline (format hint, ad filter)
-    // instead of sniffing by the original file extension.
-    // The relay routes by token, so the name is free to change.
-    final playUrl = MediaServerProxy.isHls(relay.url)
-        ? relay.url.replace(
-            pathSegments: [...relay.url.pathSegments.take(1), 'playlist.m3u8'],
-          )
-        : relay.url;
+    final playUrl = relay.url;
     if (diagnostic != null) {
       ScaffoldMessenger.of(
         context,
@@ -495,9 +512,13 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
       MaterialPageRoute<void>(
         builder: (_) => PlayPage(
           videoUrl: playUrl.toString(),
-          title: entry.name,
+          title: widget.title ?? widget.server.name,
           isLive: false,
           httpHeaders: relay.headers,
+          episodeTitles: videos.map((e) => e.name).toList(),
+          initialEpisode: initial < 0 ? 0 : initial,
+          resolveEpisode: resolveVideo,
+          playlistLabel: '播放列表',
         ),
       ),
     );
@@ -930,18 +951,49 @@ class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
 
   void _retry() => setState(() => _future = _load());
 
-  Future<void> _open(EmbyItem item) async {
+  Future<void> _open(EmbyItem item, [List<EmbyItem> items = const []]) async {
     if (item.isPlayable) {
       try {
         final url = await _client.playbackUrl(item);
         if (!mounted) return;
+        // Same-season episodes form the queue so finishing one
+        // auto-plays the next; movies/search results stay
+        // single (unrelated titles must not chain).
+        final episodes =
+            widget.item?.type == 'Season'
+                ? (items.where((e) => e.type == 'Episode').toList()
+                    ..sort((a, b) {
+                      final bySeason = (a.parentIndexNumber ?? 0).compareTo(
+                        b.parentIndexNumber ?? 0,
+                      );
+                      return bySeason != 0
+                          ? bySeason
+                          : (a.indexNumber ?? 0).compareTo(
+                              b.indexNumber ?? 0,
+                            );
+                    }))
+                : const <EmbyItem>[];
+        final initial = episodes.indexWhere((e) => e.id == item.id);
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => PlayPage(
               videoUrl: url,
-              title: item.name,
+              title: episodes.length > 1
+                  ? (widget.item?.name ?? item.name)
+                  : item.name,
               isLive: false,
               httpHeaders: _client.playbackHeaders,
+              episodeTitles: episodes.map((e) => e.name).toList(),
+              initialEpisode: initial < 0 ? 0 : initial,
+              resolveEpisode: episodes.length > 1
+                  ? (index) async => (
+                      url: Uri.parse(
+                        await _client.playbackUrl(episodes[index]),
+                      ),
+                      headers: _client.playbackHeaders,
+                    )
+                  : null,
+              playlistLabel: '播放列表',
             ),
           ),
         );
@@ -1022,7 +1074,7 @@ class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
                   itemBuilder: (context, index) {
                     final item = items[index];
                     return InkWell(
-                      onTap: () => _open(item),
+                      onTap: () => _open(item, items),
                       borderRadius: BorderRadius.circular(14),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
