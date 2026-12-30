@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.60-blue" alt="Version 1.1.60">
+  <img src="https://img.shields.io/badge/version-1.1.61-blue" alt="Version 1.1.61">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.60**：WebDAV 进入文件夹后顶部新增「搜索本文件夹」，文件名实时过滤（大小写不敏感、中文正常）、清空恢复、TV 可扫码搜索；叠加 1.1.59 的 4K 闪退内存修复。采集播放与去广告零改动。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.61**：4K 清晰度与长播彻查——2160p 标注 4K、播放信息显示源分辨率/实际渲染/清晰度来源（原文件直传或网盘转码）/中转供数/缓冲趋势；修复渲染纹理封顶残留降清晰度；百度等签名直链过期/403 不再杀流（策略循环换链+分段多次续供+播放器自动重开预算回填）；供数并发 8→12、创建时即 UHD 缓存。采集播放与去广告零改动。
 
 ---
 
