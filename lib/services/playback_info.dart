@@ -1,5 +1,7 @@
 import 'package:media_kit/media_kit.dart';
 
+import 'media_server_proxy.dart';
+
 class PlaybackInfo {
   const PlaybackInfo(this.values);
   final Map<String, String> values;
@@ -71,6 +73,10 @@ class PlaybackInfo {
         '${(sync * 1000).toStringAsFixed(0)} ms',
       _ => '暂不可用',
     },
+    // 139-style transcoded HLS: the relay picked the highest
+    // rung; show the ladder ceiling honestly instead of letting
+    // a 1080p transcode of a 4K file look like a player fault.
+    if (_text('hls-variant') case final String variant) '转码档位': variant,
     '像素格式': _text('video-params/pixelformat') ?? '暂不可用',
     '色彩': [_text('video-params/primaries'), _text('video-params/gamma')].nonNulls.join(' / '),
     '卡顿判断': _verdict,
@@ -131,7 +137,12 @@ Future<PlaybackInfo> playerPlaybackInfo(Player? player) async {
         state.tracks.video.where((track) => track.w != null).firstOrNull;
     return PlaybackInfo({...info.values,
       if (track?.bitrate case final int rate when rate > 0) 'track-video-bitrate': '$rate',
+      if (MediaServerProxy.lastHlsVariant case final String variant)
+        'hls-variant': variant,
     });
   }
-  return const PlaybackInfo({});
+  return PlaybackInfo({
+    if (MediaServerProxy.lastHlsVariant case final String variant)
+      'hls-variant': variant,
+  });
 }
