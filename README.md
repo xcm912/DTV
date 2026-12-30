@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.58-blue" alt="Version 1.1.58">
+  <img src="https://img.shields.io/badge/version-1.1.60-blue" alt="Version 1.1.60">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.58**：其他网盘 4K 仍失败彻查——iOS 高兼容内核包装的中转地址此前不被活动感知超时识别（固定 15 秒判死）、单读不记活动、206 响应头等首段上游才发（撞内核自身读超时）；现解包识别、全路径记活动、在途上游算存活、探针确认后响应头先行、失败页加打开耗时/内核/中转请求/已供字节状态行；采集播放与去广告零改动。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.60**：WebDAV 进入文件夹后顶部新增「搜索本文件夹」，文件名实时过滤（大小写不敏感、中文正常）、清空恢复、TV 可扫码搜索；叠加 1.1.59 的 4K 闪退内存修复。采集播放与去广告零改动。
 
 ---
 
