@@ -77,6 +77,19 @@ class MediaServerProxy {
   /// the one-byte probe had passed and the failure came later.
   static String? lastUpstreamShape;
 
+  /// Chosen transcoded variant of the most recent HLS master
+  /// playlist (1.1.56), e.g. `1920x1080 · 3.0 Mbps（共 4 档，
+  /// 已选最高档）`. Jason's a139 played at low clarity even for
+  /// 4K files: 139's download link answers a transcoded master
+  /// playlist, and players' adaptive logic starts on a low
+  /// variant and — fed through a relay whose throughput it
+  /// underestimates — never climbs. The relay now hands the
+  /// player only the highest variant, and this string lets the
+  /// playback-info panel show honestly what the transcode
+  /// ceiling is (139 caps at its own ladder; the original file
+  /// bytes are not reachable through WebDAV).
+  static String? lastHlsVariant;
+
   /// Test hooks: shrink the first chunk / stall timeout. The
   /// small first chunk applies to every drive (1.1.51), not just
   /// 139: the 139 policy keyed on the mount path / CDN host, but
@@ -108,6 +121,7 @@ class MediaServerProxy {
     }
     lastDiagnostic = null;
     lastUpstreamShape = null;
+    lastHlsVariant = null;
     final token = base64UrlEncode(
       List.generate(24, (_) => _random.nextInt(256)),
     ).replaceAll('=', '');
@@ -972,7 +986,7 @@ class _Session {
     }
 
     final uriAttr = RegExp(r'URI="([^"]*)"');
-    return text
+    return _selectHighestVariant(text)
         .split('\n')
         .map((line) {
           final trimmed = line.trim();
@@ -986,6 +1000,101 @@ class _Session {
           return register(trimmed);
         })
         .join('\n');
+  }
+
+  /// Master playlist → keep only the highest variant (1.1.56).
+  ///
+  /// 139's transcoded master lists several rungs; handed the
+  /// whole ladder, ExoPlayer/AVPlayer/MPV adaptive logic starts
+  /// low and, misjudging relay throughput, stays low — Jason's
+  /// 4K file played blurry. Ranking is by pixel count first
+  /// (clarity is what he asked for), then BANDWIDTH; a variant
+  /// without RESOLUTION ranks by BANDWIDTH alone. The kept
+  /// variant's referenced rendition groups (AUDIO / SUBTITLES /
+  /// VIDEO / CLOSED-CAPTIONS) stay paired; other variants,
+  /// unreferenced renditions and I-frame trick-play entries go.
+  /// Media playlists (no EXT-X-STREAM-INF) pass through
+  /// untouched, so segment/key/map rewriting is unaffected.
+  /// This only ever runs on the WebDAV relay path — collection
+  /// sources and their ad filtering never see it.
+  String _selectHighestVariant(String text) {
+    final lines = text.split('\n');
+    // Variant = tag line index + following URI line index.
+    final variants = <(int, int, int, int)>[]; // tag, uri, pixels, bandwidth
+    for (var i = 0; i < lines.length; i++) {
+      if (!lines[i].trim().startsWith('#EXT-X-STREAM-INF')) continue;
+      var uri = i + 1;
+      while (uri < lines.length &&
+          (lines[uri].trim().isEmpty || lines[uri].trim().startsWith('#'))) {
+        uri++;
+      }
+      if (uri >= lines.length) continue;
+      final attrs = _playlistAttrs(lines[i]);
+      final res = RegExp(
+        r'^(\d+)x(\d+)$',
+      ).firstMatch(attrs['RESOLUTION'] ?? '');
+      final pixels = res == null
+          ? 0
+          : int.parse(res.group(1)!) * int.parse(res.group(2)!);
+      final bandwidth =
+          int.tryParse(attrs['AVERAGE-BANDWIDTH'] ?? '') ??
+          int.tryParse(attrs['BANDWIDTH'] ?? '') ??
+          0;
+      variants.add((i, uri, pixels, bandwidth));
+    }
+    if (variants.isEmpty) return text;
+    variants.sort((a, b) {
+      final byPixels = b.$3.compareTo(a.$3);
+      return byPixels != 0 ? byPixels : b.$4.compareTo(a.$4);
+    });
+    final best = variants.first;
+    final bestAttrs = _playlistAttrs(lines[best.$1]);
+    final keepGroups = {
+      for (final key in ['AUDIO', 'SUBTITLES', 'VIDEO', 'CLOSED-CAPTIONS'])
+        if (bestAttrs[key] != null) bestAttrs[key]!,
+    };
+    final resolution = bestAttrs['RESOLUTION'];
+    final mbps = best.$4 > 0
+        ? ' · ${(best.$4 / 1000000).toStringAsFixed(1)} Mbps'
+        : '';
+    MediaServerProxy.lastHlsVariant =
+        '${resolution ?? '未知分辨率'}$mbps'
+        '（转码共 ${variants.length} 档，已选最高档）';
+    if (variants.length == 1) return text;
+    final drop = <int>{};
+    for (final v in variants.skip(1)) {
+      drop.add(v.$1);
+      drop.add(v.$2);
+    }
+    final kept = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      if (drop.contains(i)) continue;
+      final trimmed = lines[i].trim();
+      if (trimmed.startsWith('#EXT-X-I-FRAME-STREAM-INF')) continue;
+      if (trimmed.startsWith('#EXT-X-MEDIA:')) {
+        final group = _playlistAttrs(lines[i])['GROUP-ID'];
+        if (group != null && !keepGroups.contains(group)) continue;
+      }
+      kept.add(lines[i]);
+    }
+    return kept.join('\n');
+  }
+
+  /// Attribute list of an HLS tag line, honouring quoted values
+  /// that contain commas (CODECS="avc1…,mp4a…").
+  Map<String, String> _playlistAttrs(String line) {
+    final attrs = <String, String>{};
+    final body = line.substring(line.indexOf(':') + 1);
+    for (final m in RegExp(
+      r'([A-Z0-9-]+)=("[^"]*"|[^,]*)',
+    ).allMatches(body)) {
+      var value = m.group(2)!;
+      if (value.startsWith('"') && value.endsWith('"')) {
+        value = value.substring(1, value.length - 1);
+      }
+      attrs[m.group(1)!] = value;
+    }
+    return attrs;
   }
 
   /// Serve one playlist sub-resource (variant playlist, audio

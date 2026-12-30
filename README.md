@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.55-blue" alt="Version 1.1.55">
+  <img src="https://img.shields.io/badge/version-1.1.56-blue" alt="Version 1.1.56">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.55**：4K 卡顿根因深挖——中转分段恢复 4 MiB、签名直链缓存、连接复用（此前 512 KiB 逐段取链把吞吐压到 4K 码率以下），MPV 纹理封顶显示尺寸，缓存按码率给 45 秒，播放统计新增缓冲/丢帧/卡顿判断。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（按版本倒序，每版内容独立撰写，链接到各版详细文件）。最新版 **1.1.56**：a139 清晰度始终低修复——139 转码 HLS 中转只保留最高档 variant 与配对音频（此前整梯交给播放器自适应长期停低档），播放信息新增「转码档位」显示转码上限；采集播放与去广告零改动。
 
 ---
 
