@@ -7,6 +7,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/config_service.dart';
+import '../services/crash_log.dart';
 import '../services/player_kernel.dart';
 import '../services/hls_ad_rules.dart';
 import '../services/subscription_service.dart';
@@ -192,6 +193,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     icon: LucideIcons.shieldAlert,
                     title: '免责声明',
                     onTap: _showDisclaimer,
+                  ),
+                  _buildNavigationItem(
+                    icon: LucideIcons.fileWarning,
+                    title: '崩溃日志',
+                    onTap: _showCrashLog,
                   ),
                   _buildNavigationItem(
                     icon: LucideIcons.info,
@@ -850,6 +856,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('配置已复制到剪贴板'), behavior: SnackBarBehavior.floating));
     }
+  }
+
+  void _showCrashLog() async {
+    final text = await CrashLog.read();
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (context) => EditDialog(
+        title: const Text('崩溃日志'),
+        width: 560,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 420),
+          child: SingleChildScrollView(
+            child: SelectableText(text, style: const TextStyle(fontSize: 11)),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showDisclaimer() {
