@@ -400,7 +400,19 @@ class ConfigService {
     final prefs = await SharedPreferences.getInstance();
     final data = prefs.getStringList(keyFavorites);
     if (data == null) return [];
-    return data.map((s) => Favorite.fromJson(jsonDecode(s))).toList();
+    // One corrupt entry must not wipe the whole favorites row.
+    final favorites = <Favorite>[];
+    for (final raw in data) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          favorites.add(
+            Favorite.fromJson(Map<String, dynamic>.from(decoded)),
+          );
+        }
+      } catch (_) {}
+    }
+    return favorites;
   }
 
   Future<void> saveFavorites(List<Favorite> favorites) async {
