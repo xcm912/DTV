@@ -11,6 +11,7 @@ import 'package:flutter_single_instance/flutter_single_instance.dart';
 import 'package:path_provider/path_provider.dart';
 import 'core/theme.dart';
 import 'core/tray_icon.dart';
+import 'pages/favorites.dart';
 import 'pages/home.dart';
 import 'pages/explore.dart';
 import 'pages/live.dart';
@@ -493,6 +494,15 @@ final _router = GoRouter(
           pageBuilder: (context, state) => _buildPageWithPlatformTransition(
             state,
             const LivePage(),
+          ),
+        ),
+        // 我的收藏: sidebar entry under 直播 (bottom nav on
+        // phones), Jason 1.1.63.
+        GoRoute(
+          path: '/favorites',
+          pageBuilder: (context, state) => _buildPageWithPlatformTransition(
+            state,
+            const FavoritesPage(),
           ),
         ),
         // Enhanced-source entries: the TV sidebar shows each category
