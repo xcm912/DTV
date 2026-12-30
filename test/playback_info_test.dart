@@ -28,6 +28,28 @@ void main() {
     expect(info.summary, '8.0Mbps');
   });
 
+  test('buffer, drops and verdict locate 4K stutter', () {
+    const starved = PlaybackInfo({
+      'hwdec-current': 'd3d11va', 'video-format': 'hevc',
+      'height': '2160', 'demuxer-cache-duration': '0.4',
+      'frame-drop-count': '120',
+    });
+    expect(starved.summary, contains('缓冲0.4s'));
+    expect(starved.summary, contains('丢帧120'));
+    expect(starved.details['卡顿判断'], contains('供数不足'));
+    const soft = PlaybackInfo({
+      'hwdec-current': 'no', 'demuxer-cache-duration': '30',
+      'decoder-frame-drop-count': '900', 'frame-drop-count': '10',
+    });
+    expect(soft.details['卡顿判断'], contains('软件解码'));
+    const smooth = PlaybackInfo({
+      'hwdec-current': 'videotoolbox', 'demuxer-cache-duration': '25',
+      'decoder-frame-drop-count': '0', 'frame-drop-count': '0',
+    });
+    expect(smooth.details['卡顿判断'], contains('流畅'));
+    expect(smooth.details['缓冲时长'], '25.0 秒');
+  });
+
   test('software fallback and unavailable metadata never claim hardware or zero bitrate', () async {
     final info = await readPlaybackInfo((name) async {
       if (name == 'hwdec-current') return 'no';
