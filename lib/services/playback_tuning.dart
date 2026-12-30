@@ -61,8 +61,13 @@ Map<String, String> mpvPlaybackProperties({
   // Windows but the 256 MB iOS/Android cap held only ~25 s and
   // any drive hiccup longer than that stalled playback).
   // Bounded so a small device never tries to cache a whole film.
-  final baseForwardMb = isWindows ? (uhd ? 768 : 256) : (uhd ? 256 : 128);
-  final capForwardMb = isWindows ? 1024 : 384;
+  // Mobile caps lowered 1.1.59: demuxer packets + segment
+  // cache + decoded 4K frame pool stack against the iOS
+  // jetsam limit; 384 MiB forward + 96 MiB back alone could
+  // approach it on a 3-4 GB iPad. ~25 s at 80 Mbps is the
+  // mobile cushion ceiling; Windows keeps the deep cache.
+  final baseForwardMb = isWindows ? (uhd ? 768 : 256) : (uhd ? 192 : 96);
+  final capForwardMb = isWindows ? 1024 : 256;
   final bitrateForwardMb = bitrate > 0 ? (bitrate / 8 * 45 / 1048576).ceil() : 0;
   final forwardMb = bitrateForwardMb > baseForwardMb
       ? (bitrateForwardMb > capForwardMb ? capForwardMb : bitrateForwardMb)
@@ -188,6 +193,7 @@ Future<void> applyMpvPlaybackProperties(
     width: width,
     height: height,
     fps: fps,
+    bitrate: bitrate,
     desktop: desktop,
     platform: effective,
   ).entries) {
