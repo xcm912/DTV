@@ -497,16 +497,21 @@ redirect.m4s
       expect(await utf8.decoder.bind(ranged).join(), '234');
       expect(await fetch(segments.last), 'cdn');
       expect(crossOriginHeaders, [null, null, null]);
-      expect(requests, [
+      // Variant prefetch (1.1.62) may fetch /media.m3u8 right
+      // after the master, before the player's key request;
+      // the set of upstream requests is unchanged.
+      expect(requests.first, 'GET /master.m3u8');
+      expect(requests.toSet(), {
         'GET /master.m3u8',
         'GET /keys/asset',
         'GET /media.m3u8',
-        'GET /keys/asset',
         'GET /init.mp4',
         'HEAD /segment.m4s',
         'GET /segment.m4s',
         'GET /redirect.m4s',
-      ]);
+      });
+      expect(requests.where((r) => r == 'GET /keys/asset'), hasLength(2));
+      expect(requests.where((r) => r == 'GET /media.m3u8'), hasLength(1));
     },
   );
 
