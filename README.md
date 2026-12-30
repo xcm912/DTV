@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.61-blue" alt="Version 1.1.61">
+  <img src="https://img.shields.io/badge/version-1.1.62-blue" alt="Version 1.1.62">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.61**：4K 清晰度与长播彻查——2160p 标注 4K、播放信息显示源分辨率/实际渲染/清晰度来源（原文件直传或网盘转码）/中转供数/缓冲趋势；修复渲染纹理封顶残留降清晰度；百度等签名直链过期/403 不再杀流（策略循环换链+分段多次续供+播放器自动重开预算回填）；供数并发 8→12、创建时即 UHD 缓存。采集播放与去广告零改动。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.62**：丢帧严查（累计/速率口径分开、队头停滞 6 秒换链、调参时机与 retune 不缩缓存）；WebDAV 视频与 Emby 同季剧集自动连播（自然序）、网页源直开选集协议；采集首帧提速（砍 1.2 秒地板、开播去串行、去广告代理预取 variant、watchdog 活动感知，去广告逻辑零改动）；iPad/平板/手机音量与系统同步（滑杆/手势/静音/硬件键同一系统音量，Win 保持应用内音量）。
 
 ---
 
