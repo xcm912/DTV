@@ -1349,6 +1349,94 @@ void main() {
       expect(seen['/signed/stream/0/audio.m3u8']?['query'], 'sign=aud%2F1');
     });
 
+    // 1.1.56, Jason: a139 clarity always low, even for 4K
+    // files. The whole transcoded ladder reached the player
+    // and adaptive logic parked on a low rung. The relay must
+    // hand over only the highest variant with its paired
+    // audio rendition.
+    test('139 master keeps only the highest variant', () async {
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        final body = request.uri.path.endsWith('master.m3u8')
+            ? '#EXTM3U\n#EXT-X-VERSION:4\n'
+                  '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac-low",'
+                  'NAME="low",DEFAULT=YES,URI="stream/low/audio.m3u8?s=a1"\n'
+                  '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac-high",'
+                  'NAME="high",DEFAULT=YES,URI="stream/high/audio.m3u8?s=a2"\n'
+                  '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",'
+                  'NAME="zh",URI="subs/zh.m3u8?s=s1"\n'
+                  '#EXT-X-STREAM-INF:BANDWIDTH=800000,'
+                  'CODECS="avc1.4D401E,mp4a.40.2",RESOLUTION=640x360,'
+                  'AUDIO="aac-low"\n'
+                  'stream/low/video.m3u8?s=v1\n'
+                  '#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,'
+                  'RESOLUTION=640x360,URI="stream/low/iframe.m3u8?s=i1"\n'
+                  '#EXT-X-STREAM-INF:BANDWIDTH=3000000,'
+                  'CODECS="avc1.4D4003,mp4a.40.2",RESOLUTION=1920x1080,'
+                  'AUDIO="aac-high",SUBTITLES="subs"\n'
+                  'stream/high/video.m3u8?s=v2\n'
+                  '#EXT-X-STREAM-INF:BANDWIDTH=1500000,'
+                  'CODECS="avc1.4D401F,mp4a.40.2",RESOLUTION=1280x720,'
+                  'AUDIO="aac-low"\n'
+                  'stream/mid/video.m3u8?s=v3\n'
+            : '#EXTM3U\n#EXT-X-TARGETDURATION:10\n'
+                  '#EXTINF:10.0,\nseg0.ts?s=seg\n#EXT-X-ENDLIST\n';
+        request.response.headers.contentType = ContentType.text;
+        request.response.contentLength = body.length;
+        request.response.write(body);
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final dav = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dav.listen((request) async {
+        request.response.statusCode = 302;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://127.0.0.1:${cdn.port}/signed/master.m3u8?s=m1',
+        );
+        await request.response.close();
+      });
+      addTearDown(() => dav.close(force: true));
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${dav.port}/a139/movie-4k.mp4'),
+        const {},
+        knownLength: 900000000,
+      );
+      expect(await MediaServerProxy.probe(proxyUrl), isNull);
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final response = await (await client.getUrl(proxyUrl)).close();
+      final master = await response.transform(utf8.decoder).join();
+      // Only the 1080p rung survives; low/mid and I-frame gone.
+      expect(master, contains('RESOLUTION=1920x1080'));
+      expect(master, isNot(contains('640x360')));
+      expect(master, isNot(contains('1280x720')));
+      expect(master, isNot(contains('I-FRAME')));
+      expect(
+        RegExp(r'#EXT-X-STREAM-INF').allMatches(master).length,
+        1,
+      );
+      // Paired audio + subtitles kept, unreferenced audio gone.
+      expect(master, contains('GROUP-ID="aac-high"'));
+      expect(master, contains('GROUP-ID="subs"'));
+      expect(master, isNot(contains('aac-low')));
+      // Relative URIs still rewritten to relay sub-resources.
+      expect(master, isNot(contains('stream/high/')));
+      expect(master, contains('/hls/'));
+      final variantLine = master
+          .split('\n')
+          .firstWhere((l) => l.endsWith('video.m3u8'));
+      final variantResponse =
+          await (await client.getUrl(proxyUrl.resolve(variantLine))).close();
+      final variant = await variantResponse.transform(utf8.decoder).join();
+      expect(variant, contains('seg0.ts'));
+      expect(variant, contains('/hls/'));
+      // Ceiling recorded for the playback-info panel.
+      expect(MediaServerProxy.lastHlsVariant, contains('1920x1080'));
+      expect(MediaServerProxy.lastHlsVariant, contains('3.0 Mbps'));
+      expect(MediaServerProxy.lastHlsVariant, contains('共 3 档'));
+    });
+
     test('139 segment 200 octet-stream gets a playable shape', () async {
       // Jason's 1.1.53 diagnostic: player asked bytes=0-, 139
       // answered 200, no Content-Range, 595396 octet-stream
