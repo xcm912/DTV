@@ -71,7 +71,15 @@ class MediaServerProxy {
   // multiplying upstream connections past the pool.
   // 139 keeps its gentle 512 KiB single-connection policy.
   static int segmentBytes = 2 * 1024 * 1024;
-  static int segmentConcurrency = 8;
+  // 12 in flight (1.1.61, was 8): Baidu/Quark throttle per
+  // connection, so aggregate supply is concurrency × the
+  // per-connection cap; 8 connections sat right at a 4K
+  // remux's bitrate and any throttle wave drained the
+  // demuxer cushion minutes in (Jason: 播几分钟卡一下).
+  // Transient concurrency refusals now recover through the
+  // strategy cycle + extra segment resumes below instead of
+  // killing the stream. 139 stays single-connection.
+  static int segmentConcurrency = 12;
 
   /// Completed-segment cache budget per session (1.1.57,
   /// halved 1.1.59). Players re-request the same windows
@@ -96,6 +104,62 @@ class MediaServerProxy {
   /// 视频连接超时 by a fixed initialize deadline.
   static DateTime? lastActivityAt;
   static int bytesRelayed = 0;
+
+  /// Which drive the current relay session is pulling from
+  /// (百度网盘 / 夸克 / 115 / 123 / 天翼189 / UC / 移动139 /
+  /// 本地或局域网), for the playback-info 清晰度来源 row:
+  /// Jason asked whether drives downgrade clarity. AList /
+  /// OpenList Link answers are the drive's signed original
+  /// download link for Baidu/Quark/115/123/189/UC (Quark
+  /// transcoding is an opt-in driver setting, off by
+  /// default; Baidu crack_video likewise opt-in) — only 139
+  /// answers a transcoded HLS ladder through WebDAV. The
+  /// relay itself never transcodes or scales: bytes pass
+  /// through untouched, HLS playlists only get URI rewrites.
+  static String? lastDriveLabel;
+
+  static String? driveLabelForHost(String host) {
+    final h = host.toLowerCase();
+    if (h.contains('baidupcs') || h.endsWith('.baidu.com')) return '百度网盘';
+    if (h.contains('quark')) return '夸克网盘';
+    if (h.contains('uc.cn') || h.contains('uccdn')) return 'UC网盘';
+    if (h.contains('115')) return '115网盘';
+    if (h.contains('123pan') || h.contains('123')) return '123云盘';
+    if (h.endsWith('.189.cn') || h.contains('189')) return '天翼云盘';
+    if (_Session._is139Host(h)) return '移动云盘';
+    return null;
+  }
+
+  static String? driveLabelForMount(Uri upstream) {
+    for (final segment in upstream.pathSegments) {
+      final s = segment.toLowerCase();
+      if (s.contains('baidu') || s.contains('百度')) return '百度网盘';
+      if (s.contains('quark') || s.contains('夸克')) return '夸克网盘';
+      if (s == 'uc' || s.contains('uc网盘')) return 'UC网盘';
+      if (s.contains('115')) return '115网盘';
+      if (s.contains('123')) return '123云盘';
+      if (s.contains('189') || s.contains('天翼')) return '天翼云盘';
+      if (s.contains('139') || s.contains('移动')) return '移动云盘';
+    }
+    return null;
+  }
+
+  /// Relay supply rate over a rolling window, for the
+  /// playback-info panel: screenshot-visible proof whether
+  /// the drive is feeding faster than the stream's bitrate.
+  static final _supplySamples = <(DateTime, int)>[];
+  static double? supplyMbps() {
+    final now = DateTime.now();
+    _supplySamples.add((now, bytesRelayed));
+    _supplySamples.removeWhere(
+      (s) => now.difference(s.$1) > const Duration(seconds: 30),
+    );
+    if (_supplySamples.length < 2) return null;
+    final first = _supplySamples.first;
+    final seconds = now.difference(first.$1).inMilliseconds / 1000;
+    if (seconds < 3) return null;
+    return (bytesRelayed - first.$2) * 8 / seconds / 1000000;
+  }
 
   /// Player requests received by the relay since the last
   /// [open], and upstream fetches currently waiting on
@@ -230,6 +294,8 @@ class MediaServerProxy {
     lastDiagnostic = null;
     lastUpstreamShape = null;
     lastHlsVariant = null;
+    lastDriveLabel = driveLabelForMount(upstream);
+    _supplySamples.clear();
     relayRequests = 0;
     bytesRelayed = 0;
     lastActivityAt = null;
@@ -262,7 +328,9 @@ class MediaServerProxy {
       // header strategy and re-probes on a fresh signed link, so
       // the strategy that works is learned before the player
       // opens the relay URL.
-      while (true) {
+      // Bounded: strategies cycle (1.1.61), so walk at most
+      // one full cycle plus the return to the starting one.
+      for (var tries = 0; ; tries++) {
         final result = await session
             ._fetch('bytes=0-0')
             .timeout(const Duration(seconds: 20));
@@ -279,7 +347,10 @@ class MediaServerProxy {
         if (session._isNonMedia(result, session.knownLength) || status >= 400) {
           await session._captureErrorBody(result);
           result.client.close(force: true);
-          if (session._advanceStrategy()) continue;
+          if (tries <= _Session._strategyCount &&
+              session._advanceStrategy()) {
+            continue;
+          }
           return session._diagnose(
             status >= 400
                 ? '上游返回 $status（${session._lastHost}）· ${session._shape}'
@@ -488,8 +559,12 @@ class _Session {
   HttpClient? _httpClient;
   HttpClient get _client => _httpClient ??= HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..idleTimeout = const Duration(seconds: 30)
-    ..maxConnectionsPerHost = 12
+    // Idle connections must survive a demuxer-full pause:
+    // at 30 s Dart closed them while MPV drained its cache,
+    // and the resume paid fresh TLS + segment latency right
+    // when the cushion was thinnest.
+    ..idleTimeout = const Duration(seconds: 120)
+    ..maxConnectionsPerHost = 16
     // Never let Dart negotiate gzip: a decompressed body no
     // longer matches the upstream Content-Length we relay, and
     // video bytes do not compress anyway.
@@ -651,12 +726,20 @@ class _Session {
   /// redirect from the WebDAV server proxying the file itself.
   String _lastAuthority = '';
 
+  /// Cycle to the next header strategy and force a fresh
+  /// signed link. Before 1.1.61 this was monotonic with a
+  /// lifetime cap of 4 advances: every mid-play refusal
+  /// (Baidu signed link expiring minutes in, a concurrency
+  /// 403, a throttle wave) burned one strategy forever, and
+  /// once the cap was hit the next refusal was fed to the
+  /// player as a hard error — Jason: 百度播放几分钟后播放
+  /// 失败. Cycling means a transient refusal walks the
+  /// strategies and lands back on the one that works, within
+  /// the same segment fetch; callers bound their retry loop
+  /// so a genuinely dead upstream still fails diagnosed.
   bool _advanceStrategy() {
-    if (_lastAuthority == upstream.authority ||
-        _strategy >= _strategyCount - 1) {
-      return false;
-    }
-    _strategy++;
+    if (_lastAuthority == upstream.authority) return false;
+    _strategy = (_strategy + 1) % _strategyCount;
     _resolvedUri = null;
     return true;
   }
@@ -824,13 +907,16 @@ class _Session {
     // Non-media error page or anti-leech refusal from the CDN:
     // never feed it to the player; change header strategy and
     // re-resolve a fresh signed link instead.
+    var strategyTries = 0;
     while (_isNonMedia(result, wanted) ||
         (upstreamResponse.statusCode >= 400 &&
             upstreamResponse.statusCode !=
                 HttpStatus.requestedRangeNotSatisfiable)) {
       await _captureErrorBody(result);
       result.client.close(force: true);
-      if (!_advanceStrategy()) break;
+      if (++strategyTries > _strategyCount + 1 || !_advanceStrategy()) {
+        break;
+      }
       result = await _fetch(range?.header);
       upstreamResponse = result.response;
     }
@@ -1107,6 +1193,13 @@ class _Session {
         final chunk = await feed.next();
         if (chunk == null) {
           index++;
+          // A two-hour film is thousands of feeds; drop the
+          // completed ones so the list (and each feed's
+          // buffers) does not grow for the whole session.
+          if (index > 64) {
+            feeds.removeRange(0, index);
+            index = 0;
+          }
           fillPending();
           continue;
         }
@@ -1144,7 +1237,18 @@ class _Session {
   /// untouched full-body response when the upstream ignores
   /// Range. Throws a diagnosed [HttpException] on refusal.
   Future<_OpenedSegment> _openSegment(int start, int end) async {
-    while (true) {
+    // Bounded strategy cycle: a transient refusal (expired
+    // Baidu link, concurrency 403) walks the strategies and
+    // returns to the working one on a fresh signed link,
+    // inside this segment fetch — the player never sees it.
+    // Two full cycles with a pause between: a throttle wave
+    // outlasting one cycle must not fail the head segment
+    // (feed resumes never get a chance if the open throws).
+    for (var tries = 0; ; tries++) {
+      if (tries == _strategyCount + 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        _resolvedUri = null;
+      }
       final result = await _fetch('bytes=$start-$end');
       final upstreamResponse = result.response;
       final total = _totalLength(upstreamResponse);
@@ -1167,6 +1271,7 @@ class _Session {
         await _captureErrorBody(result);
         result.client.close(force: true);
         if (status != HttpStatus.requestedRangeNotSatisfiable &&
+            tries <= _strategyCount * 2 + 1 &&
             _advanceStrategy()) {
           continue;
         }
@@ -1213,11 +1318,14 @@ class _Session {
   /// re-request segments, not playlist byte ranges.
   Future<void> _relayPlaylist(HttpRequest request) async {
     var result = await _fetch(null);
+    var strategyTries = 0;
     while (!result.isPlaylist &&
         (_isNonMedia(result, null) || result.response.statusCode >= 400)) {
       await _captureErrorBody(result);
       result.client.close(force: true);
-      if (!_advanceStrategy()) break;
+      if (++strategyTries > _strategyCount + 1 || !_advanceStrategy()) {
+        break;
+      }
       result = await _fetch(null);
     }
     try {
@@ -1402,11 +1510,14 @@ class _Session {
     }
     final range = request.headers.value(HttpHeaders.rangeHeader);
     var result = await _fetch(range, target: target);
+    var strategyTries = 0;
     while (!result.isPlaylist &&
         (_isNonMedia(result, null) || result.response.statusCode >= 400)) {
       await _captureErrorBody(result);
       result.client.close(force: true);
-      if (!_advanceStrategy()) break;
+      if (++strategyTries > _strategyCount + 1 || !_advanceStrategy()) {
+        break;
+      }
       result = await _fetch(range, target: target);
     }
     try {
@@ -1777,6 +1888,11 @@ class _Session {
               '类型${response.headers.contentType?.mimeType ?? '无'} '
               '请求Range ${range ?? '无'}${_is139 ? ' 139策略' : ''}';
           MediaServerProxy.lastUpstreamShape = _shape;
+          // The CDN host identifies the drive more reliably
+          // than the mount name Jason chose.
+          MediaServerProxy.lastDriveLabel =
+              MediaServerProxy.driveLabelForHost(uri.host) ??
+              MediaServerProxy.lastDriveLabel;
         }
         final setCookies = response.cookies;
         if (setCookies.isNotEmpty) {
@@ -2081,9 +2197,12 @@ class _SegmentFeed {
   }
 
   Future<void> _run() async {
-    // Resumes re-resolve the signed link from the WebDAV URL;
-    // 139 links expire/refuse often enough to earn one extra.
-    final attempts = _session._is139 ? 3 : 2;
+    // Resumes re-resolve the signed link from the WebDAV URL.
+    // A Baidu link expiring minutes into a film (Jason
+    // 1.1.60: 播放几分钟后播放失败) must cost a segment
+    // resume, never the whole stream: four attempts with
+    // growing backoff ride out expiry + a throttle wave.
+    final attempts = _session._is139 ? 3 : 4;
     var failures = 0;
     Completer<Uint8List?>? inflight;
     try {
@@ -2178,7 +2297,7 @@ class _SegmentFeed {
             );
             break;
           }
-          await Future<void>.delayed(const Duration(milliseconds: 400));
+          await Future<void>.delayed(Duration(milliseconds: 400 * failures));
         } on TimeoutException {
           _client?.close(force: true);
           _client = null;
@@ -2193,7 +2312,7 @@ class _SegmentFeed {
             );
             break;
           }
-          await Future<void>.delayed(const Duration(milliseconds: 400));
+          await Future<void>.delayed(Duration(milliseconds: 400 * failures));
         } catch (error) {
           _client?.close(force: true);
           _client = null;
@@ -2210,7 +2329,7 @@ class _SegmentFeed {
             _error = error;
             break;
           }
-          await Future<void>.delayed(const Duration(milliseconds: 400));
+          await Future<void>.delayed(Duration(milliseconds: 400 * failures));
         }
       }
     } finally {
