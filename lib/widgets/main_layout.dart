@@ -259,6 +259,9 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           {'path': '/anime', 'label': '动漫', 'icon': LucideIcons.ghost},
           {'path': '/variety', 'label': '综艺', 'icon': LucideIcons.sparkles},
           {'path': '/live', 'label': '直播', 'icon': LucideIcons.tv},
+          // Phone bottom nav mirrors the sidebar order: 收藏
+          // directly under 直播 (Jason 1.1.63).
+          {'path': '/favorites', 'label': '收藏', 'icon': LucideIcons.heart},
         ];
 
         // TV: once the user has added (enabled) enhanced sources, the
@@ -322,6 +325,9 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           {'path': '/anime', 'label': '动漫', 'icon': LucideIcons.ghost},
           {'path': '/variety', 'label': '综艺', 'icon': LucideIcons.sparkles},
           {'path': '/live', 'label': '直播', 'icon': LucideIcons.tv},
+          // 收藏 directly under 直播, before the TV enhanced
+          // source entries (Jason 1.1.63).
+          {'path': '/favorites', 'label': '收藏', 'icon': LucideIcons.heart},
           ...enhancedNavItems,
         ];
         if (isPC) {
