@@ -49,8 +49,32 @@ class _CappedMediaKitViewState extends State<_CappedMediaKitView> {
     // Re-apply when the track (re)opens: media_kit's native
     // controller resets the texture to source size on every
     // video-params change.
+    _subscribe();
+  }
+
+  void _subscribe() {
     _subs.add(_player.stream.width.listen((_) => _schedule()));
     _subs.add(_player.stream.height.listen((_) => _schedule()));
+  }
+
+  @override
+  void didUpdateWidget(_CappedMediaKitView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.view.controller != widget.view.controller) {
+      // Episode/source switch mounts a new controller in the
+      // same slot: the old subscriptions and applied cap belong
+      // to the dead player. Keeping them left the new stream
+      // capped at the previous stream's preview size — a real
+      // clarity downgrade (Jason: 是不是会降清晰度).
+      for (final sub in _subs) {
+        sub.cancel();
+      }
+      _subs.clear();
+      _applied = null;
+      RenderTextureState.applied = null;
+      _subscribe();
+      _schedule();
+    }
   }
 
   @override
@@ -58,6 +82,7 @@ class _CappedMediaKitViewState extends State<_CappedMediaKitView> {
     for (final sub in _subs) {
       sub.cancel();
     }
+    RenderTextureState.applied = null;
     super.dispose();
   }
 
@@ -75,14 +100,39 @@ class _CappedMediaKitViewState extends State<_CappedMediaKitView> {
     final box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final sourceWidth = _player.state.width ?? 0;
+    final sourceHeight = _player.state.height ?? 0;
     final cap = cappedRenderSize(
-      sourceWidth: _player.state.width ?? 0,
-      sourceHeight: _player.state.height ?? 0,
+      sourceWidth: sourceWidth,
+      sourceHeight: sourceHeight,
       displayWidth: (box.size.width * dpr).round(),
       displayHeight: (box.size.height * dpr).round(),
     );
-    if (cap == null || cap == _applied) return;
+    if (cap == null) {
+      // Source fits the surface now (window grew, external
+      // display, smaller next episode): lift a cap applied
+      // earlier instead of rendering below source size
+      // forever. The old code returned here and kept the
+      // stale preview-sized texture — visible as soft 4K.
+      if (_applied != null && sourceWidth > 0 && sourceHeight > 0) {
+        _applied = null;
+        RenderTextureState.applied = null;
+        unawaited(
+          _controller
+              .setSize(width: sourceWidth, height: sourceHeight)
+              .catchError((Object _) {}),
+        );
+      }
+      return;
+    }
+    if (cap == _applied) return;
     _applied = cap;
+    RenderTextureState.applied = (
+      width: cap.width,
+      height: cap.height,
+      sourceWidth: sourceWidth,
+      sourceHeight: sourceHeight,
+    );
     unawaited(
       _controller
           .setSize(width: cap.width, height: cap.height)
@@ -92,6 +142,11 @@ class _CappedMediaKitViewState extends State<_CappedMediaKitView> {
 
   @override
   Widget build(BuildContext context) {
+    // Depend on size/DPR so rotation, fullscreen and external
+    // display changes rebuild (and re-cap) even when nothing
+    // else in the tree changes.
+    MediaQuery.sizeOf(context);
+    MediaQuery.devicePixelRatioOf(context);
     _schedule();
     final view = widget.view;
     return Video(
