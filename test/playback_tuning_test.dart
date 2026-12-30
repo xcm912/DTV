@@ -18,7 +18,7 @@ void main() {
   test('VOD buffers compressed packets and live playback avoids extra latency', () {
     final vod = mpvPlaybackProperties(isLive: false);
     final live = mpvPlaybackProperties(isLive: true);
-    expect(vod['demuxer-max-bytes'], '${128 * 1024 * 1024}');
+    expect(vod['demuxer-max-bytes'], '${96 * 1024 * 1024}');
     expect(vod['video-sync'], 'audio');
     expect(vod['framedrop'], 'vo');
     expect(live['framedrop'], 'vo');
@@ -51,12 +51,12 @@ void main() {
     expect(uhd['hdr-compute-peak'], 'no');
     expect(uhd['hwdec-codecs'], contains('av1'));
     // Cache follows bitrate: 80 Mbps needs ~430 MB for 45 s,
-    // above the iOS/Android fixed cap, bounded at 384 MB there
-    // and honoured on Windows.
+    // above the mobile cap, bounded at 256 MB there (1.1.59
+    // jetsam budget) and honoured on Windows.
     final remuxIos = mpvPlaybackProperties(isLive: false,
       platform: MpvPlatform.ios, width: 3840, height: 2160,
       bitrate: 80000000);
-    expect(remuxIos['demuxer-max-bytes'], '${384 * 1024 * 1024}');
+    expect(remuxIos['demuxer-max-bytes'], '${256 * 1024 * 1024}');
     final remuxWin = mpvPlaybackProperties(isLive: false,
       platform: MpvPlatform.windows, width: 3840, height: 2160,
       bitrate: 80000000);
@@ -65,7 +65,7 @@ void main() {
     // Low bitrate keeps the base cushion.
     expect(mpvPlaybackProperties(isLive: false,
         platform: MpvPlatform.ios, bitrate: 5000000)['demuxer-max-bytes'],
-        '${128 * 1024 * 1024}');
+        '${96 * 1024 * 1024}');
   });
 
   test('render texture caps to display size, preserving aspect', () {
@@ -92,7 +92,7 @@ void main() {
     expect(win, isNot(contains('hwdec')));
     final ios = mpvPlaybackProperties(isLive: false, platform: MpvPlatform.ios);
     expect(ios['scale'], 'bilinear');
-    expect(ios['demuxer-max-bytes'], '${128 * 1024 * 1024}');
+    expect(ios['demuxer-max-bytes'], '${96 * 1024 * 1024}');
     final live = mpvPlaybackProperties(isLive: true, platform: MpvPlatform.windows);
     expect(live['cache-pause'], 'no');
 

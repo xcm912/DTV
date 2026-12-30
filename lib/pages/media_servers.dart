@@ -408,6 +408,25 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
   late final _client = WebDavClient(widget.server);
   late Future<List<DavEntry>> _future = _client.list(widget.url);
 
+  // Search inside this folder (Jason 1.1.60): folders can hold
+  // hundreds of files. The list is one Depth:1 PROPFIND, so
+  // filtering the loaded entries searches the whole folder.
+  final _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _setQuery(String value) => setState(() => _query = value);
+
+  void _clearSearch() {
+    _searchController.clear();
+    _setQuery('');
+  }
+
   void _retry() => setState(() => _future = _client.list(widget.url));
 
   /// Relay URL for [entry]; direct URL + auth as fallback.
@@ -530,80 +549,167 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
 
   @override
   Widget build(BuildContext context) {
-    return SourcePageShell(
-      title: widget.title ?? widget.server.name,
-      palette: SourcePalette.webdav,
-      body: Column(
-        children: [
-          Expanded(
-            child: FutureBuilder<List<DavEntry>>(
-              future: _future,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return _ErrorRetry(
-                    message: _serverError(snapshot.error!),
-                    onRetry: _retry,
-                  );
-                }
-                final entries = snapshot.data ?? const [];
-                if (entries.isEmpty) {
-                  return const Center(child: Text('这个文件夹是空的'));
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: entries.length,
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    return ListenableBuilder(
-                      listenable: DavAudioPlayerController.instance,
-                      builder: (context, _) {
-                        final audio = DavAudioPlayerController.instance;
-                        final current = audio.isCurrentTrack(entry);
-                        return Card(
-                          child: ListTile(
-                            leading: Icon(
-                              current && audio.isPlaying
-                                  ? LucideIcons.pause
-                                  : _icon(entry),
-                            ),
-                            title: Text(
-                              entry.name,
-                              style: TextStyle(
-                                fontWeight: current
-                                    ? FontWeight.w700
-                                    : FontWeight.normal,
+    // Back clears an active search first, then leaves the folder.
+    return PopScope(
+      canPop: _query.trim().isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _clearSearch();
+      },
+      child: SourcePageShell(
+        title: widget.title ?? widget.server.name,
+        palette: SourcePalette.webdav,
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('webdav-folder-search'),
+                      controller: _searchController,
+                      // Never autofocus: on TV the remote must land
+                      // on a movable control, confirm opens editing.
+                      decoration: InputDecoration(
+                        hintText: '搜索本文件夹',
+                        prefixIcon: const Icon(LucideIcons.search),
+                        suffixIcon: _query.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(LucideIcons.x),
+                                tooltip: '清空搜索',
+                                onPressed: _clearSearch,
                               ),
-                            ),
-                            subtitle: !current && entry.size == null
-                                ? null
-                                : Text(
-                                    [
-                                      if (current)
-                                        audio.isPlaying ? '正在播放' : '已暂停',
-                                      if (entry.size != null)
-                                        _formatSize(entry.size!),
-                                    ].join(' · '),
-                                  ),
-                            trailing: entry.isDirectory
-                                ? const Icon(LucideIcons.chevronRight)
-                                : current
-                                ? const Icon(LucideIcons.check, size: 18)
-                                : null,
-                            onTap: () => _open(entry, entries),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                );
-              },
+                      ),
+                      onChanged: _setQuery,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  QrInputButton(
+                    title: '扫码搜索本文件夹',
+                    label: '扫码搜索',
+                    fields: [
+                      QrFormField(
+                        key: 'keyword',
+                        label: '搜索关键词',
+                        initialValue: _query,
+                      ),
+                    ],
+                    onValues: (values) {
+                      final keyword = values['keyword'] ?? '';
+                      _searchController.text = keyword;
+                      _setQuery(keyword);
+                    },
+                  ),
+                ],
+              ),
             ),
-          ),
-          const DavAudioPlayerBar(),
-        ],
+            Expanded(
+              child: FutureBuilder<List<DavEntry>>(
+                future: _future,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return _ErrorRetry(
+                      message: _serverError(snapshot.error!),
+                      onRetry: _retry,
+                    );
+                  }
+                  final entries = snapshot.data ?? const [];
+                  if (entries.isEmpty) {
+                    return const Center(child: Text('这个文件夹是空的'));
+                  }
+                  final visible = filterDavEntries(entries, _query);
+                  if (visible.isEmpty) {
+                    return Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('没有找到包含“${_query.trim()}”的文件'),
+                          const SizedBox(height: 12),
+                          OutlinedButton(
+                            onPressed: _clearSearch,
+                            child: const Text('清空搜索'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                        child: Text(
+                          _query.trim().isEmpty
+                              ? '共 ${entries.length} 项'
+                              : '找到 ${visible.length} 项（共 ${entries.length} 项）',
+                        ),
+                      ),
+                      Expanded(
+                        child: ListView.builder(
+                          padding: const EdgeInsets.all(16),
+                          itemCount: visible.length,
+                          itemBuilder: (context, index) {
+                            final entry = visible[index];
+                            return ListenableBuilder(
+                              listenable: DavAudioPlayerController.instance,
+                              builder: (context, _) {
+                                final audio = DavAudioPlayerController.instance;
+                                final current = audio.isCurrentTrack(entry);
+                                return Card(
+                                  child: ListTile(
+                                    leading: Icon(
+                                      current && audio.isPlaying
+                                          ? LucideIcons.pause
+                                          : _icon(entry),
+                                    ),
+                                    title: Text(
+                                      entry.name,
+                                      style: TextStyle(
+                                        fontWeight: current
+                                            ? FontWeight.w700
+                                            : FontWeight.normal,
+                                      ),
+                                    ),
+                                    subtitle: !current && entry.size == null
+                                        ? null
+                                        : Text(
+                                            [
+                                              if (current)
+                                                audio.isPlaying
+                                                    ? '正在播放'
+                                                    : '已暂停',
+                                              if (entry.size != null)
+                                                _formatSize(entry.size!),
+                                            ].join(' · '),
+                                          ),
+                                    trailing: entry.isDirectory
+                                        ? const Icon(LucideIcons.chevronRight)
+                                        : current
+                                        ? const Icon(
+                                            LucideIcons.check,
+                                            size: 18,
+                                          )
+                                        : null,
+                                    onTap: () => _open(entry, entries),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            const DavAudioPlayerBar(),
+          ],
+        ),
       ),
     );
   }

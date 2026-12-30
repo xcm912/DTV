@@ -25,6 +25,7 @@ import 'pages/media_servers.dart';
 import 'providers/settings_provider.dart';
 import 'providers/android_tv_provider.dart';
 import 'services/ad_block_service.dart';
+import 'services/crash_log.dart';
 import 'services/config_service.dart';
 import 'services/android_video_backend.dart';
 import 'services/ios_video_backend.dart';
@@ -39,6 +40,7 @@ import 'widgets/remote_action.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  CrashLog.install();
   await PlayerKernelStore.load();
   if (Platform.isIOS) IosVideoBackend.initialize();
   if (Platform.isAndroid) AndroidVideoBackend.initialize();
