@@ -547,6 +547,8 @@ class EmbyItem {
     this.indexNumber,
     this.parentIndexNumber,
     this.runTimeTicks,
+    this.seriesId,
+    this.seasonId,
   });
   final String id;
   final String name;
@@ -559,6 +561,11 @@ class EmbyItem {
   final int? indexNumber;
   final int? parentIndexNumber;
   final int? runTimeTicks;
+
+  /// Parent series/season ids (episodes/seasons), so a favorited
+  /// episode can reopen with its whole season as the queue.
+  final String? seriesId;
+  final String? seasonId;
 
   bool get isFolder => const {
     'CollectionFolder',
@@ -770,6 +777,8 @@ class EmbyClient {
         indexNumber: item['IndexNumber'] as int?,
         parentIndexNumber: item['ParentIndexNumber'] as int?,
         runTimeTicks: item['RunTimeTicks'] as int?,
+        seriesId: item['SeriesId'] as String?,
+        seasonId: item['SeasonId'] as String?,
       );
     }).toList();
   }
