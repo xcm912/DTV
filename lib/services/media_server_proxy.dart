@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:developer' as developer;
+import 'dart:typed_data';
+
+import 'crash_log.dart';
 import 'dart:math';
 
 /// Local relay for WebDAV playback (Jason 1.1.46, hardened 1.1.47).
@@ -70,13 +73,20 @@ class MediaServerProxy {
   static int segmentBytes = 2 * 1024 * 1024;
   static int segmentConcurrency = 8;
 
-  /// Completed-segment cache budget per session (1.1.57).
-  /// Players re-request the same windows constantly while
-  /// probing a large file (head, moov/tail, resume point,
-  /// then the same bytes again to actually play), and every
-  /// repeat used to go back upstream. 96 MiB holds the probe
-  /// windows plus ~10 s of 80 Mbps 4K around the playhead.
-  static int segmentCacheBytes = 96 * 1024 * 1024;
+  /// Completed-segment cache budget per session (1.1.57,
+  /// halved 1.1.59). Players re-request the same windows
+  /// constantly while probing a large file (head, moov/tail,
+  /// resume point, then the same bytes again to actually
+  /// play), and every repeat used to go back upstream.
+  /// 48 MiB holds the probe windows plus ~5 s of 80 Mbps 4K
+  /// around the playhead; the demuxer packet cache is the
+  /// real cushion, this cache must not compete with it for
+  /// the iOS jetsam budget. Stored as Uint8List: a growable
+  /// list of int costs 8 bytes per byte on 64-bit, so the old
+  /// 96 MiB budget silently held ~768 MiB of heap and 4K
+  /// playback crashed seconds in as the cache filled
+  /// (Jason, 1.1.58).
+  static int segmentCacheBytes = 48 * 1024 * 1024;
 
   /// Last moment upstream bytes actually flowed through any
   /// relay session, and a running byte count. The player
@@ -145,9 +155,15 @@ class MediaServerProxy {
         ? '无'
         : '${DateTime.now().difference(at).inSeconds}秒前';
     final mb = (bytesRelayed / 1048576).toStringAsFixed(1);
+    final cacheMb = (_sessions.values.fold<int>(
+              0,
+              (sum, session) => sum + session._segmentCacheUsed,
+            ) /
+            1048576)
+        .toStringAsFixed(0);
     return '打开${openElapsed?.inSeconds ?? '?'}秒 内核${kernel ?? '?'} '
         '中转请求$relayRequests次 已供${mb}MB 最后活动$ago '
-        '在途上游$_inFlightFetches';
+        '在途上游$_inFlightFetches 分段缓存${cacheMb}MB';
   }
 
   /// Last upstream diagnostic (host + status, never the signed
@@ -204,6 +220,13 @@ class MediaServerProxy {
     while (_sessions.length >= 16) {
       _sessions.remove(_sessions.keys.first)?.dispose();
     }
+    // Only the session about to play needs its segment cache;
+    // up to 15 idle sessions each holding a full cache is
+    // exactly the memory pile-up that jetsams 4K playback.
+    for (final session in _sessions.values) {
+      session._segmentCache.clear();
+      session._segmentCacheUsed = 0;
+    }
     lastDiagnostic = null;
     lastUpstreamShape = null;
     lastHlsVariant = null;
@@ -213,6 +236,10 @@ class MediaServerProxy {
     final token = base64UrlEncode(
       List.generate(24, (_) => _random.nextInt(256)),
     ).replaceAll('=', '');
+    CrashLog.record(
+      'relay open host=${upstream.host} knownLength=$knownLength '
+      'segmentCacheBudgetMB=${segmentCacheBytes ~/ 1048576}',
+    );
     _sessions[token] = _Session(
       token,
       upstream,
@@ -488,23 +515,23 @@ class _Session {
   /// [MediaServerProxy.segmentCacheBytes]. A repeat request
   /// for the same window (probe → play, retry, seek back)
   /// is served from memory instead of the drive.
-  final _segmentCache = <String, List<int>>{};
+  final _segmentCache = <String, Uint8List>{};
   int _segmentCacheUsed = 0;
 
   /// Segments currently downloading, by window: a second
   /// relay request needing the same window waits for the
   /// first download instead of opening a duplicate upstream
   /// connection for identical bytes.
-  final _segmentInflight = <String, Completer<List<int>?>>{};
+  final _segmentInflight = <String, Completer<Uint8List?>>{};
 
-  List<int>? _cachedSegment(String key) {
+  Uint8List? _cachedSegment(String key) {
     final bytes = _segmentCache.remove(key);
     if (bytes == null) return null;
     _segmentCache[key] = bytes; // refresh LRU position
     return bytes;
   }
 
-  void _storeSegment(String key, List<int> bytes) {
+  void _storeSegment(String key, Uint8List bytes) {
     if (bytes.length > MediaServerProxy.segmentCacheBytes) return;
     final replaced = _segmentCache.remove(key);
     if (replaced != null) _segmentCacheUsed -= replaced.length;
@@ -1996,8 +2023,10 @@ class _SegmentFeed {
   String get _key => '$start-$end';
 
   /// Bytes collected for the segment cache; only kept when
-  /// the window fits the cache budget.
-  final _collected = <int>[];
+  /// the window fits the cache budget. BytesBuilder keeps
+  /// the chunks as-is and materialises one Uint8List — a
+  /// growable List of int here cost 8x the segment size.
+  final _collected = BytesBuilder(copy: false);
   bool get _collectable =>
       end - start + 1 <= MediaServerProxy.segmentCacheBytes;
 
@@ -2034,7 +2063,7 @@ class _SegmentFeed {
 
   void _push(List<int> chunk) {
     _queue.add(chunk);
-    if (_collectable) _collected.addAll(chunk);
+    if (_collectable) _collected.add(chunk);
     _notify();
   }
 
@@ -2056,7 +2085,7 @@ class _SegmentFeed {
     // 139 links expire/refuse often enough to earn one extra.
     final attempts = _session._is139 ? 3 : 2;
     var failures = 0;
-    Completer<List<int>?>? inflight;
+    Completer<Uint8List?>? inflight;
     try {
       // Cache / in-flight sharing first (1.1.57): a window
       // already downloaded, or downloading for another relay
@@ -2072,7 +2101,7 @@ class _SegmentFeed {
         }
         final shared = _session._segmentInflight[_key];
         if (shared != null) {
-          List<int>? bytes;
+          Uint8List? bytes;
           while (!shared.isCompleted) {
             await Future.any([
               shared.future,
@@ -2090,7 +2119,7 @@ class _SegmentFeed {
           // The other download failed; fetch it ourselves.
         }
       }
-      inflight = Completer<List<int>?>();
+      inflight = Completer<Uint8List?>();
       _session._segmentInflight[_key] = inflight;
       if (!_slotHeld) {
         _slotHeld = await _session._acquireSlot(highPriority, () => _cancelled);
@@ -2187,9 +2216,9 @@ class _SegmentFeed {
     } finally {
       // Publish to the cache / waiting feeds only a complete
       // window; a partial one must never be served as whole.
-      List<int>? complete;
+      Uint8List? complete;
       if (arrivedInFull && _collectable && _collected.length == received) {
-        complete = List<int>.of(_collected);
+        complete = _collected.toBytes();
         _session._storeSegment(_key, complete);
       }
       if (inflight != null) {
