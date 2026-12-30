@@ -60,42 +60,49 @@ extension _TvDetailLayout on _VideoDetailPageState {
       widget.subject.description ??
       '';
 
-  // ---- favorite (existing config storage, first UI for it) ----------
+  // ---- favorite (unified home favorites store, Jason 1.1.63) ----
+  // Aggregated VOD favorites key by title (same as play history
+  // and pre-1.1.63 entries), so old favorites keep matching.
+
+  Favorite _detailFavorite() => Favorite(
+    title: widget.subject.title,
+    sourceName: _currentSource?.sourceName ?? '采集源',
+    cover: widget.subject.cover,
+    year: widget.subject.year ?? '',
+    totalEpisodes: _selectedLine?.urls.length ?? 0,
+    saveTime: 0,
+    searchTitle: widget.subject.title,
+    kind: 'vod',
+    payload: {
+      if (widget.subject.id.isNotEmpty) 'doubanId': widget.subject.id,
+      if ((widget.subject.description ?? '').isNotEmpty)
+        'description': widget.subject.description!,
+    },
+  );
 
   Future<void> _loadTvFavorite() async {
     try {
       final favorites = await ref.read(configServiceProvider).getFavorites();
       if (!mounted) return;
-      final found = favorites.any((f) => f.searchTitle == widget.subject.title);
+      final identity = _detailFavorite().identity;
+      final found = favorites.any((f) => f.identity == identity);
       if (found != _isFavorite) _refresh(() => _isFavorite = found);
     } catch (_) {}
   }
 
   Future<void> _toggleTvFavorite() async {
-    final config = ref.read(configServiceProvider);
     try {
-      final favorites = await config.getFavorites();
-      final existing = favorites
-          .where((f) => f.searchTitle == widget.subject.title)
-          .toList();
-      if (existing.isNotEmpty) {
-        favorites.removeWhere((f) => f.searchTitle == widget.subject.title);
-      } else {
-        favorites.insert(
-          0,
-          Favorite(
-            title: widget.subject.title,
-            sourceName: _currentSource?.sourceName ?? '',
-            cover: widget.subject.cover,
-            year: widget.subject.year ?? '',
-            totalEpisodes: _selectedLine?.urls.length ?? 0,
-            saveTime: DateTime.now().millisecondsSinceEpoch ~/ 1000,
-            searchTitle: widget.subject.title,
-          ),
-        );
-      }
-      await config.saveFavorites(favorites);
-      if (mounted) _refresh(() => _isFavorite = existing.isEmpty);
+      final added = await ref
+          .read(favoritesProvider.notifier)
+          .toggle(_detailFavorite());
+      if (!mounted) return;
+      _refresh(() => _isFavorite = added);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(added ? '已收藏到首页' : '已取消收藏'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
     } catch (_) {}
   }
 

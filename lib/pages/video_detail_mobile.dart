@@ -284,7 +284,13 @@ extension _MobileDetail on _VideoDetailPageState {
   }
 
   Widget _buildMobileActionRow(ThemeData theme) {
-    Widget action(IconData icon, String label, VoidCallback onTap, {Key? key}) {
+    Widget action(
+      IconData icon,
+      String label,
+      VoidCallback onTap, {
+      Key? key,
+      Color? iconColor,
+    }) {
       return Expanded(
         child: InkWell(
           key: key,
@@ -294,7 +300,7 @@ extension _MobileDetail on _VideoDetailPageState {
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Column(
               children: [
-                Icon(icon, color: Colors.white, size: 24),
+                Icon(icon, color: iconColor ?? Colors.white, size: 24),
                 const SizedBox(height: 4),
                 Text(
                   label,
@@ -315,10 +321,11 @@ extension _MobileDetail on _VideoDetailPageState {
           GoRouter.of(context).go('/search');
         }),
         action(
-          _isFavorite ? LucideIcons.heart : LucideIcons.heart,
+          _isFavorite ? Icons.favorite : LucideIcons.heart,
           _isFavorite ? '已收藏' : '收藏',
           () => unawaited(_toggleTvFavorite()),
           key: const ValueKey('mobile-detail-favorite'),
+          iconColor: _isFavorite ? Colors.redAccent : null,
         ),
         action(LucideIcons.moreHorizontal, '更多', _showMobileMoreSheet),
       ],

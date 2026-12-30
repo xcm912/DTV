@@ -13,7 +13,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xml/xml.dart';
 
+import '../models/site.dart';
 import '../providers/android_tv_provider.dart';
+import '../providers/favorites_provider.dart';
 import '../providers/settings_provider.dart';
 import '../services/hiker_http.dart';
 import '../services/iduanju_service.dart';
@@ -258,7 +260,7 @@ class _IduanJuSourcesPageState extends ConsumerState<IduanJuSourcesPage> {
           if (shown.isEmpty) const ListTile(title: Text('没有匹配的已安装插件')),
           for (final item in shown)
             Card(child: ListTile(
-              onTap: item.enabled ? () => _run(() => _open(context, _PluginPage(plugin: item))) : null,
+              onTap: item.enabled ? () => _run(() => _open(context, IduanJuPluginPage(plugin: item))) : null,
               leading: const Icon(Icons.extension_outlined),
               title: Text(item.name),
               subtitle: Text('${_types[item.type]} · ${item.version}'),
@@ -279,7 +281,7 @@ class _IduanJuSourcesPageState extends ConsumerState<IduanJuSourcesPage> {
               for (final plugin in shown.where((item) => item.enabled && item.id == favorite['plugin']))
                 Card(child: ListTile(leading: const Icon(Icons.bookmark_outline),
                   title: Text(idjText(favorite['title'])), subtitle: Text(plugin.name),
-                  onTap: () => _run(() => _open(context, _PluginPage(plugin: plugin,
+                  onTap: () => _run(() => _open(context, IduanJuPluginPage(plugin: plugin,
                     detailId: idjText(favorite['id']), detailTitle: idjText(favorite['title'])))))),
           ],
           Text('我的订阅', style: Theme.of(context).textTheme.titleLarge),
@@ -410,17 +412,17 @@ class _SubscriptionPageState extends ConsumerState<_SubscriptionPage> {
 
 typedef _CatalogRequest = ({String action, String id, int page, String? cursor});
 
-class _PluginPage extends ConsumerStatefulWidget {
-  const _PluginPage({required this.plugin, this.detailId, this.detailTitle, this.musicGroup});
+class IduanJuPluginPage extends ConsumerStatefulWidget {
+  const IduanJuPluginPage({super.key, required this.plugin, this.detailId, this.detailTitle, this.musicGroup});
   final IduanJuPlugin plugin;
   final String? detailId;
   final String? detailTitle;
   final IduanJuObject? musicGroup;
   @override
-  ConsumerState<_PluginPage> createState() => _PluginPageState();
+  ConsumerState<IduanJuPluginPage> createState() => _IduanJuPluginPageState();
 }
 
-class _PluginPageState extends ConsumerState<_PluginPage> {
+class _IduanJuPluginPageState extends ConsumerState<IduanJuPluginPage> {
   List<IduanJuObject> _items = [], _categories = [];
   IduanJuObject _result = {};
   String _keyword = '', _category = '';
@@ -655,6 +657,27 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
     }
     await prefs.setString('iduanju_favorites_v1', jsonEncode(favorites));
     await prefs.setBool(_favoriteKey, value);
+    // Mirror into the unified home favorites (Jason 1.1.63).
+    final name = title.isEmpty ? widget.detailTitle ?? id : title;
+    await ref
+        .read(favoritesProvider.notifier)
+        .setFavorite(
+          Favorite(
+            title: name,
+            sourceName: _plugin.name,
+            cover: idjText(
+              _result['pic'] ?? _result['cover'] ?? _result['poster'],
+            ),
+            year: '',
+            totalEpisodes: 0,
+            saveTime: 0,
+            searchTitle: name,
+            kind: 'iduanju',
+            sourceId: _plugin.id,
+            itemId: id,
+          ),
+          value,
+        );
     if (mounted) setState(() => _favorite = value);
   }
 
@@ -843,7 +866,7 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
 
   void _select(IduanJuObject item) {
     final id = idjText(item['id']);
-    if (id.isNotEmpty) _open(context, _PluginPage(plugin:_plugin, detailId:id, detailTitle:idjText(item['title'])));
+    if (id.isNotEmpty) _open(context, IduanJuPluginPage(plugin:_plugin, detailId:id, detailTitle:idjText(item['title'])));
   }
 
   Widget _musicResults() {
@@ -861,7 +884,7 @@ class _PluginPageState extends ConsumerState<_PluginPage> {
         subtitle: subtitle.isEmpty ? null : Text(subtitle),
         trailing: Icon(groups ? Icons.chevron_right : Icons.play_arrow_outlined),
         onTap: _busy || id.isEmpty ? null : groups
-          ? () => _open(context, _PluginPage(plugin: _plugin, detailId: id,
+          ? () => _open(context, IduanJuPluginPage(plugin: _plugin, detailId: id,
               detailTitle: label, musicGroup: row))
           : () => _play(const {}, rows, index),
       );

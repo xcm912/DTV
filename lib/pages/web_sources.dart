@@ -14,7 +14,9 @@ import 'package:webview_windows/webview_windows.dart' as desktop;
 import '../services/hiker_http.dart';
 import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
+import '../models/site.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/favorite_button.dart';
 import '../widgets/qr_input_panel.dart';
 import '../widgets/tv_file_import.dart';
 import '../services/qr_input_service.dart';
@@ -191,7 +193,7 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
   });
 
   void _open(WebSource source) {
-    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => _WebSourceView(source, _service)));
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => WebSourceViewPage(source, _service)));
   }
 
   @override
@@ -270,16 +272,16 @@ class _WebSourcesPageState extends ConsumerState<WebSourcesPage> {
   );
 }
 
-class _WebSourceView extends StatefulWidget {
-  const _WebSourceView(this.source, this.service);
+class WebSourceViewPage extends StatefulWidget {
+  const WebSourceViewPage(this.source, this.service, {super.key});
   final WebSource source;
   final WebSourceService service;
 
   @override
-  State<_WebSourceView> createState() => _WebSourceViewState();
+  State<WebSourceViewPage> createState() => _WebSourceViewPageState();
 }
 
-class _WebSourceViewState extends State<_WebSourceView> {
+class _WebSourceViewPageState extends State<WebSourceViewPage> {
   late final String _token;
   mobile.WebViewController? _mobile;
   desktop.WebviewController? _desktop;
@@ -453,7 +455,25 @@ class _WebSourceViewState extends State<_WebSourceView> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.source.title)),
+    appBar: AppBar(
+      title: Text(widget.source.title),
+      actions: [
+        FavoriteButton(
+          favorite: Favorite(
+            title: widget.source.title,
+            sourceName: '网页源',
+            cover: '',
+            year: '',
+            totalEpisodes: 0,
+            saveTime: 0,
+            searchTitle: widget.source.title,
+            kind: 'web',
+            sourceId: widget.source.id,
+            itemId: widget.source.id,
+          ),
+        ),
+      ],
+    ),
     body: _view ?? Center(child: _error == null ? const CircularProgressIndicator() : Text(_error!)),
   );
 }
