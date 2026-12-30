@@ -47,6 +47,39 @@ void main() {
     expect(mpvPlaybackProperties(isLive: false, desktop: true, width: 1920, height: 1080, fps: 60)['scale'],
         'spline36');
     expect(uhd['scale'], 'bilinear');
+    expect(uhd['framedrop'], 'decoder+vo');
+    expect(uhd['hdr-compute-peak'], 'no');
+    expect(uhd['hwdec-codecs'], contains('av1'));
+    // Cache follows bitrate: 80 Mbps needs ~430 MB for 45 s,
+    // above the iOS/Android fixed cap, bounded at 384 MB there
+    // and honoured on Windows.
+    final remuxIos = mpvPlaybackProperties(isLive: false,
+      platform: MpvPlatform.ios, width: 3840, height: 2160,
+      bitrate: 80000000);
+    expect(remuxIos['demuxer-max-bytes'], '${384 * 1024 * 1024}');
+    final remuxWin = mpvPlaybackProperties(isLive: false,
+      platform: MpvPlatform.windows, width: 3840, height: 2160,
+      bitrate: 80000000);
+    expect(int.parse(remuxWin['demuxer-max-bytes']!),
+        greaterThan(384 * 1024 * 1024));
+    // Low bitrate keeps the base cushion.
+    expect(mpvPlaybackProperties(isLive: false,
+        platform: MpvPlatform.ios, bitrate: 5000000)['demuxer-max-bytes'],
+        '${128 * 1024 * 1024}');
+  });
+
+  test('render texture caps to display size, preserving aspect', () {
+    expect(cappedRenderSize(sourceWidth: 3840, sourceHeight: 2160,
+        displayWidth: 1920, displayHeight: 1080),
+        (width: 1920, height: 1080));
+    expect(cappedRenderSize(sourceWidth: 3840, sourceHeight: 1600,
+        displayWidth: 1920, displayHeight: 1080),
+        (width: 1920, height: 800));
+    // Source already fits: no cap, no quality loss.
+    expect(cappedRenderSize(sourceWidth: 1920, sourceHeight: 1080,
+        displayWidth: 3840, displayHeight: 2160), isNull);
+    expect(cappedRenderSize(sourceWidth: 0, sourceHeight: 0,
+        displayWidth: 1920, displayHeight: 1080), isNull);
   });
 
   test('windows and ios tuning carries mpv quality options, other platforms gated', () async {

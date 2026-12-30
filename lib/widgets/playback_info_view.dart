@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import '../services/iduanju_device.dart';
@@ -65,6 +66,18 @@ class _PlaybackInfoViewState extends State<PlaybackInfoView> {
     final details = {..._info.details};
     if (size.width > 0 && size.height > 0 && details['分辨率'] == '暂不可用') {
       details['分辨率'] = '${size.width.round()} × ${size.height.round()}';
+    }
+    // Non-MPV kernels (Android ExoPlayer, iOS system) expose no
+    // mpv properties; say so plainly instead of a panel of
+    // 暂不可用. Both decode in hardware by construction.
+    if (_info.values.isEmpty) {
+      details['解码方式'] = switch (defaultTargetPlatform) {
+        TargetPlatform.android => '硬件解码 · ExoPlayer（系统解码器）',
+        TargetPlatform.iOS => '硬件解码 · 系统播放器（VideoToolbox）',
+        _ => details['解码方式'] ?? '暂不可用',
+      };
+      details['卡顿判断'] =
+          '此内核不提供缓冲/丢帧数据；4K 卡顿多为网盘供数或设备硬解上限，可切 MPV 内核看详细统计';
     }
     return ListView(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8), children: [
       for (final entry in details.entries)

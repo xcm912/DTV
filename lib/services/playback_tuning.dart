@@ -48,19 +48,47 @@ Map<String, String> mpvPlaybackProperties({
   int width = 0,
   int height = 0,
   double fps = 0,
+  double bitrate = 0,
   bool desktop = false,
   MpvPlatform platform = MpvPlatform.other,
 }) {
   final isWindows = platform == MpvPlatform.windows || desktop;
   final uhd = width >= 3800 || height >= 2100;
   final uhdHighFps = isWindows && !isLive && uhd && fps >= 50;
+  // Forward packet cache sized by bitrate, not just resolution:
+  // 45 s of cushion at the stream's own rate (an 80 Mbps 4K
+  // remux needs ~450 MB; the old fixed 768 MB was fine on
+  // Windows but the 256 MB iOS/Android cap held only ~25 s and
+  // any drive hiccup longer than that stalled playback).
+  // Bounded so a small device never tries to cache a whole film.
+  final baseForwardMb = isWindows ? (uhd ? 768 : 256) : (uhd ? 256 : 128);
+  final capForwardMb = isWindows ? 1024 : 384;
+  final bitrateForwardMb = bitrate > 0 ? (bitrate / 8 * 45 / 1048576).ceil() : 0;
+  final forwardMb = bitrateForwardMb > baseForwardMb
+      ? (bitrateForwardMb > capForwardMb ? capForwardMb : bitrateForwardMb)
+      : baseForwardMb;
   return {
     // Audio-master sync is the stable choice for 23.976 sources on 60 Hz
     // panels; interpolation costs more GPU than the judder it removes.
     'video-sync': 'audio',
     'interpolation': 'no',
-    // Keep decoder reference frames intact; drop only frames too late to present.
-    'framedrop': 'vo',
+    // UHD: also drop at the decoder. With framedrop=vo only, a
+    // decoder that falls behind (4K HEVC software fallback, or
+    // hwdec copy-back saturation) queues every late frame and
+    // never catches up — the classic 4K judder-then-stall.
+    // Smaller sources keep reference frames intact.
+    'framedrop': uhd && !isLive ? 'decoder+vo' : 'vo',
+    // Never let hwdec refuse a codec the hardware can do:
+    // AV1/HEVC 10-bit fall back to software silently when the
+    // codec is missing from this list on some libmpv builds.
+    'hwdec-codecs': 'h264,hevc,vp8,vp9,av1,mpeg2video,mpeg4,mjpeg',
+    if (uhd && !isLive) ...{
+      // Per-frame HDR peak detection is a full-frame GPU pass
+      // every frame; on integrated graphics it alone can eat
+      // the 4K frame budget. Static metadata tone mapping is
+      // visually near-identical for film content.
+      'hdr-compute-peak': 'no',
+    },
     'hr-seek': 'yes',
     'hr-seek-framedrop': 'yes',
     // Software-decode fallback threading (Hi10P / unsupported profiles);
@@ -113,10 +141,8 @@ Map<String, String> mpvPlaybackProperties({
     if (!isLive) ...{
       // Forward/back packet cache: the main defence against network-source
       // stalls and seek-back reloads. Desktop gets the larger budget.
-      'demuxer-max-bytes':
-          '${(isWindows ? (uhd ? 768 : 256) : (uhd ? 256 : 128)) * 1024 * 1024}',
-      'demuxer-max-back-bytes':
-          '${(isWindows ? (uhd ? 192 : 64) : 32) * 1024 * 1024}',
+      'demuxer-max-bytes': '${forwardMb * 1024 * 1024}',
+      'demuxer-max-back-bytes': '${(forwardMb ~/ 4) * 1024 * 1024}',
       'cache': 'yes',
       'cache-pause': 'yes',
       // Wait for a fuller cushion before resuming a stalled 4K
@@ -148,6 +174,7 @@ Future<void> applyMpvPlaybackProperties(
   int width = 0,
   int height = 0,
   double fps = 0,
+  double bitrate = 0,
   bool desktop = false,
   MpvPlatform? platform,
 }) async {
@@ -196,12 +223,25 @@ Future<void> tuneMpvPlayback(Player player, {required bool isLive}) async {
             0;
       } catch (_) {}
     }
+    var bitrate = (track?.bitrate ?? 0).toDouble();
+    if (bitrate <= 0) {
+      try {
+        bitrate =
+            double.tryParse(
+              await native
+                  .getProperty('packet-video-bitrate')
+                  .timeout(const Duration(milliseconds: 300)),
+            ) ??
+            0;
+      } catch (_) {}
+    }
     await applyMpvPlaybackProperties(
       native.setProperty,
       isLive: isLive,
       width: state.videoParams.w ?? state.width ?? track?.w ?? 0,
       height: state.videoParams.h ?? state.height ?? track?.h ?? 0,
       fps: fps,
+      bitrate: bitrate,
       desktop: platform == MpvPlatform.windows,
       platform: platform,
     );
@@ -218,4 +258,35 @@ Future<void> tuneIosSystemPlayback(int playerId) async {
   } catch (error) {
     debugPrint('System playback tuning unavailable: $error');
   }
+}
+
+/// Render-texture size capped to the physical display size,
+/// preserving aspect. media_kit creates the texture at source
+/// resolution: a 4K stream in a 1080p window still renders,
+/// copies and composites 3840x2160 every frame through the
+/// Flutter texture, which on integrated graphics is a frame
+/// budget by itself. Capping to what the screen can show loses
+/// nothing visible. Returns null when no cap is needed.
+({int width, int height})? cappedRenderSize({
+  required int sourceWidth,
+  required int sourceHeight,
+  required int displayWidth,
+  required int displayHeight,
+}) {
+  if (sourceWidth <= 0 || sourceHeight <= 0 ||
+      displayWidth <= 0 || displayHeight <= 0) {
+    return null;
+  }
+  if (sourceWidth <= displayWidth && sourceHeight <= displayHeight) {
+    return null;
+  }
+  final scale = (displayWidth / sourceWidth) < (displayHeight / sourceHeight)
+      ? displayWidth / sourceWidth
+      : displayHeight / sourceHeight;
+  // Even dimensions: several hwdec/VO paths reject odd sizes.
+  int even(double v) => (v.round() ~/ 2) * 2;
+  final w = even(sourceWidth * scale);
+  final h = even(sourceHeight * scale);
+  if (w < 2 || h < 2) return null;
+  return (width: w, height: h);
 }

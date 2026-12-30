@@ -4,6 +4,7 @@ import 'package:media_kit/media_kit.dart';
 // ignore: implementation_imports
 import 'package:video_player_media_kit/src/media_kit_video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+import 'playback_tuning.dart';
 import 'windows_video_backend.dart' show mediaKitPlayer, mediaKitStretchView;
 
 /// Keeps AVFoundation as the iOS default and routes compatibility requests to
@@ -77,6 +78,21 @@ class IosVideoBackend extends VideoPlayerPlatform {
       ),
     ));
     if (player == null) return null;
+    // Same creation-time VOD cache set Windows/Android apply:
+    // iOS compatibility playback previously ran on mpv defaults
+    // (32 MB demuxer) until the widget retuned after initialize,
+    // so the first 4K buffering — the part that decides whether
+    // playback starts smooth — had almost no cushion.
+    final mpv = backend is MediaKitVideoPlayer
+        ? mediaKitPlayer(backend, player)?.platform
+        : null;
+    if (mpv is NativePlayer) {
+      await applyMpvPlaybackProperties(
+        mpv.setProperty,
+        isLive: false,
+        platform: MpvPlatform.ios,
+      );
+    }
     final id = _nextCompatibilityId--;
     _compatibilityIds[id] = player;
     return id;

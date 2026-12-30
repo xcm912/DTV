@@ -649,6 +649,62 @@ void main() {
       expect(maxInFlight, greaterThan(1));
     });
 
+    // 1.1.55: segments reuse the resolved CDN link and shared
+    // connections instead of re-resolving through the WebDAV
+    // server per segment — at 512 KiB segments that setup cost
+    // capped relay throughput below 4K bitrates.
+    test('segments reuse resolved CDN link, dav hit once', () async {
+      final payload = List.generate(200000, (i) => i % 251);
+      var davHits = 0;
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader)!;
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+        final start = int.parse(m.group(1)!);
+        final end = int.parse(m.group(2)!);
+        request.response.statusCode = 206;
+        request.response.headers.set(
+          'content-range',
+          'bytes $start-$end/${payload.length}',
+        );
+        request.response.contentLength = end - start + 1;
+        request.response.add(payload.sublist(start, end + 1));
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final dav = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dav.listen((request) async {
+        davHits++;
+        request.response.statusCode = 302;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://127.0.0.1:${cdn.port}/signed/movie.mkv?sign=abc',
+        );
+        await request.response.close();
+      });
+      addTearDown(() => dav.close(force: true));
+      final oldSegment = MediaServerProxy.segmentBytes;
+      MediaServerProxy.segmentBytes = 4096;
+      addTearDown(() => MediaServerProxy.segmentBytes = oldSegment);
+      final proxyUrl = await MediaServerProxy.open(
+        Uri.parse('http://127.0.0.1:${dav.port}/dav/movie.mkv'),
+        const {'authorization': 'Basic abc'},
+        knownLength: payload.length,
+      );
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(proxyUrl);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final response = await request.close();
+      final bytes = await response.fold<List<int>>(
+        [],
+        (all, chunk) => all..addAll(chunk),
+      );
+      expect(bytes, payload);
+      // ~50 segments, one WebDAV resolution.
+      expect(davHits, 1);
+    });
+
     // 139 variant: 200 + partial Content-Length and NO
     // Content-Range at all. Without the known listing size the
     // first segment masquerades as the whole file (1.1.49).

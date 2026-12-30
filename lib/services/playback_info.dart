@@ -30,8 +30,19 @@ class PlaybackInfo {
       if (height != null && height > 0) '${height.round()}P',
       if (fps != null && fps > 0) '${fps.toStringAsFixed(fps % 1 < .005 ? 0 : 2)}FPS',
       if (bitrate != null && bitrate > 0) '${(bitrate / 1000000).toStringAsFixed(1)}Mbps',
+      // Buffer cushion is the fastest tell for 4K stutter:
+      // near zero = supply starved, healthy + drops = decode.
+      if (_number('demuxer-cache-duration') case final double cache
+          when cache > 0)
+        '缓冲${cache < 10 ? cache.toStringAsFixed(1) : cache.toStringAsFixed(0)}s',
+      if (_dropTotal > 0) '丢帧$_dropTotal',
     ].join('  ');
   }
+
+  int get _dropTotal =>
+      ((_number('decoder-frame-drop-count') ?? 0) +
+              (_number('frame-drop-count') ?? 0))
+          .round();
 
   Map<String, String> get details => {
     '解码方式': switch (values['hwdec-current']) {
@@ -51,8 +62,41 @@ class PlaybackInfo {
     },
     '解码丢帧': _number('decoder-frame-drop-count')?.round().toString() ?? '暂不可用',
     '渲染丢帧': _number('frame-drop-count')?.round().toString() ?? '暂不可用',
+    '缓冲时长': switch (_number('demuxer-cache-duration')) {
+      final double cache when cache > 0 => '${cache.toStringAsFixed(1)} 秒',
+      _ => '暂不可用',
+    },
+    '音画同步偏差': switch (double.tryParse(values['avsync'] ?? '')) {
+      final double sync when sync.isFinite =>
+        '${(sync * 1000).toStringAsFixed(0)} ms',
+      _ => '暂不可用',
+    },
+    '像素格式': _text('video-params/pixelformat') ?? '暂不可用',
     '色彩': [_text('video-params/primaries'), _text('video-params/gamma')].nonNulls.join(' / '),
+    '卡顿判断': _verdict,
   };
+
+  /// Plain-language read of the numbers above, so a screenshot
+  /// of this panel says where 4K stutter lives: supply
+  /// (buffer near zero), decode (decoder drops, software), or
+  /// render (VO drops with a healthy buffer).
+  String get _verdict {
+    final cache = _number('demuxer-cache-duration');
+    final decoderDrops = _number('decoder-frame-drop-count') ?? 0;
+    final renderDrops = _number('frame-drop-count') ?? 0;
+    if (cache == null && decoderDrops == 0 && renderDrops == 0) {
+      return '暂不可用';
+    }
+    if (cache != null && cache < 2) return '供数不足（缓冲见底：网盘限速或网络慢）';
+    if (values['hwdec-current'] == 'no' && decoderDrops > 0) {
+      return '软件解码跟不上（硬解未启用或编码不支持）';
+    }
+    if (decoderDrops > renderDrops && decoderDrops > 0) {
+      return '解码跟不上（解码丢帧为主）';
+    }
+    if (renderDrops > 0) return '渲染跟不上（缓冲健康但渲染丢帧）';
+    return '当前流畅（缓冲健康、无丢帧）';
+  }
 
   String _positive(String key, String suffix) {
     final value = _number(key);
@@ -65,6 +109,7 @@ Future<PlaybackInfo> readPlaybackInfo(Future<String> Function(String) getPropert
     'hwdec-current', 'video-format', 'video-codec', 'width', 'height',
     'container-fps', 'estimated-vf-fps', 'packet-video-bitrate', 'video-bitrate',
     'decoder-frame-drop-count', 'frame-drop-count',
+    'demuxer-cache-duration', 'avsync', 'video-params/pixelformat',
     'video-params/primaries', 'video-params/gamma',
   ];
   final values = <String, String>{};

@@ -50,14 +50,19 @@ class MediaServerProxy {
   /// Segment size / concurrency for parallel upstream reads.
   /// Public so tests can shrink the segment to exercise the path
   /// with a small payload.
-  // 512 KiB segments (1.1.51, was 2 MiB): Jason's a139 diagnostic
-  // showed a standard 206 for a 2 MiB segment at offset 216 MB
-  // yet the player timed out — the whole segment was buffered
-  // before the player saw a byte, and on a slow drive link that
-  // head-of-line wait exceeds the player's startup timeout.
-  // Segments now stream chunk by chunk (see _SegmentFeed) and
-  // are smaller, so a slow segment feeds the player as it lands.
-  static int segmentBytes = 512 * 1024;
+  // 4 MiB segments (1.1.55). 1.1.51 shrank segments to
+  // 512 KiB because a whole segment was buffered before the
+  // player saw a byte; segments stream chunk by chunk now, so
+  // size no longer delays the first byte — but 512 KiB meant a
+  // 4K stream at 80 Mbps needed ~20 segment round trips a
+  // second, each re-resolving the signed link through the
+  // WebDAV server (an AList API call + redirect + fresh TLS)
+  // on a brand-new HttpClient. That setup cost, not the drive,
+  // capped relay throughput below 4K bitrates. Segments are
+  // large again, the signed link is cached per session, and
+  // one HttpClient is shared so connections are reused.
+  // 139 keeps its gentle 512 KiB single-connection policy.
+  static int segmentBytes = 4 * 1024 * 1024;
   static int segmentConcurrency = 6;
 
   /// Last upstream diagnostic (host + status, never the signed
@@ -92,11 +97,14 @@ class MediaServerProxy {
     int? knownLength,
   }) async {
     final server = await (_server ??= _start());
-    _sessions.removeWhere(
-      (_, s) => DateTime.now().difference(s.used) > const Duration(hours: 2),
-    );
+    _sessions.removeWhere((_, s) {
+      final stale =
+          DateTime.now().difference(s.used) > const Duration(hours: 2);
+      if (stale) s.dispose();
+      return stale;
+    });
     while (_sessions.length >= 16) {
-      _sessions.remove(_sessions.keys.first);
+      _sessions.remove(_sessions.keys.first)?.dispose();
     }
     lastDiagnostic = null;
     lastUpstreamShape = null;
@@ -336,6 +344,32 @@ class _Session {
   int get _segmentSize => _is139
       ? min(MediaServerProxy.segmentBytes, 512 * 1024)
       : MediaServerProxy.segmentBytes;
+
+  /// One HttpClient per session, shared by every segment and
+  /// sub-resource fetch so TCP/TLS connections to the drive CDN
+  /// are reused (keep-alive) instead of rebuilt per segment.
+  HttpClient? _httpClient;
+  HttpClient get _client => _httpClient ??= HttpClient()
+    ..connectionTimeout = const Duration(seconds: 15)
+    ..idleTimeout = const Duration(seconds: 30)
+    ..maxConnectionsPerHost = 12
+    // Never let Dart negotiate gzip: a decompressed body no
+    // longer matches the upstream Content-Length we relay, and
+    // video bytes do not compress anyway.
+    ..autoUncompress = false;
+
+  void dispose() {
+    _httpClient?.close(force: true);
+    _httpClient = null;
+  }
+
+  /// Final CDN URI after the WebDAV redirect, cached so segment
+  /// fetches go straight to the drive instead of re-resolving
+  /// through AList (API call + 302) twenty times a second at 4K
+  /// bitrates. Cleared whenever the drive refuses (expired
+  /// signature / strategy change), so the next fetch re-resolves
+  /// a fresh signed link exactly as before.
+  Uri? _resolvedUri;
   int get _concurrency => _is139 ? 1 : MediaServerProxy.segmentConcurrency;
 
   static bool _is139Host(String host) {
@@ -387,6 +421,7 @@ class _Session {
       return false;
     }
     _strategy++;
+    _resolvedUri = null;
     return true;
   }
 
@@ -1263,18 +1298,37 @@ class _Session {
   /// only sent while the host is still the WebDAV host; cookies
   /// are kept per host across hops.
   Future<_FetchResult> _fetch(String? range, {Uri? target}) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15)
-      ..idleTimeout = const Duration(seconds: 30)
-      // Never let Dart negotiate gzip: a decompressed body no
-      // longer matches the upstream Content-Length we relay, and
-      // video bytes do not compress anyway.
-      ..autoUncompress = false;
+    // Start from the cached CDN link when we have one; if the
+    // drive refuses it (expired signature), clear it and retry
+    // once from the WebDAV URL for a fresh signed link.
+    var startUri = target ?? _resolvedUri ?? upstream;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final usedResolved = target == null && startUri != upstream;
+      final result = await _fetchFrom(startUri, range, target: target);
+      if (usedResolved && result.response.statusCode >= 400) {
+        _resolvedUri = null;
+        result.client.close(force: true);
+        startUri = upstream;
+        continue;
+      }
+      return result;
+    }
+    throw const HttpException('上游重定向失败');
+  }
+
+  Future<_FetchResult> _fetchFrom(
+    Uri startUri,
+    String? range, {
+    Uri? target,
+  }) async {
+    final client = _client;
+    HttpClientRequest? lastRequest;
     try {
-      var uri = target ?? upstream;
+      var uri = startUri;
       final cookies = <String, List<Cookie>>{};
       for (var hop = 0; hop <= 10; hop++) {
         final request = await client.getUrl(uri);
+        lastRequest = request;
         request.followRedirects = false;
         final sameHost = uri.host == upstream.host && uri.port == upstream.port;
         headers.forEach((name, value) {
@@ -1327,6 +1381,14 @@ class _Session {
           uri = uri.resolve(location);
           continue;
         }
+        // Cache the resolved CDN link for the next segment.
+        // Only for the file itself (target == null), never for
+        // HLS sub-resources, and only once it answered media.
+        if (target == null &&
+            uri != upstream &&
+            response.statusCode < 400) {
+          _resolvedUri = uri;
+        }
         // Small text answer: read it whole so an HLS playlist
         // (139 serves its master playlist as text/plain) is
         // recognised instead of rejected as an error page, and
@@ -1352,7 +1414,7 @@ class _Session {
         }
         _noteChain(uri, response, range, isPlaylist);
         return _FetchResult(
-          client: client,
+          client: _ClientHandle(lastRequest),
           response: response,
           finalUri: uri,
           bufferedBody: buffered,
@@ -1361,7 +1423,11 @@ class _Session {
       }
       throw const HttpException('重定向次数过多');
     } catch (_) {
-      client.close(force: true);
+      // Abort only this request; the shared client and its
+      // other in-flight segments keep their connections.
+      try {
+        lastRequest?.abort();
+      } catch (_) {}
       rethrow;
     }
   }
@@ -1444,6 +1510,28 @@ class _Session {
   }
 }
 
+/// Release handle for one upstream fetch on the session's
+/// shared HttpClient. close(force: true) aborts just this
+/// request (probe/error/cancel paths); a fully drained response
+/// returns its connection to the pool for the next segment.
+class _ClientHandle {
+  _ClientHandle(this._request);
+  final HttpClientRequest? _request;
+  bool _done = false;
+
+  /// The body was fully drained: its connection returns to the
+  /// shared pool, so a later close(force: true) must not abort
+  /// and throw that connection away.
+  void markDone() => _done = true;
+
+  void close({bool force = false}) {
+    if (!force || _done) return;
+    try {
+      _request?.abort();
+    } catch (_) {}
+  }
+}
+
 /// One upstream fetch: final-hop URI (playlist URIs resolve
 /// against it), plus the body buffered whole when it was a
 /// small text answer worth inspecting for #EXTM3U.
@@ -1455,7 +1543,7 @@ class _FetchResult {
     this.bufferedBody,
     this.isPlaylist = false,
   });
-  final HttpClient client;
+  final _ClientHandle client;
   final HttpClientResponse response;
   final Uri finalUri;
   final List<int>? bufferedBody;
@@ -1480,7 +1568,7 @@ class _OpenedSegment {
   final HttpHeaders headers;
   final int? total;
   final Stream<List<int>>? stream;
-  final HttpClient? client;
+  final _ClientHandle? client;
   final _FetchResult? fullBody;
 
   /// Upstream answered an HLS playlist instead of file bytes.
@@ -1509,7 +1597,7 @@ class _SegmentFeed {
 
   final _queue = <List<int>>[];
   Completer<void>? _wake;
-  HttpClient? _client;
+  _ClientHandle? _client;
   bool _started = false;
   bool _done = false;
   bool _cancelled = false;
@@ -1592,6 +1680,7 @@ class _SegmentFeed {
             _push(data);
             if (start + received > end) break;
           }
+          _client?.markDone();
           _client?.close(force: true);
           _client = null;
           if (_cancelled || arrivedInFull) break;
