@@ -171,6 +171,9 @@ void main() {
     for (var i = 0; i < 7; i++) {
       await press(LogicalKeyboardKey.arrowDown);
     }
+    // 收藏 sits directly below 直播 in the sidebar.
+    expect(focused('收藏'), isTrue);
+    await press(LogicalKeyboardKey.arrowDown);
     expect(focused('系统设置'), isTrue);
     await press(LogicalKeyboardKey.select);
     expect(find.text('设置选项'), findsOneWidget);
