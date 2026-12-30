@@ -5,12 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+import '../models/site.dart';
 import '../services/media_server_proxy.dart';
 import '../services/media_server_service.dart';
 import '../services/qr_input_service.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/dav_audio_player.dart';
 import '../widgets/enhanced_source_ui.dart';
+import '../widgets/favorite_button.dart';
 import '../widgets/friendly_error.dart';
 import '../widgets/qr_input_panel.dart';
 import 'play.dart';
@@ -23,6 +25,237 @@ String _serverError(Object error) {
     return friendlyError(error, fallback: '连接服务器失败，请检查地址、端口和网络');
   }
   return friendlyError(error, fallback: '连接服务器失败，请检查地址、端口和网络');
+}
+
+/// A home favorite whose source/folder/item is gone or empty.
+/// The home row turns this into a readable prompt with a
+/// remove-favorite option instead of crashing (Jason 1.1.63).
+class FavoriteUnavailable implements Exception {
+  const FavoriteUnavailable(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Favorite for one WebDAV series folder: reopening plays every
+/// video in the folder as the episode queue (natural order).
+Favorite webDavFolderFavorite(
+  MediaServer server,
+  String folderUrl,
+  String title, {
+  List<DavEntry> entries = const [],
+}) {
+  final videos = entries.where((e) => e.kind == DavKind.video).length;
+  final images = entries.where((e) => e.kind == DavKind.image).toList();
+  final poster = images
+      .where(
+        (e) => RegExp(
+          r'poster|cover|folder|fanart',
+          caseSensitive: false,
+        ).hasMatch(e.name),
+      )
+      .firstOrNull;
+  return Favorite(
+    title: title,
+    sourceName: server.name,
+    cover: poster?.href ?? images.firstOrNull?.href ?? '',
+    year: '',
+    totalEpisodes: videos,
+    saveTime: 0,
+    searchTitle: title,
+    kind: 'webdav',
+    sourceId: server.id,
+    itemId: folderUrl,
+  );
+}
+
+/// Favorite for one Emby movie/series/season/episode. The cover
+/// URL is stored without its api_key token.
+Favorite embyItemFavorite(MediaServer server, EmbyItem item) => Favorite(
+  title: item.name,
+  sourceName: server.name,
+  cover: _stripApiKey(item.imageUrl ?? ''),
+  year: item.productionYear?.toString() ?? '',
+  totalEpisodes: 0,
+  saveTime: 0,
+  searchTitle: item.name,
+  kind: 'emby',
+  sourceId: server.id,
+  itemId: item.id,
+  payload: {
+    'type': item.type,
+    if (item.seriesId != null) 'seriesId': item.seriesId!,
+    if (item.seasonId != null) 'seasonId': item.seasonId!,
+  },
+);
+
+String _stripApiKey(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !uri.queryParameters.containsKey('api_key')) return url;
+  final query = Map<String, String>.from(uri.queryParameters)
+    ..remove('api_key');
+  // Uri.replace(queryParameters: null) keeps the old query, so
+  // rebuild without it when api_key was the only parameter.
+  return Uri(
+    scheme: uri.scheme,
+    userInfo: uri.userInfo,
+    host: uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: uri.path,
+    queryParameters: query.isEmpty ? null : query,
+  ).toString();
+}
+
+/// Videos of a favorited WebDAV folder in natural episode
+/// order (第2集 before 第10集); everything else is excluded.
+List<DavEntry> davFavoriteVideos(List<DavEntry> entries) =>
+    entries.where((e) => e.kind == DavKind.video).toList()
+      ..sort((a, b) => naturalCompare(a.name, b.name));
+
+/// Home favorite tap for WebDAV: list the folder fresh (signed
+/// links are never stored), queue all its videos in natural
+/// order and play from the first, auto-next included.
+Future<void> playWebDavFavoriteFolder(
+  BuildContext context,
+  MediaServer server,
+  Favorite favorite,
+) async {
+  final client = WebDavClient(server);
+  final List<DavEntry> entries;
+  try {
+    entries = await client.list(favorite.itemId);
+  } catch (error) {
+    throw FavoriteUnavailable('打不开这个文件夹：${_serverError(error)}');
+  }
+  final videos = davFavoriteVideos(entries);
+  if (videos.isEmpty) {
+    throw const FavoriteUnavailable('这个文件夹里没有可播放的视频了');
+  }
+  Future<({Uri url, Map<String, String> headers})> resolveVideo(
+    int index,
+  ) async {
+    final entry = videos[index];
+    Uri url;
+    Map<String, String> headers;
+    try {
+      url = await MediaServerProxy.open(
+        Uri.parse(entry.href),
+        client.authHeaders,
+        knownLength: entry.size,
+      );
+      headers = const {};
+    } catch (_) {
+      url = Uri.parse(entry.href);
+      headers = client.authHeaders;
+    }
+    // 139 transcoded HLS rename, same as the browse page.
+    if (MediaServerProxy.isHls(url)) {
+      url = url.replace(
+        pathSegments: [...url.pathSegments.take(1), 'playlist.m3u8'],
+      );
+    }
+    return (url: url, headers: headers);
+  }
+
+  await DavAudioPlayerController.instance.stop();
+  final first = await resolveVideo(0);
+  final diagnostic = await MediaServerProxy.probe(first.url);
+  if (!context.mounted) return;
+  if (diagnostic != null) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(diagnostic)));
+  }
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => PlayPage(
+        videoUrl: first.url.toString(),
+        title: favorite.title,
+        isLive: false,
+        httpHeaders: first.headers,
+        episodeTitles: videos.map((e) => e.name).toList(),
+        initialEpisode: 0,
+        resolveEpisode: resolveVideo,
+        playlistLabel: '播放列表',
+      ),
+    ),
+  );
+}
+
+/// Home favorite tap for Emby: a series plays its first season's
+/// episodes as a queue, a season/episode its whole season, a
+/// movie itself. Fresh playback URLs every time.
+Future<void> playEmbyFavorite(
+  BuildContext context,
+  MediaServer server,
+  Favorite favorite,
+) async {
+  final client = EmbyClient(server);
+  final type = favorite.payload['type'] ?? '';
+  try {
+    var episodes = <EmbyItem>[];
+    var initial = 0;
+    if (type == 'Series') {
+      final seasons = await client.seasons(favorite.itemId);
+      if (seasons.isEmpty) {
+        throw const FavoriteUnavailable('这部剧在服务器上没有季了');
+      }
+      episodes = await client.episodes(favorite.itemId, seasons.first.id);
+    } else if (type == 'Season') {
+      episodes = await client.children(favorite.itemId);
+    } else if (type == 'Episode' &&
+        (favorite.payload['seriesId'] ?? '').isNotEmpty &&
+        (favorite.payload['seasonId'] ?? '').isNotEmpty) {
+      episodes = await client.episodes(
+        favorite.payload['seriesId']!,
+        favorite.payload['seasonId']!,
+      );
+      initial = episodes.indexWhere((e) => e.id == favorite.itemId);
+      if (initial < 0) initial = 0;
+    }
+    episodes = episodes.where((e) => e.type == 'Episode').toList()
+      ..sort((a, b) {
+        final bySeason = (a.parentIndexNumber ?? 0).compareTo(
+          b.parentIndexNumber ?? 0,
+        );
+        return bySeason != 0
+            ? bySeason
+            : (a.indexNumber ?? 0).compareTo(b.indexNumber ?? 0);
+      });
+    final EmbyItem firstItem;
+    if (episodes.isNotEmpty) {
+      firstItem = episodes[initial];
+    } else if (type == 'Movie' || type == 'Video' || type == 'Episode') {
+      firstItem = EmbyItem(id: favorite.itemId, name: favorite.title, type: type);
+    } else {
+      throw const FavoriteUnavailable('这个收藏在服务器上没有可播放的内容了');
+    }
+    final url = await client.playbackUrl(firstItem);
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlayPage(
+          videoUrl: url,
+          title: favorite.title,
+          isLive: false,
+          httpHeaders: client.playbackHeaders,
+          episodeTitles: episodes.map((e) => e.name).toList(),
+          initialEpisode: initial,
+          resolveEpisode: episodes.length > 1
+              ? (index) async => (
+                  url: Uri.parse(await client.playbackUrl(episodes[index])),
+                  headers: client.playbackHeaders,
+                )
+              : null,
+          playlistLabel: '播放列表',
+        ),
+      ),
+    );
+  } on FavoriteUnavailable {
+    rethrow;
+  } catch (error) {
+    throw FavoriteUnavailable('打不开这个收藏：${_serverError(error)}');
+  }
 }
 
 Future<MediaServer?> _editServerDialog(
@@ -406,7 +639,17 @@ class _WebDavBrowsePage extends StatefulWidget {
 
 class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
   late final _client = WebDavClient(widget.server);
-  late Future<List<DavEntry>> _future = _client.list(widget.url);
+  late Future<List<DavEntry>> _future = _load();
+
+  /// Last loaded listing, for the favorite heart (episode count
+  /// and poster) without re-listing the folder.
+  List<DavEntry> _entries = const [];
+
+  Future<List<DavEntry>> _load() async {
+    final entries = await _client.list(widget.url);
+    _entries = entries;
+    return entries;
+  }
 
   // Search inside this folder (Jason 1.1.60): folders can hold
   // hundreds of files. The list is one Depth:1 PROPFIND, so
@@ -427,7 +670,7 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
     _setQuery('');
   }
 
-  void _retry() => setState(() => _future = _client.list(widget.url));
+  void _retry() => setState(() => _future = _load());
 
   /// Relay URL for [entry]; direct URL + auth as fallback.
   Future<({Uri url, Map<String, String> headers})> _relay(
@@ -622,6 +865,20 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
                       _setQuery(keyword);
                     },
                   ),
+                  // Favorite this series folder (Jason 1.1.63):
+                  // home tap plays all its videos as a queue.
+                  // The server root is not a series folder.
+                  if (widget.url != null) ...[
+                    const SizedBox(width: 4),
+                    FavoriteButton(
+                      favorite: webDavFolderFavorite(
+                        widget.server,
+                        widget.url!,
+                        widget.title ?? widget.server.name,
+                        entries: _entries,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -708,7 +965,25 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
                                             ].join(' · '),
                                           ),
                                     trailing: entry.isDirectory
-                                        ? const Icon(LucideIcons.chevronRight)
+                                        ? Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              // Favorite the folder
+                                              // without entering it.
+                                              FavoriteButton(
+                                                favorite:
+                                                    webDavFolderFavorite(
+                                                      widget.server,
+                                                      entry.href,
+                                                      entry.name,
+                                                    ),
+                                                iconSize: 20,
+                                              ),
+                                              const Icon(
+                                                LucideIcons.chevronRight,
+                                              ),
+                                            ],
+                                          )
                                         : current
                                         ? const Icon(
                                             LucideIcons.check,
@@ -1022,9 +1297,16 @@ class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
 
   @override
   Widget build(BuildContext context) {
+    final item = widget.item;
     return SourcePageShell(
-      title: widget.item?.name ?? widget.server.name,
+      title: item?.name ?? widget.server.name,
       palette: SourcePalette.emby,
+      actions: [
+        // Favorite the series/season being browsed (1.1.63).
+        if (item != null &&
+            const {'Series', 'Season'}.contains(item.type))
+          FavoriteButton(favorite: embyItemFavorite(widget.server, item)),
+      ],
       body: Column(
         children: [
           if (widget.item == null)
@@ -1080,21 +1362,56 @@ class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(14),
-                              child: item.imageUrl == null
-                                  ? const ColoredBox(
-                                      color: Color(0xFF22303C),
-                                      child: Icon(
-                                        LucideIcons.clapperboard,
-                                        size: 40,
-                                        color: Colors.white54,
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: item.imageUrl == null
+                                        ? const ColoredBox(
+                                            color: Color(0xFF22303C),
+                                            child: Icon(
+                                              LucideIcons.clapperboard,
+                                              size: 40,
+                                              color: Colors.white54,
+                                            ),
+                                          )
+                                        : CoverImage(
+                                            imageUrl: item.imageUrl!,
+                                            aspectRatio: 2 / 3,
+                                          ),
+                                  ),
+                                ),
+                                // Favorite without opening (movies
+                                // play on tap, so the heart is
+                                // their only entry; 1.1.63).
+                                if (const {
+                                  'Movie',
+                                  'Series',
+                                  'Season',
+                                  'Episode',
+                                  'Video',
+                                }.contains(item.type))
+                                  Positioned(
+                                    top: 2,
+                                    right: 2,
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.35,
+                                        ),
+                                        shape: BoxShape.circle,
                                       ),
-                                    )
-                                  : CoverImage(
-                                      imageUrl: item.imageUrl!,
-                                      aspectRatio: 2 / 3,
+                                      child: FavoriteButton(
+                                        favorite: embyItemFavorite(
+                                          widget.server,
+                                          item,
+                                        ),
+                                        iconSize: 18,
+                                      ),
                                     ),
+                                  ),
+                              ],
                             ),
                           ),
                           const SizedBox(height: 6),
