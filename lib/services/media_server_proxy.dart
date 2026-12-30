@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:developer' as developer;
@@ -1182,6 +1183,8 @@ class _Session {
       }
     }
 
+    var unflushed = 0;
+    var sentFirst = false;
     try {
       feeds.first.startFetch();
       fillPending();
@@ -1203,12 +1206,23 @@ class _Session {
           fillPending();
           continue;
         }
+        // Flush the first chunk immediately (headers + first
+        // bytes), then batch: a flush per network chunk made
+        // the relay isolate compete with decode/render.
         if (socket != null) {
           socket.add(chunk);
-          await socket.flush();
         } else {
           response.add(chunk);
-          await response.flush();
+        }
+        unflushed += chunk.length;
+        if (!sentFirst || unflushed >= 256 * 1024) {
+          sentFirst = true;
+          unflushed = 0;
+          if (socket != null) {
+            await socket.flush();
+          } else {
+            await response.flush();
+          }
         }
       }
     } catch (_) {
@@ -2149,7 +2163,7 @@ class _SegmentFeed {
   int received = 0;
   bool get arrivedInFull => start + received > end;
 
-  final _queue = <List<int>>[];
+  final _queue = Queue<List<int>>();
   Completer<void>? _wake;
   _ClientHandle? _client;
   bool _started = false;
@@ -2190,7 +2204,7 @@ class _SegmentFeed {
       _wake = Completer<void>();
       await _wake!.future;
     }
-    if (_queue.isNotEmpty) return _queue.removeAt(0);
+    if (_queue.isNotEmpty) return _queue.removeFirst();
     final error = _error;
     if (error != null) throw error;
     return null;
@@ -2265,8 +2279,16 @@ class _SegmentFeed {
           }
           // A throttled/stalled drive must fail with a diagnosis,
           // not hang until the player reports a bare timeout.
+          // Head-of-line segment: the writer (and player)
+          // waits on this one while later segments queue
+          // behind it, so a stall here must resume on a
+          // fresh link in seconds, not after the 20s
+          // prefetch budget — that gap emptied the buffer
+          // and burst-dropped frames on recovery.
           await for (final chunk in stream.timeout(
-            MediaServerProxy.upstreamStallTimeout,
+            highPriority
+                ? const Duration(seconds: 6)
+                : MediaServerProxy.upstreamStallTimeout,
           )) {
             if (_cancelled) break;
             var data = chunk;
@@ -2306,7 +2328,7 @@ class _SegmentFeed {
             _error = HttpException(
               _session._diagnose(
                 '上游传输停滞（${_session._lastHost}，'
-                '${MediaServerProxy.upstreamStallTimeout.inSeconds}秒无数据）'
+                '${highPriority ? 6 : MediaServerProxy.upstreamStallTimeout.inSeconds}秒无数据）'
                 '· ${_session._shape}',
               ),
             );
