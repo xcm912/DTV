@@ -32,6 +32,10 @@ class AdBlockService {
   Future<void>? _binding;
   final _sessions = <String, _PlaybackHeaders>{};
   final _playlists = <String, _CachedPlaylist>{};
+  final _playlistInflight =
+      <String, Future<(Response<ResponseBody>, List<int>?)>>{};
+  bool? _adBlockEnabledCache;
+  DateTime? _adBlockEnabledAt;
   int _playlistBytes = 0;
   final _random = Random.secure();
   late final _signer = Hmac(
@@ -345,6 +349,22 @@ class AdBlockService {
         return;
       }
       final baseUri = upstream.requestOptions.uri;
+      // Prefetch the variant playlist(s) while the player is
+      // still parsing the master: master->variant was two
+      // serial round trips before first segment. Filtering
+      // still happens on serve from the raw cached bytes, so
+      // ad removal is unchanged.
+      if (content.contains('#EXT-X-STREAM-INF')) {
+        unawaited(
+          _prefetchVariants(
+            content,
+            baseUri,
+            sessionId: sessionId,
+            session: session,
+            referer: referer,
+          ),
+        );
+      }
       final playlist = await _rewrite(
         content,
         baseUri,
@@ -380,7 +400,109 @@ class AdBlockService {
     }
   }
 
+  Future<void> _prefetchVariants(
+    String master,
+    Uri baseUri, {
+    required String? sessionId,
+    required _PlaybackHeaders? session,
+    required String? referer,
+  }) async {
+    try {
+      final variants = <(int, String)>[];
+      var bandwidth = 0;
+      for (final raw in master.split('\n')) {
+        final line = raw.trim();
+        if (line.startsWith('#EXT-X-STREAM-INF')) {
+          bandwidth =
+              int.tryParse(
+                RegExp(r'BANDWIDTH=(\d+)').firstMatch(line)?.group(1) ?? '',
+              ) ??
+              0;
+        } else if (line.isNotEmpty && !line.startsWith('#')) {
+          variants.add((bandwidth, resolveHlsUrl(baseUri, line)));
+          bandwidth = 0;
+        }
+      }
+      if (variants.isEmpty) return;
+      final targets = <String>{
+        variants.first.$2,
+        (variants.toList()..sort((a, b) => b.$1.compareTo(a.$1))).first.$2,
+      };
+      for (final target in targets) {
+        final uri = _httpUri(target);
+        if (uri == null) continue;
+        final token = CancelToken();
+        final deadline = Timer(playlistDeadlineFor(uri), token.cancel);
+        try {
+          await _fetchWithRetry(
+            () => _fetch(
+              uri,
+              origin: session?.origin ?? uri,
+              headers: {
+                ...?session?.headers,
+                if (referer != null) 'referer': referer,
+              },
+              range: null,
+              ifRange: null,
+              head: false,
+              token: token,
+            ),
+            readPlaylist: true,
+            token: token,
+            cacheKey: jsonEncode([target, sessionId, referer]),
+          );
+        } catch (_) {
+          // Prefetch is best-effort; the player's own request
+          // retries through the normal path.
+        } finally {
+          deadline.cancel();
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<(Response<ResponseBody>, List<int>?)> _fetchWithRetry(
+    Future<Response<ResponseBody>> Function() request, {
+    required bool readPlaylist,
+    required CancelToken token,
+    String? cacheKey,
+  }) async {
+    // In-flight dedupe: the variant prefetch and the player's
+    // own request for the same playlist share one upstream
+    // fetch instead of racing two.
+    if (readPlaylist && cacheKey != null) {
+      final pending = _playlistInflight[cacheKey];
+      if (pending != null) {
+        try {
+          return await pending;
+        } catch (_) {
+          // Prefetch failed/cancelled: fall through to our own.
+        }
+      }
+      final future = _fetchWithRetryOnce(
+        request,
+        readPlaylist: readPlaylist,
+        token: token,
+        cacheKey: cacheKey,
+      );
+      _playlistInflight[cacheKey] = future;
+      try {
+        return await future;
+      } finally {
+        if (identical(_playlistInflight[cacheKey], future)) {
+          _playlistInflight.remove(cacheKey);
+        }
+      }
+    }
+    return _fetchWithRetryOnce(
+      request,
+      readPlaylist: readPlaylist,
+      token: token,
+      cacheKey: cacheKey,
+    );
+  }
+
+  Future<(Response<ResponseBody>, List<int>?)> _fetchWithRetryOnce(
     Future<Response<ResponseBody>> Function() request, {
     required bool readPlaylist,
     required CancelToken token,
@@ -575,9 +697,18 @@ class AdBlockService {
               wrap(resolveHlsUrl(baseUri, line)),
       ].join('\n');
     }
-    final enabled =
-        !keepTimeline &&
-        await _ref.read(configServiceProvider).getAdBlockEnabled();
+    // 5s memory cache: every media playlist used to await a
+    // prefs read before filtering could start.
+    final now = DateTime.now();
+    if (_adBlockEnabledCache == null ||
+        _adBlockEnabledAt == null ||
+        now.difference(_adBlockEnabledAt!) > const Duration(seconds: 5)) {
+      _adBlockEnabledCache = await _ref
+          .read(configServiceProvider)
+          .getAdBlockEnabled();
+      _adBlockEnabledAt = now;
+    }
+    final enabled = !keepTimeline && (_adBlockEnabledCache ?? true);
     // No ENDLIST and no VOD playlist type: sliding-window live.
     // filterHlsAds restricts itself to explicit markers/rules there.
     final live =
