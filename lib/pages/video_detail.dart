@@ -10,6 +10,7 @@ import 'package:dio/dio.dart';
 import '../models/movie.dart';
 import '../models/site.dart';
 import '../services/cms_service.dart';
+import '../services/episode_label.dart';
 import '../services/video_result_grouping.dart';
 import '../services/douban_service.dart';
 import '../services/config_service.dart';
@@ -2542,7 +2543,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
             children: List.generate(group.urls.length, (i) {
               final index = _descending ? (group.urls.length - 1 - i) : i;
               final isCurrent = _currentEpisodeIndex == index;
-              final title = group.titles[index];
+              final title = episodeLabel(group.titles[index], index);
 
               return RemoteAction(
                 focusNode: _episodeNode(index),
