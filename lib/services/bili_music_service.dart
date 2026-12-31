@@ -23,10 +23,15 @@ const biliUserAgent =
     '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const biliReferer = 'https://www.bilibili.com/';
 
-Map<String, String> biliPlaybackHeaders() => const {
+/// Playback headers. Signed in, the session Cookie rides
+/// along exactly like upstream bili-music: some CDN lines
+/// (backups especially) 403 without it, which is why 登录后
+/// should play smoother — DTV previously never sent it.
+Map<String, String> biliPlaybackHeaders({String cookie = ''}) => {
   'User-Agent': biliUserAgent,
   'Referer': biliReferer,
   'Origin': 'https://www.bilibili.com',
+  if (cookie.isNotEmpty) 'Cookie': cookie,
 };
 
 class BiliException implements Exception {
@@ -1649,8 +1654,13 @@ class BiliMusicService {
     });
     final ordered = <Uri>[];
     for (var i = 0; i < candidates.length; i++) {
+      // Probe only the chosen quality's lines and DROP lines
+      // that are dead or slower than the stream needs
+      // (verified: backup lines 403, some pull 20KB/s): trying
+      // them in the player cost a 12s timeout each and read
+      // as 点击无反应. Lower qualities stay as fallbacks.
       final urls = i == 0
-          ? await rankAudioLines(candidates[i].urls)
+          ? await rankAudioLines(candidates[i].urls, dropDead: true)
           : candidates[i].urls;
       for (final uri in urls) {
         if (!ordered.contains(uri)) ordered.add(uri);
@@ -1660,7 +1670,7 @@ class BiliMusicService {
       detail: detail,
       pageIndex: pageIndex,
       urls: ordered,
-      headers: biliPlaybackHeaders(),
+      headers: biliPlaybackHeaders(cookie: _session.cookie),
     );
   }
 
@@ -1669,12 +1679,21 @@ class BiliMusicService {
   /// Probing is best-effort: any failure keeps the original
   /// order for that line. Uses a throwaway client so it never
   /// queues behind the rate-limited API transport.
-  Future<List<Uri>> rankAudioLines(List<Uri> urls) async {
+  Future<List<Uri>> rankAudioLines(
+    List<Uri> urls, {
+    bool dropDead = false,
+  }) async {
     if (urls.length < 2) return urls;
     final scores = await Future.wait([
       for (final url in urls) (_lineProber ?? _probeLine)(url),
     ]);
-    final indexed = [for (var i = 0; i < urls.length; i++) i];
+    var indexed = [for (var i = 0; i < urls.length; i++) i];
+    if (dropDead) {
+      // 40KB/s floor: a 216kbps stream needs 27KB/s; a line
+      // under that stalls no matter what. Keep at least one.
+      final alive = indexed.where((i) => scores[i] >= 40960).toList();
+      if (alive.isNotEmpty) indexed = alive;
+    }
     indexed.sort((a, b) {
       final byScore = scores[b].compareTo(scores[a]);
       return byScore != 0 ? byScore : a.compareTo(b);
@@ -1689,8 +1708,8 @@ class BiliMusicService {
     try {
       final watch = Stopwatch()..start();
       final request = await client.getUrl(url);
-      biliPlaybackHeaders().forEach(request.headers.set);
-      request.headers.set('Range', 'bytes=0-131071');
+      biliPlaybackHeaders(cookie: _session.cookie).forEach(request.headers.set);
+      request.headers.set('Range', 'bytes=0-65535');
       final response = await request.close().timeout(
         const Duration(seconds: 4),
       );
@@ -1698,7 +1717,7 @@ class BiliMusicService {
       var bytes = 0;
       await for (final chunk in response.timeout(const Duration(seconds: 4))) {
         bytes += chunk.length;
-        if (bytes >= 131072) break;
+        if (bytes >= 65536) break;
       }
       final seconds = watch.elapsedMilliseconds / 1000;
       if (bytes == 0 || seconds <= 0) return -1;
