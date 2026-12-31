@@ -22,6 +22,7 @@ import '../providers/settings_provider.dart';
 import '../providers/android_tv_provider.dart';
 import 'horizontal_mouse_scroll.dart';
 import 'remote_action.dart';
+import 'tv_live_overlay.dart';
 import 'video_controls.dart';
 import 'iduanju_video.dart';
 import 'windows_fullscreen.dart';
@@ -82,6 +83,9 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
 
   /// TV detail preview (batch B): see ZenVideoControls.tvPreview.
   final bool tvPreview;
+
+  /// TV live page only: see ZenVideoControls.tvLiveConfig.
+  final TvLiveConfig? Function()? tvLiveConfig;
   final Function(Duration position, Duration duration, {bool isFinal})?
   onProgress;
   final VoidCallback? onEnded;
@@ -128,6 +132,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.onFullscreenChanged,
     this.onTvMediaPlayKey,
     this.tvPreview = false,
+    this.tvLiveConfig,
     this.onProgress,
     this.onEnded,
     this.onRetry,
@@ -621,11 +626,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       // A resume command updates value.position optimistically. Require
       // movement past that target before declaring startup successful.
       // Async resume seek may not have landed yet: keep the
-    // requested start so a fallback reopen resumes there
-    // instead of at 0.
-    _playbackStart = requestedStart > controller.value.position
-        ? requestedStart
-        : controller.value.position;
+      // requested start so a fallback reopen resumes there
+      // instead of at 0.
+      _playbackStart = requestedStart > controller.value.position
+          ? requestedStart
+          : controller.value.position;
       final watchSourceStartup =
           (widget.probeTvBoxMedia || cmsHls) && !widget.isLive;
       if (_retryDirectOnError ||
@@ -751,6 +756,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           onChannelChange: widget.onChannelChange,
           onTvMediaPlayKey: widget.onTvMediaPlayKey,
           tvPreview: widget.tvPreview,
+          tvLiveConfig: widget.tvLiveConfig,
         ),
         materialProgressColors: ChewieProgressColors(
           playedColor: widget.isLive ? Colors.white : const Color(0xFF0A84FF),
@@ -1378,6 +1384,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               VideoAspectSurface(
                 video: chewie.videoPlayerController,
                 mode: _display.aspectMode,
+                mirror: _display.mirror,
               ),
               IgnorePointer(
                 child: Align(
@@ -1777,10 +1784,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
                     ),
                     child: Text(
                       hint,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                      ),
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
                       textAlign: TextAlign.center,
                     ),
                   ),
