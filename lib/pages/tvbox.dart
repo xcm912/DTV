@@ -11,6 +11,7 @@ import '../models/movie.dart';
 import '../services/tvbox_service.dart';
 import '../providers/android_tv_provider.dart';
 import '../services/catpaw_service.dart';
+import '../services/episode_label.dart';
 import '../services/qr_input_service.dart';
 import '../services/windows_file_picker.dart';
 import '../widgets/qr_input_panel.dart';
@@ -1001,7 +1002,7 @@ class _TvBoxVideoPageState extends ConsumerState<TvBoxVideoPage> {
                 children: [
                   for (var index = 0; index < group.urls.length; index++)
                     ActionChip(
-                      label: Text(group.titles[index]),
+                      label: Text(episodeLabel(group.titles[index], index)),
                       onPressed: _resolving ? null : () => _play(group, index),
                     ),
                 ],

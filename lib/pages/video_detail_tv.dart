@@ -728,7 +728,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                             const SizedBox(width: 4),
                           ],
                           Text(
-                            group.titles[index],
+                            episodeLabel(group.titles[index], index),
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: isCurrent

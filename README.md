@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.64-blue" alt="Version 1.1.64">
+  <img src="https://img.shields.io/badge/version-1.1.65-blue" alt="Version 1.1.65">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -272,7 +272,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.64**：HDR/杜比视界三项（对标 SenPlayer 分析）——iOS 自动模式 DV 片源给系统内核完整打开窗口原生播放、降级 MPV 明示提示；MPV 补 BT.2390 色调映射与 203nit 目标峰值（SDR 不受影响、无假 HDR 扩展）；播放信息新增 HDR 格式行（DV P5/P7/P8、HDR10/HDR10+/HLG/SDR 及当前内核原生或降级）。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.65**：选集标签智能提取集数（长剧名不再截断成一排同名 chip，第X集/S01E05/EP12 优先显示）与订阅添加优化。
 
 ---
 

@@ -1176,7 +1176,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('选集'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('第 3 集'));
+    await tester.tap(find.text('第3集'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     video.ready(1);
@@ -1187,7 +1187,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('选集'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('第 1 集'));
+    await tester.tap(find.text('第1集'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     video.ready(2);

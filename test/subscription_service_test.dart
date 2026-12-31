@@ -102,4 +102,17 @@ void main() {
     expect((await config.getSitesAll()).map((site) => site.key), ['old', 'custom']);
     expect((await config.getSubscriptions()).single.url, 'https://new.test/changed');
   });
+
+  test('short codes expand, ordinary addresses pass through', () {
+    expect(SubscriptionService.parseAddress('1111').toString(),
+        'https://api.sxdd.eu.org?format=1&source=jin18');
+    expect(SubscriptionService.parseAddress(' 2222 ').toString(),
+        'https://api.sxdd.eu.org?format=1&source=jingjian');
+    expect(SubscriptionService.parseAddress('8888').toString(),
+        'https://api.sxdd.eu.org?format=1&source=full');
+    expect(SubscriptionService.parseAddress('https://example.test/sub').toString(),
+        'https://example.test/sub');
+    expect(() => SubscriptionService.parseAddress('9999'),
+        throwsA(isA<FormatException>()));
+  });
 }
