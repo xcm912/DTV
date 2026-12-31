@@ -88,9 +88,9 @@ class _BiliMusicPageState extends State<BiliMusicPage> {
           }
         }
       }
-      if (_service.isLoggedIn) {
-        _folders = await _service.fetchMyFolders();
-      }
+      _folders = _service.isLoggedIn
+          ? await _service.fetchMyFolders()
+          : await _service.localFolders();
     } catch (error) {
       if (mounted) {
         setState(
@@ -213,6 +213,16 @@ class _BiliMusicPageState extends State<BiliMusicPage> {
       _folderLoading = true;
     });
     try {
+      if (folder.id.startsWith('local:')) {
+        final tracks = await _service.localFolderTracks(folder.id);
+        if (!mounted) return;
+        setState(() {
+          _tracks = tracks;
+          _page = 1;
+          _hasMore = false;
+        });
+        return;
+      }
       final result = await _service.fetchFolderPage(folder.id, page: 1);
       if (!mounted) return;
       setState(() {
@@ -296,10 +306,10 @@ class _BiliMusicPageState extends State<BiliMusicPage> {
     await _service.logout();
     if (!mounted) return;
     setState(() {
-      _folders = const [];
       _currentFolder = null;
       _tracks = const [];
     });
+    await _load();
   }
 
   @override
@@ -770,7 +780,7 @@ class _BiliMusicPageState extends State<BiliMusicPage> {
   }
 
   Widget _mineBody(ThemeData theme) {
-    if (!_service.isLoggedIn && _currentFolder == null) {
+    if (!_service.isLoggedIn && _folders.isEmpty && _currentFolder == null) {
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -838,6 +848,81 @@ class _BiliMusicPageState extends State<BiliMusicPage> {
     );
   }
 
+  Future<void> _createFolder() async {
+    final controller = TextEditingController();
+    final title = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(_service.isLoggedIn ? '新建 B站收藏夹' : '新建本地收藏夹'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: '收藏夹名称'),
+          onSubmitted: (v) => Navigator.pop(context, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('创建'),
+          ),
+        ],
+      ),
+    );
+    if (title == null || title.isEmpty || !mounted) return;
+    try {
+      final folder = _service.isLoggedIn
+          ? await _service.createFolder(title)
+          : await _service.createLocalFolder(title);
+      if (!mounted) return;
+      await _load();
+      if (mounted) await _openFolder(folder);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is BiliException ? error.message : '创建收藏夹失败，请重试。',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _removeFromFolder(BiliTrack track) async {
+    final folder = _currentFolder;
+    if (folder == null) return;
+    try {
+      if (folder.id.startsWith('local:')) {
+        await _service.removeLocalFavorite(folder.id, track);
+      } else {
+        await _service.dealFavorite(track: track, removeFolderIds: [folder.id]);
+      }
+      if (!mounted) return;
+      setState(
+        () => _tracks = [
+          for (final t in _tracks)
+            if (t.identity != track.identity) t,
+        ],
+      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已移出收藏夹')));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error is BiliException ? error.message : '移出失败，请重试。'),
+          ),
+        );
+      }
+    }
+  }
+
   void _browsePublic() {
     final id = _publicIdController.text.trim();
     if (id.isEmpty) return;
@@ -848,8 +933,18 @@ class _BiliMusicPageState extends State<BiliMusicPage> {
     return ListView.builder(
       scrollDirection: wide ? Axis.vertical : Axis.horizontal,
       padding: const EdgeInsets.all(12),
-      itemCount: _folders.length,
+      itemCount: _folders.length + 1,
       itemBuilder: (context, index) {
+        if (index == _folders.length) {
+          final tile = ListTile(
+            leading: const Icon(LucideIcons.plus),
+            title: Text(_service.isLoggedIn ? '新建收藏夹' : '新建本地收藏夹'),
+            onTap: () => unawaited(_createFolder()),
+          );
+          return wide
+              ? Card(child: tile)
+              : SizedBox(width: 240, child: Card(child: tile));
+        }
         final folder = _folders[index];
         final tile = ListTile(
           selected: folder.id == _currentFolder?.id,
@@ -942,14 +1037,32 @@ class _BiliMusicPageState extends State<BiliMusicPage> {
                   [
                     track.author,
                     track.durationText,
+                    if ((track.durationSeconds ?? 0) >= 3600) '合集 · 点开选集',
                   ].where((s) => s.isNotEmpty).join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: Icon(
-                  current && player.isPlaying
-                      ? LucideIcons.pause
-                      : LucideIcons.play,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(LucideIcons.heart, size: 20),
+                      tooltip: '收藏',
+                      onPressed: () =>
+                          unawaited(showBiliFavoriteSheet(context, track)),
+                    ),
+                    if (_section == _Section.mine && _currentFolder != null)
+                      IconButton(
+                        icon: const Icon(LucideIcons.trash2, size: 20),
+                        tooltip: '移出收藏夹',
+                        onPressed: () => unawaited(_removeFromFolder(track)),
+                      ),
+                    Icon(
+                      current && player.isPlaying
+                          ? LucideIcons.pause
+                          : LucideIcons.play,
+                    ),
+                  ],
                 ),
                 onTap: () {
                   if (current) {
@@ -1026,14 +1139,21 @@ class _BiliLoginDialogState extends State<_BiliLoginDialog> {
   Future<void> _appLogin() async {
     final qrUrl = _qrUrl;
     if (qrUrl == null) return;
+    // Jason 1.1.77: 点击不跳转. Try the bilibili:// route, then
+    // the passport https app-link; canLaunchUrl first so a
+    // missing app reports honestly instead of silently failing.
     var launched = false;
-    try {
-      launched = await launchUrl(
-        biliAppLoginUri(qrUrl),
-        mode: LaunchMode.externalNonBrowserApplication,
-      );
-    } catch (_) {
-      launched = false;
+    for (final candidate in biliAppLoginCandidates(qrUrl)) {
+      try {
+        if (!await canLaunchUrl(candidate)) continue;
+        launched = await launchUrl(
+          candidate,
+          mode: LaunchMode.externalNonBrowserApplication,
+        );
+      } catch (_) {
+        launched = false;
+      }
+      if (launched) break;
     }
     if (!mounted) return;
     setState(
