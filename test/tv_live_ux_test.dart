@@ -4,7 +4,7 @@ import 'package:chewie/chewie.dart';
 import 'package:echotv/models/live.dart';
 import 'package:echotv/providers/android_tv_provider.dart';
 import 'package:echotv/services/ad_block_service.dart';
-import 'package:echotv/widgets/main_layout.dart';
+import 'package:echotv/services/live_service.dart';
 import 'package:echotv/widgets/tv_live_overlay.dart';
 import 'package:echotv/widgets/video_player.dart';
 import 'package:flutter/material.dart';
@@ -198,13 +198,21 @@ void main() {
       expect(find.text('全部频道'), findsNothing);
       await readyNewStream(tester);
 
-      // Left/right switch category; back closes without switching.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      // Confirm on the picture opens the list too (immersive).
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
+      expect(find.text('全部频道'), findsOneWidget);
+      // Left moves the strong highlight to the 一级分类 column;
+      // up/down there switches category, right returns to channels.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
+      // Back closes without switching.
       await tester.binding.handlePopRoute();
       await tester.pump();
       expect(find.text('全部频道'), findsNothing);
@@ -246,76 +254,33 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('sidebar left/right round-trip with the live picture', (
+    testWidgets('left opens channel list, back returns keys to picture', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(1280, 720);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMessageHandler(
-        'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
-        (_) async => const StandardMessageCodec().encodeMessage([null]),
-      );
-      final zaps = <int>[];
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            adBlockServiceProvider.overrideWith(_TestAdBlockService.new),
-            androidTvProvider.overrideWith((ref) => true),
-          ],
-          child: MaterialApp(
-            theme: ThemeData(platform: TargetPlatform.android),
-            home: MainLayout(
-              currentPath: '/live',
-              child: EchoVideoPlayer(
-                title: channels.first.name,
-                url: channels.first.url,
-                isLive: true,
-                onChannelChange: (delta) {
-                  zaps.add(delta);
-                  return 'CCTV-2财经';
-                },
-                tvLiveConfig: () => TvLiveConfig(
-                  groups: buildTvLiveGroups(
-                    channels: channels,
-                    current: channels.first,
-                    guide: const {},
-                    favoriteNames: const {},
-                  ),
-                  currentLabel: channels.first.name,
-                  onChannelSelected: (_) {},
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      video.ready(0);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-
+      final log = await showLive(tester);
       // Entering 直播 lands on the picture: down zaps immediately.
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
-      expect(zaps, [1]);
+      expect(log.zaps, [1]);
+      await readyNewStream(tester);
 
-      // Left returns to the sidebar （直播 highlighted there);
-      // down there moves the sidebar, it must not zap.
+      // Left on the picture opens the channel list (immersive:
+      // no sidebar beside the picture any more); down there moves
+      // the list cursor, it must not zap.
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('全部频道'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
-      expect(zaps, [1]);
+      expect(log.zaps, [1]);
 
-      // Right re-enters the picture (the reported dead key).
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pump();
+      // Back closes the list; the picture keeps the remote.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('全部频道'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
-      expect(zaps, [1, 1]);
+      expect(log.zaps, [1, 1]);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
@@ -344,6 +309,63 @@ void main() {
       expect(controller.isFullScreen, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
     });
+
+    testWidgets('dead channel error state: zap/menu/confirm still work', (
+      tester,
+    ) async {
+      final log = await showLive(tester);
+      Future<void> failUntilError() async {
+        // Live HLS first falls back from the ad-filter proxy to a
+        // direct reopen; only the second failure surfaces.
+        for (var round = 0; round < 4; round++) {
+          video.fail(video.sources.length - 1);
+          for (var i = 0; i < 40; i++) {
+            await tester.pump(const Duration(milliseconds: 500));
+            if (find.text('播放出错').evaluate().isNotEmpty) return;
+          }
+          await readyNewStream(tester);
+        }
+      }
+
+      await failUntilError();
+      expect(find.text('播放出错'), findsOneWidget);
+      // Up/down zaps away from the dead channel.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(log.zaps, [1]);
+      await readyNewStream(tester);
+      // Menu still opens live settings from the error picture.
+      await failUntilError();
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+      expect(find.text('直播设置'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('直播设置'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  group('builtin live subscription', () {
+    test('shortcut code recognition', () {
+      expect(isBuiltinLiveUrl('3333'), isTrue);
+      expect(isBuiltinLiveUrl(' 3333 '), isTrue);
+      expect(isBuiltinLiveUrl(builtinLiveUrl), isTrue);
+      expect(isBuiltinLiveUrl('https://example.com/live.m3u'), isFalse);
+    });
+
+    test('bundled channel list parses offline with groups', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final content = await rootBundle.loadString(builtinLiveAsset);
+      final channels = LiveService.parseLiveChannels(
+        content,
+        Uri.parse('https://live.fanmingming.com/tv/m3u/itv.m3u'),
+      );
+      expect(channels.length, greaterThan(100));
+      expect(channels.map((c) => c.group), contains('央视'));
+      expect(channels.map((c) => c.group), contains('卫视'));
+      expect(channels.every((c) => c.url.startsWith('http')), isTrue);
+    });
   });
 }
 
@@ -370,6 +392,12 @@ class _VideoPlatform extends VideoPlayerPlatform {
         size: const Size(640, 360),
         duration: const Duration(minutes: 10),
       ),
+    );
+  }
+
+  void fail(int id) {
+    events[id]!.addError(
+      PlatformException(code: 'VideoError', message: 'dead stream'),
     );
   }
 
