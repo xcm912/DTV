@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/movie.dart';
 import '../models/site.dart';
 import '../services/hiker_rule_import.dart';
+import '../services/episode_label.dart';
 import '../services/hiker_service.dart';
 import '../widgets/hiker_cover.dart';
 import '../widgets/playback_line_picker.dart';
@@ -701,7 +702,7 @@ class _HikerVideoPageState extends ConsumerState<HikerVideoPage> {
                       onPressed: _opening
                           ? null
                           : () => _play(line, index, detail.headers),
-                      child: Text(line.titles[index]),
+                      child: Text(episodeLabel(line.titles[index], index)),
                     ),
                 ],
               ),
