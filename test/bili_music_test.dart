@@ -882,6 +882,91 @@ void main() {
       );
     });
 
+    test('relay always sends Range upstream (CDN 567s without)', () async {
+      await HttpOverrides.runZoned(
+        () async {
+          String? seenRange;
+          final upstream = await HttpServer.bind(
+            InternetAddress.loopbackIPv4,
+            0,
+          );
+          upstream.listen((request) async {
+            seenRange = request.headers.value('range');
+            if (seenRange == null) {
+              // Real CDN behaviour verified 2026-12-31.
+              request.response.statusCode = 567;
+              request.response.headers.set('content-type', 'text/html');
+              request.response.write('<html>error</html>');
+            } else {
+              request.response.statusCode = 206;
+              request.response.headers.set('content-type', 'audio/mp4');
+              request.response.headers.set(
+                'content-range',
+                'bytes 0-3/4',
+              );
+              request.response.add([1, 2, 3, 4]);
+            }
+            await request.response.close();
+          });
+          addTearDown(() => upstream.close(force: true));
+          final relay = await BiliAudioRelay.open(
+            Uri.parse('http://127.0.0.1:${upstream.port}/a.m4s'),
+            biliPlaybackHeaders(cookie: 'SESSDATA=x'),
+          );
+          final client = HttpClient();
+          addTearDown(() => client.close(force: true));
+          // Player-style first request: NO Range header.
+          final response = await (await client.getUrl(relay)).close();
+          final bytes = await response.fold<List<int>>(
+            [],
+            (acc, chunk) => acc..addAll(chunk),
+          );
+          expect(seenRange, 'bytes=0-');
+          expect(response.statusCode, 206);
+          expect(bytes, [1, 2, 3, 4]);
+        },
+        createHttpClient: (context) =>
+            _RealHttpOverrides().createHttpClient(context),
+      );
+    });
+
+    test('relay fails dead line fast instead of feeding HTML', () async {
+      await HttpOverrides.runZoned(
+        () async {
+          final upstream = await HttpServer.bind(
+            InternetAddress.loopbackIPv4,
+            0,
+          );
+          upstream.listen((request) async {
+            request.response.statusCode = 403;
+            request.response.headers.set('content-type', 'text/html');
+            request.response.write('<html>forbidden</html>');
+            await request.response.close();
+          });
+          addTearDown(() => upstream.close(force: true));
+          final relay = await BiliAudioRelay.open(
+            Uri.parse('http://127.0.0.1:${upstream.port}/a.m4s'),
+            biliPlaybackHeaders(),
+          );
+          final client = HttpClient();
+          addTearDown(() => client.close(force: true));
+          final response = await (await client.getUrl(relay)).close();
+          await response.drain<void>();
+          expect(response.statusCode, 502);
+        },
+        createHttpClient: (context) =>
+            _RealHttpOverrides().createHttpClient(context),
+      );
+    });
+
+    test('playback headers carry cookie only when signed in', () {
+      expect(biliPlaybackHeaders().containsKey('Cookie'), isFalse);
+      expect(
+        biliPlaybackHeaders(cookie: 'SESSDATA=x')['Cookie'],
+        'SESSDATA=x',
+      );
+    });
+
     test('app login candidates: scheme then https app-link', () {
       final candidates = biliAppLoginCandidates(
         'https://passport.bilibili.com/h5-app/passport/login/scan?k=1',

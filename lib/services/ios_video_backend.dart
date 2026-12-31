@@ -87,11 +87,15 @@ class IosVideoBackend extends VideoPlayerPlatform {
         ? mediaKitPlayer(backend, player)?.platform
         : null;
     if (mpv is NativePlayer) {
-      await applyMpvPlaybackProperties(
-        mpv.setProperty,
-        isLive: false,
-        platform: MpvPlatform.ios,
-      );
+      if (isBiliAudioRelayUrl(original)) {
+        await applyMpvAudioProperties(mpv.setProperty);
+      } else {
+        await applyMpvPlaybackProperties(
+          mpv.setProperty,
+          isLive: false,
+          platform: MpvPlatform.ios,
+        );
+      }
     }
     final id = _nextCompatibilityId--;
     _compatibilityIds[id] = player;

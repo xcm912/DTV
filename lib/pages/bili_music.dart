@@ -1057,11 +1057,26 @@ class _BiliMusicPageState extends State<BiliMusicPage> {
                         tooltip: '移出收藏夹',
                         onPressed: () => unawaited(_removeFromFolder(track)),
                       ),
-                    Icon(
-                      current && player.isPlaying
-                          ? LucideIcons.pause
-                          : LucideIcons.play,
-                    ),
+                    // Immediate tap feedback (Jason 1.1.78:
+                    // 点击没反应): spinner while resolving,
+                    // alert when this track failed.
+                    if (current && player.loading)
+                      const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else if (current && player.error != null)
+                      Icon(
+                        LucideIcons.alertCircle,
+                        color: Theme.of(context).colorScheme.error,
+                      )
+                    else
+                      Icon(
+                        current && player.isPlaying
+                            ? LucideIcons.pause
+                            : LucideIcons.play,
+                      ),
                   ],
                 ),
                 onTap: () {

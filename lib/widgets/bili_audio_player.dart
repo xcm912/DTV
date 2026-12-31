@@ -34,6 +34,10 @@ class BiliAudioPlayerController extends ChangeNotifier {
   bool _loop = true;
   bool _endedHandled = false;
   String? _error;
+  Timer? _stallTimer;
+  Duration _lastPosition = Duration.zero;
+  int _frozenChecks = 0;
+  bool _stallRecovered = false;
 
   final ValueNotifier<VideoPlayerValue?> progress = ValueNotifier(null);
 
@@ -66,7 +70,7 @@ class BiliAudioPlayerController extends ChangeNotifier {
   /// Switch part (选集) of the current multi-part video.
   Future<void> playPage(int pageIndex) => _open(_index, pageIndex: pageIndex);
 
-  Future<void> _open(int index, {int pageIndex = 0}) async {
+  Future<void> _open(int index, {int pageIndex = 0, Duration? resumeAt}) async {
     if (index < 0 || index >= _tracks.length) return;
     final generation = ++_generation;
     _index = index;
@@ -74,6 +78,7 @@ class BiliAudioPlayerController extends ChangeNotifier {
     _loading = true;
     _error = null;
     _endedHandled = false;
+    if (resumeAt == null) _stallRecovered = false;
     // Keep the old player (and its progress) alive until the new
     // one is initialized: opening pages / switching parts must
     // not stop the music first (Jason 1.1.77).
@@ -93,15 +98,21 @@ class BiliAudioPlayerController extends ChangeNotifier {
       _tracks = List.of(_tracks)..[index] = resolved.detail.track;
       notifyListeners();
       Object? lastError;
-      for (final upstream in resolved.urls) {
-        if (generation != _generation) return;
-        // Direct first with headers (ExoPlayer/media_kit forward
-        // them; no relay hop, no probe — 起播快), lightweight
-        // relay as fallback, iOS straight to relay+MPV because
-        // AVFoundation/MPV-compat cannot carry the headers.
+      // Relay-first on EVERY platform (root cause 1.1.78):
+      // the CDN 567s Range-less requests and ExoPlayer's
+      // first progressive request has no Range, so the old
+      // direct-first attempt fed it an HTML error page —
+      // 点击无反应 on phone, stall on iPad. The relay always
+      // sends Range + Referer/Cookie and fails dead lines
+      // fast. Attempts are capped (best lines only, 8s each)
+      // so a failure surfaces in seconds, never minutes of
+      // silent retries.
+      var attemptsLeft = 4;
+      for (final upstream in resolved.urls.take(3)) {
+        if (generation != _generation || attemptsLeft <= 0) return;
+        final relay = await BiliAudioRelay.open(upstream, resolved.headers);
         final attempts = <({Uri url, Map<String, String>? headers})>[];
         if (defaultTargetPlatform == TargetPlatform.iOS) {
-          final relay = await BiliAudioRelay.open(upstream, resolved.headers);
           attempts.add((
             url: IosVideoBackend.isInstalled
                 ? IosVideoBackend.compatibilityUrl(relay)
@@ -109,8 +120,6 @@ class BiliAudioPlayerController extends ChangeNotifier {
             headers: null,
           ));
         } else {
-          attempts.add((url: upstream, headers: resolved.headers));
-          final relay = await BiliAudioRelay.open(upstream, resolved.headers);
           attempts.add((url: relay, headers: null));
           if (defaultTargetPlatform == TargetPlatform.android &&
               AndroidVideoBackend.isInstalled) {
@@ -121,7 +130,7 @@ class BiliAudioPlayerController extends ChangeNotifier {
           }
         }
         for (final attempt in attempts) {
-          if (generation != _generation) return;
+          if (generation != _generation || attemptsLeft-- <= 0) return;
           try {
             final player = await _openPlayer(attempt, generation);
             if (player == null) return; // superseded
@@ -131,6 +140,10 @@ class BiliAudioPlayerController extends ChangeNotifier {
             player.addListener(() => _onValue(generation, player));
             if (old != null) unawaited(old.dispose());
             await player.play();
+            if (resumeAt != null && resumeAt > Duration.zero) {
+              await player.seekTo(resumeAt);
+            }
+            _startStallWatchdog(generation);
             _prefetchNext();
             return;
           } catch (error) {
@@ -176,7 +189,7 @@ class BiliAudioPlayerController extends ChangeNotifier {
       watchForStalls: false,
     );
     try {
-      await player.initialize().timeout(const Duration(seconds: 12));
+      await player.initialize().timeout(const Duration(seconds: 8));
       if (generation != _generation) {
         unawaited(player.dispose());
         return null;
@@ -186,6 +199,42 @@ class BiliAudioPlayerController extends ChangeNotifier {
       unawaited(player.dispose());
       rethrow;
     }
+  }
+
+  /// 出声就卡自恢复 (Jason 1.1.78): if the position freezes
+  /// while supposedly playing, re-resolve a fresh stream and
+  /// resume at the same spot once, instead of sitting silent
+  /// until the user picks another song.
+  void _startStallWatchdog(int generation) {
+    _stallTimer?.cancel();
+    _lastPosition = Duration.zero;
+    _frozenChecks = 0;
+    _stallTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (generation != _generation) {
+        _stallTimer?.cancel();
+        return;
+      }
+      final value = progress.value;
+      if (value == null || _loading || _error != null) return;
+      if (!value.isPlaying || value.isCompleted) {
+        _frozenChecks = 0;
+        _lastPosition = value.position;
+        return;
+      }
+      if (value.position > _lastPosition) {
+        _lastPosition = value.position;
+        _frozenChecks = 0;
+        return;
+      }
+      // Frozen while playing (buffering or not): 3 checks = 6s.
+      if (++_frozenChecks >= 3 && !_stallRecovered) {
+        _stallRecovered = true;
+        _stallTimer?.cancel();
+        unawaited(
+          _open(_index, pageIndex: _pageIndex, resumeAt: value.position),
+        );
+      }
+    });
   }
 
   void _onValue(int generation, VideoPlayerController player) {
@@ -253,6 +302,7 @@ class BiliAudioPlayerController extends ChangeNotifier {
   }
 
   Future<void> stop() async {
+    _stallTimer?.cancel();
     _generation++;
     _tracks = const [];
     _detail = null;
@@ -653,14 +703,10 @@ class BiliAudioPlayerBar extends StatelessWidget {
                             overlayRadius: 12,
                           ),
                         ),
-                        child: Slider(
-                          value: position.inMilliseconds
-                              .clamp(0, duration.inMilliseconds)
-                              .toDouble(),
-                          max: duration.inMilliseconds.toDouble(),
-                          onChanged: (v) => unawaited(
-                            controller.seek(Duration(milliseconds: v.round())),
-                          ),
+                        child: _BiliSeekSlider(
+                          position: position,
+                          duration: duration,
+                          onSeek: controller.seek,
                         ),
                       );
                     },
@@ -968,14 +1014,10 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (duration > Duration.zero)
-              Slider(
-                value: position.inMilliseconds
-                    .clamp(0, duration.inMilliseconds)
-                    .toDouble(),
-                max: duration.inMilliseconds.toDouble(),
-                onChanged: (v) => unawaited(
-                  _controller.seek(Duration(milliseconds: v.round())),
-                ),
+              _BiliSeekSlider(
+                position: position,
+                duration: duration,
+                onSeek: _controller.seek,
               ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1035,6 +1077,41 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
             ),
           ],
         );
+      },
+    );
+  }
+}
+
+/// Seek slider that seeks once on release. The old onChanged
+/// seek fired a network seek per progress tick while dragging
+/// (and fought the progress rebuild), which could wedge the
+/// stream silent (Jason 1.1.78).
+class _BiliSeekSlider extends StatefulWidget {
+  const _BiliSeekSlider({
+    required this.position,
+    required this.duration,
+    required this.onSeek,
+  });
+  final Duration position;
+  final Duration duration;
+  final Future<void> Function(Duration) onSeek;
+  @override
+  State<_BiliSeekSlider> createState() => _BiliSeekSliderState();
+}
+
+class _BiliSeekSliderState extends State<_BiliSeekSlider> {
+  double? _drag;
+  @override
+  Widget build(BuildContext context) {
+    final max = widget.duration.inMilliseconds.toDouble();
+    if (max <= 0) return const SizedBox(height: 4);
+    return Slider(
+      value: (_drag ?? widget.position.inMilliseconds.toDouble()).clamp(0, max),
+      max: max,
+      onChanged: (v) => setState(() => _drag = v),
+      onChangeEnd: (v) {
+        setState(() => _drag = null);
+        unawaited(widget.onSeek(Duration(milliseconds: v.round())));
       },
     );
   }
