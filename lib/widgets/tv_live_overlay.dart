@@ -209,7 +209,7 @@ class TvLiveChannelOverlay extends StatelessWidget {
           children: [
             Container(
               width: groupWidth,
-              color: Colors.black.withValues(alpha: 0.82),
+              color: Colors.black.withValues(alpha: 0.94),
               child: ListView.builder(
                 controller: groupScroll,
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -248,7 +248,7 @@ class TvLiveChannelOverlay extends StatelessWidget {
             ),
             Container(
               width: channelWidth,
-              color: Colors.black.withValues(alpha: 0.68),
+              color: Colors.black.withValues(alpha: 0.9),
               child: ListView.builder(
                 controller: channelScroll,
                 padding: const EdgeInsets.symmetric(
