@@ -330,9 +330,9 @@ void main() {
     expect(_focused(tester, find.text('选集')), isTrue);
     await _press(tester, LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
-    expect(_focused(tester, find.text('第一集')), isTrue);
+    expect(_focused(tester, find.text('第1集')), isTrue);
     await _press(tester, LogicalKeyboardKey.arrowRight);
-    expect(_focused(tester, find.text('第二集')), isTrue);
+    expect(_focused(tester, find.text('第2集')), isTrue);
     await _press(tester, LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
     expect(chosen, 1);
