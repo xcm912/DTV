@@ -12,6 +12,7 @@ import '../services/ios_video_backend.dart';
 import '../services/media_server_service.dart';
 import '../services/player_kernel.dart';
 import '../services/resilient_video_controller.dart';
+import 'audio_exclusion.dart';
 import 'remote_action.dart';
 
 /// Resolves a track to a playable URL (the WebDAV local relay, so
@@ -87,7 +88,9 @@ bool davAudioNeedsMpv(String name, {TargetPlatform? platform}) {
 /// alive, starting a track elsewhere replaces the queue instead
 /// of overlapping, and opening a video stops the music first.
 class DavAudioPlayerController extends ChangeNotifier {
-  DavAudioPlayerController._();
+  DavAudioPlayerController._() {
+    AudioExclusion.register('dav', stop);
+  }
   static final DavAudioPlayerController instance = DavAudioPlayerController._();
 
   List<DavEntry> _tracks = const [];
@@ -121,6 +124,8 @@ class DavAudioPlayerController extends ChangeNotifier {
     int index,
     DavAudioResolver resolve,
   ) async {
+    // WebDAV music, FM and Bili音乐 never overlap.
+    await AudioExclusion.stopOthers('dav');
     _tracks = List.of(tracks);
     _resolve = resolve;
     await _open(index);
