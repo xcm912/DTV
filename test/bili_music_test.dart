@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:echotv/services/bili_audio_relay.dart';
 import 'package:echotv/services/bili_music_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// state machine, favorite parsing, audio-track resolution and
 /// -412 messaging, all against a mock transport. Real QR scan and
 /// playback are Jason's device checks.
+class _RealHttpOverrides extends HttpOverrides {}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -79,6 +84,7 @@ void main() {
       responses = [];
       service = BiliMusicService(
         minInterval: Duration.zero,
+        lineProber: (_) async => 1,
         transport: (request) async => responses.removeAt(0),
       );
     });
@@ -147,6 +153,7 @@ void main() {
       byPath = {};
       service = BiliMusicService(
         minInterval: Duration.zero,
+        lineProber: (_) async => 1,
         transport: (request) async {
           requests.add(request);
           final path = Uri.parse(request.url).path;
@@ -326,6 +333,7 @@ void main() {
       });
       final flaky = BiliMusicService(
         minInterval: Duration.zero,
+        lineProber: (_) async => 1,
         transport: (request) async {
           requests.add(request);
           final path = Uri.parse(request.url).path;
@@ -418,6 +426,7 @@ void main() {
       };
       service = BiliMusicService(
         minInterval: Duration.zero,
+        lineProber: (_) async => 1,
         transport: (request) async {
           requests.add(request);
           final path = Uri.parse(request.url).path;
@@ -642,6 +651,244 @@ void main() {
       expect(lines.length, 2);
       expect(lines.first.text, '故事的小黄花');
       expect(lines.first.atSeconds, 1.5);
+    });
+  });
+
+  group('phase 3 parts/favorites/lyrics/lines (Jason 1.1.77)', () {
+    late Map<String, BiliHttpResponse> byPath;
+    late List<BiliHttpRequest> requests;
+    late BiliMusicService service;
+
+    BiliHttpResponse ok(Map<String, dynamic> data) =>
+        BiliHttpResponse(statusCode: 200, data: {'code': 0, 'data': data});
+
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      requests = [];
+      byPath = {
+        '/x/frontend/finger/spi': ok({'b_3': 'buvid3v', 'b_4': 'buvid4v'}),
+        '/x/web-interface/nav': ok({
+          'isLogin': false,
+          'wbi_img': {
+            'img_url':
+                'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+            'sub_url':
+                'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+          },
+        }),
+        '/x/web-interface/view': ok({
+          'aid': 999,
+          'bvid': 'BV999',
+          'cid': 101,
+          'duration': 7200,
+          'owner': {'name': '合集UP'},
+          'pages': [
+            {'cid': 101, 'page': 1, 'part': '001. 夜曲-周杰伦', 'duration': 228},
+            {'cid': 102, 'page': 2, 'part': '002. 晴天-周杰伦', 'duration': 270},
+            {'cid': 103, 'page': 3, 'part': '003. 稻香-周杰伦', 'duration': 224},
+          ],
+        }),
+        '/x/player/wbi/playurl': ok({
+          'dash': {
+            'audio': [
+              {
+                'baseUrl': 'https://slow.example/a.m4s',
+                'backupUrl': ['https://fast.example/a.m4s'],
+                'bandwidth': 216000,
+              },
+              {'baseUrl': 'https://low.example/a.m4s', 'bandwidth': 64000},
+            ],
+            'flac': {
+              'audio': {
+                'baseUrl': 'https://flac.example/a.m4s',
+                'bandwidth': 900000,
+              },
+            },
+          },
+        }),
+      };
+      service = BiliMusicService(
+        minInterval: Duration.zero,
+        lineProber: (url) async => url.host.startsWith('fast') ? 500000 : 20000,
+        transport: (request) async {
+          requests.add(request);
+          final path = Uri.parse(request.url).path;
+          return byPath[path] ??
+              const BiliHttpResponse(
+                statusCode: 404,
+                data: {'code': -404, 'message': 'not found'},
+              );
+        },
+      );
+    });
+
+    const track = BiliTrack(
+      aid: 999,
+      bvid: 'BV999',
+      title: '周杰伦合集',
+      author: '',
+      durationSeconds: 7200,
+    );
+
+    test('detail returns all parts with total duration', () async {
+      final detail = await service.fetchDetail(track);
+      expect(detail.pages.length, 3);
+      expect(detail.pages[1].part, '002. 晴天-周杰伦');
+      expect(detail.totalDurationSeconds, 722);
+      expect(detail.track.durationSeconds, 7200);
+      // Cached: second call does not re-ask view.
+      final before = requests.length;
+      await service.fetchDetail(track);
+      expect(requests.length, before);
+    });
+
+    test(
+      'resolve page 2 uses its cid, fastest line first, flac last',
+      () async {
+        final resolved = await service.resolveAudio(track, pageIndex: 1);
+        expect(resolved.pageIndex, 1);
+        expect(resolved.page.part, contains('晴天'));
+        final playurl = requests.lastWhere(
+          (r) => r.url.contains('/x/player/wbi/playurl'),
+        );
+        expect(playurl.query['cid'], 102);
+        expect(resolved.urls.first.host, 'fast.example');
+        expect(resolved.urls.last.host, 'flac.example');
+      },
+    );
+
+    test('lyrics fall back to LRCLIB when no subtitles', () async {
+      byPath['/x/player/wbi/v2'] = ok({
+        'subtitle': {'subtitles': <Object?>[]},
+      });
+      byPath['/api/search'] = const BiliHttpResponse(
+        statusCode: 200,
+        data: [
+          {'syncedLyrics': '[00:01.50]一群嗜血的蚂蚁\n[00:04.00]被腐肉所吸引'},
+        ],
+      );
+      final lines = await service.fetchLyrics(
+        track,
+        pageIndex: 0,
+        partTitle: '001. 夜曲-周杰伦',
+      );
+      expect(lines.length, 2);
+      expect(lines.first.text, '一群嗜血的蚂蚁');
+      final req = requests.lastWhere((r) => r.url.contains('lrclib'));
+      expect(req.query['track_name'], '夜曲');
+    });
+
+    test('cleanSongTitle and parseLrc', () {
+      expect(BiliMusicService.cleanSongTitle('001. 夜曲-周杰伦'), '夜曲');
+      expect(BiliMusicService.cleanSongTitle('【无损】晴天 (官方MV)'), '晴天');
+      final lines = BiliMusicService.parseLrc('[01:02.5]歌词\n[00:03]先唱');
+      expect(lines.first.text, '先唱');
+      expect(lines.last.atSeconds, 62.5);
+    });
+
+    test('local folders create/add/remove signed out', () async {
+      final folder = await service.createLocalFolder('我的最爱');
+      await service.addLocalFavorite(folder.id, track);
+      await service.addLocalFavorite(folder.id, track); // dedupe
+      var tracks = await service.localFolderTracks(folder.id);
+      expect(tracks.length, 1);
+      expect(await service.localFavoriteIdentities(), contains(track.identity));
+      await service.removeLocalFavorite(folder.id, track);
+      tracks = await service.localFolderTracks(folder.id);
+      expect(tracks, isEmpty);
+      expect((await service.localFolders()).single.title, '我的最爱');
+    });
+
+    test('remote favorite create/deal forms carry csrf', () async {
+      byPath['/x/passport-login/web/qrcode/poll'] = const BiliHttpResponse(
+        statusCode: 200,
+        data: {
+          'code': 0,
+          'data': {'code': 0, 'message': '', 'refresh_token': 'rt'},
+        },
+        headers: {
+          'set-cookie': [
+            'SESSDATA=s; Path=/',
+            'bili_jct=jct9; Path=/',
+            'DedeUserID=42; Path=/',
+          ],
+        },
+      );
+      await service.pollQrCode('k');
+      byPath['/x/v3/fav/folder/add'] = ok({
+        'id': 2002,
+        'title': '新歌单',
+        'media_count': 0,
+      });
+      final folder = await service.createFolder('新歌单');
+      expect(folder.id, '2002');
+      final add = requests.lastWhere(
+        (r) => r.url.contains('/x/v3/fav/folder/add'),
+      );
+      expect(add.body, contains('csrf=jct9'));
+      expect(add.body, contains('title='));
+
+      byPath['/x/v3/fav/resource/deal'] = ok({});
+      await service.dealFavorite(track: track, addFolderIds: ['2002']);
+      final deal = requests.lastWhere(
+        (r) => r.url.contains('/x/v3/fav/resource/deal'),
+      );
+      expect(deal.body, contains('rid=999'));
+      expect(deal.body, contains('add_media_ids=2002'));
+      expect(deal.body, contains('csrf=jct9'));
+    });
+
+    test('audio relay forwards range and headers', () async {
+      // Full-suite runs install a mock HttpClient (400s); use a
+      // real one for this loopback relay test.
+      await HttpOverrides.runZoned(
+        () async {
+          String? seenRange;
+          String? seenReferer;
+          final upstream = await HttpServer.bind(
+            InternetAddress.loopbackIPv4,
+            0,
+          );
+          upstream.listen((request) async {
+            seenRange = request.headers.value('range');
+            seenReferer = request.headers.value('referer');
+            request.response.statusCode = 206;
+            request.response.headers.set('content-type', 'audio/mp4');
+            request.response.headers.set('content-range', 'bytes 0-3/4');
+            request.response.add([1, 2, 3, 4]);
+            await request.response.close();
+          });
+          addTearDown(() => upstream.close(force: true));
+          final relay = await BiliAudioRelay.open(
+            Uri.parse('http://127.0.0.1:${upstream.port}/a.m4s'),
+            biliPlaybackHeaders(),
+          );
+          final client = HttpClient();
+          addTearDown(() => client.close(force: true));
+          final request = await client.getUrl(relay);
+          request.headers.set('Range', 'bytes=0-3');
+          final response = await request.close();
+          final bytes = await response.fold<List<int>>(
+            [],
+            (acc, chunk) => acc..addAll(chunk),
+          );
+          expect(response.statusCode, 206);
+          expect(bytes, [1, 2, 3, 4]);
+          expect(seenRange, 'bytes=0-3');
+          expect(seenReferer, biliReferer);
+        },
+        createHttpClient: (context) =>
+            _RealHttpOverrides().createHttpClient(context),
+      );
+    });
+
+    test('app login candidates: scheme then https app-link', () {
+      final candidates = biliAppLoginCandidates(
+        'https://passport.bilibili.com/h5-app/passport/login/scan?k=1',
+      );
+      expect(candidates.first.scheme, 'bilibili');
+      expect(candidates.last.scheme, 'https');
+      expect(candidates.last.host, 'passport.bilibili.com');
     });
   });
 }
