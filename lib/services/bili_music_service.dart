@@ -729,8 +729,8 @@ class BiliMusicService {
 
   /// Anonymous buvid cookies: ranking/search answer -352 without
   /// them from many networks. Best-effort, never blocks content.
-  Future<void> _ensureBuvid() async {
-    if (_buvidReady || _session.cookie.contains('buvid3=')) {
+  Future<void> _ensureBuvid({bool force = false}) async {
+    if (!force && (_buvidReady || _session.cookie.contains('buvid3='))) {
       _buvidReady = true;
       return;
     }
@@ -1081,10 +1081,20 @@ class BiliMusicService {
 
   /// Resolve a track to its best entitled DASH audio stream.
   /// Resolved at play time only: stream URLs expire.
-  Future<({Uri url, Map<String, String> headers})> resolveAudio(
-    BiliTrack track,
-  ) async {
+  ///
+  /// Verified against the real API (2026-12-31, signed out):
+  /// without buvid cookies /x/web-interface/view answers -412
+  /// from many networks, and the audio CDN answers 403 without
+  /// a Referer header. So buvid is ensured here (not only on
+  /// the home/search paths), a -412/-352 answer refreshes
+  /// buvid + WBI keys and retries once, and every candidate
+  /// (primary, backups, lower bandwidths) is returned so the
+  /// player can fall through lines instead of failing the song.
+  Future<
+    ({Uri url, List<Uri> urls, Map<String, String> headers})
+  > resolveAudio(BiliTrack track) async {
     await loadSession();
+    await _ensureBuvid();
     if (track.aid <= 0 && track.bvid.isEmpty) {
       // QQ/Netease chart track: match the Bilibili video first.
       if (track.searchKeyword.isEmpty) {
@@ -1096,6 +1106,19 @@ class BiliMusicService {
       }
       track = found.tracks.first;
     }
+    try {
+      return await _resolveAudioOnce(track);
+    } on BiliException catch (e) {
+      if (e.code != -412 && e.code != -352) rethrow;
+      // Risk-control answer: fresh buvid + fresh WBI keys, once.
+      await _ensureBuvid(force: true);
+      await refreshProfile();
+      return _resolveAudioOnce(track);
+    }
+  }
+
+  Future<({Uri url, List<Uri> urls, Map<String, String> headers})>
+  _resolveAudioOnce(BiliTrack track) async {
     await _ensureWbiKeys();
     final view = await _getJson(
       '$_api/x/web-interface/view',
@@ -1130,17 +1153,25 @@ class BiliMusicService {
     final dash = data['dash'] is Map
         ? (data['dash'] as Map).cast<String, dynamic>()
         : const <String, dynamic>{};
-    final candidates = <({String url, int bandwidth})>[];
+    final candidates = <({List<String> urls, int bandwidth})>[];
     void collect(Object? list) {
       if (list is! List) return;
       for (final item in list) {
         if (item is! Map) continue;
         final map = item.cast<String, dynamic>();
-        final url =
-            map['baseUrl'] as String? ?? map['base_url'] as String? ?? '';
-        if (url.isEmpty) continue;
+        final urls = <String>[
+          if ((map['baseUrl'] as String? ?? '').isNotEmpty)
+            map['baseUrl'] as String,
+          if ((map['base_url'] as String? ?? '').isNotEmpty)
+            map['base_url'] as String,
+          for (final key in ['backupUrl', 'backup_url'])
+            if (map[key] is List)
+              for (final u in map[key] as List)
+                if (u is String && u.isNotEmpty) u,
+        ];
+        if (urls.isEmpty) continue;
         candidates.add((
-          url: url,
+          urls: urls,
           bandwidth: (map['bandwidth'] as num? ?? 0).toInt(),
         ));
       }
@@ -1157,9 +1188,13 @@ class BiliMusicService {
       throw const BiliException('这个视频没有可用的音频流（可能需要大会员或已下架）。');
     }
     candidates.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
-    return (
-      url: Uri.parse(candidates.first.url),
-      headers: biliPlaybackHeaders(),
-    );
+    final urls = <Uri>[];
+    for (final candidate in candidates) {
+      for (final raw in candidate.urls) {
+        final uri = Uri.tryParse(raw);
+        if (uri != null && !urls.contains(uri)) urls.add(uri);
+      }
+    }
+    return (url: urls.first, urls: urls, headers: biliPlaybackHeaders());
   }
 }
