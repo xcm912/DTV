@@ -20,8 +20,15 @@ enum PlayerKernel {
 /// backend, so MPV is the only (and default) option there.
 List<PlayerKernel> playerKernelsFor(TargetPlatform platform) =>
     switch (platform) {
-      TargetPlatform.android => const [PlayerKernel.exoplayer, PlayerKernel.mpv],
-      TargetPlatform.iOS => const [PlayerKernel.automatic, PlayerKernel.mpv, PlayerKernel.system],
+      TargetPlatform.android => const [
+        PlayerKernel.exoplayer,
+        PlayerKernel.mpv,
+      ],
+      TargetPlatform.iOS => const [
+        PlayerKernel.automatic,
+        PlayerKernel.mpv,
+        PlayerKernel.system,
+      ],
       TargetPlatform.windows => const [PlayerKernel.mpv],
       _ => const [PlayerKernel.mpv],
     };
@@ -38,21 +45,44 @@ class PlayerKernelStore {
   static PlayerKernel get current =>
       _current ?? defaultPlayerKernel(defaultTargetPlatform);
 
+  static bool _hasManualChoice = false;
+
+  /// True only when the user explicitly picked a kernel (settings
+  /// or the TV live menu). Distinguishes "never touched it" from
+  /// "chose ExoPlayer on purpose" so TV live can default to MPV
+  /// without overriding a deliberate choice.
+  static bool get hasManualChoice => _hasManualChoice;
+
   static Future<PlayerKernel> load() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(_key);
     final available = playerKernelsFor(defaultTargetPlatform);
-    _current = available.where((k) => k.name == saved).firstOrNull ??
+    _hasManualChoice = available.any((k) => k.name == saved);
+    _current =
+        available.where((k) => k.name == saved).firstOrNull ??
         defaultPlayerKernel(defaultTargetPlatform);
     return _current!;
   }
 
   static Future<void> save(PlayerKernel kernel) async {
     _current = kernel;
+    _hasManualChoice = true;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, kernel.name);
   }
 
   @visibleForTesting
-  static void resetForTest() => _current = null;
+  static void resetForTest() {
+    _current = null;
+    _hasManualChoice = false;
+  }
 }
+
+/// Kernel for the TV live page. Jason's TV box drops frames badly
+/// on the default ExoPlayer live path while MPV plays the same
+/// channels smoothly, so TV live defaults to MPV; a kernel the
+/// user picked explicitly always wins. VOD defaults are untouched.
+PlayerKernel effectiveTvLiveKernel({
+  required PlayerKernel current,
+  required bool hasManualChoice,
+}) => hasManualChoice ? current : PlayerKernel.mpv;

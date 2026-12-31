@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/config_service.dart';
+import '../services/live_service.dart' show isBuiltinLiveUrl;
 import '../services/subscription_service.dart';
 import '../models/subscription.dart';
 import '../services/qr_input_service.dart';
@@ -42,8 +43,19 @@ class _SubscriptionManagePageState
     String? error;
     var saving = false;
 
-    // Shared by manual entry and phone QR input.
-    Future<Subscription> save(String name, String rawUrl, bool auto) async {
+    // Shared by manual entry and phone QR input. Returns null for
+    // the built-in live shortcut: that adds a live source directly
+    // (no downloadable config, nothing to refresh).
+    Future<Subscription?> save(String name, String rawUrl, bool auto) async {
+      if (isBuiltinLiveUrl(rawUrl)) {
+        await ref.read(subscriptionServiceProvider).addBuiltinLiveSource(name);
+        if (sub != null) {
+          await ref
+              .read(subscriptionServiceProvider)
+              .deleteSubscription(sub.id);
+        }
+        return null;
+      }
       final url = SubscriptionService.parseAddress(rawUrl).toString();
       final newSub = Subscription(
         id: sub?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
@@ -57,9 +69,9 @@ class _SubscriptionManagePageState
       return newSub;
     }
 
-    Future<void> finish(Subscription newSub) async {
+    Future<void> finish(Subscription? newSub) async {
       await _load();
-      if (mounted && (sub == null || sub.url != newSub.url)) {
+      if (newSub != null && mounted && (sub == null || sub.url != newSub.url)) {
         _refreshSingle(newSub);
       }
     }
@@ -144,7 +156,9 @@ class _SubscriptionManagePageState
                           if (mounted) {
                             ScaffoldMessenger.of(this.context).showSnackBar(
                               SnackBar(
-                                content: Text('已通过手机扫码添加订阅 "${newSub.name}"'),
+                                content: Text(
+                                  '已通过手机扫码添加 "${newSub?.name ?? '直播'}"',
+                                ),
                                 behavior: SnackBarBehavior.floating,
                               ),
                             );

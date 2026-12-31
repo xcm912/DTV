@@ -5,6 +5,7 @@ import 'package:echotv/models/live.dart';
 import 'package:echotv/providers/android_tv_provider.dart';
 import 'package:echotv/services/ad_block_service.dart';
 import 'package:echotv/services/live_service.dart';
+import 'package:echotv/services/player_kernel.dart';
 import 'package:echotv/widgets/tv_live_overlay.dart';
 import 'package:echotv/widgets/video_player.dart';
 import 'package:flutter/material.dart';
@@ -172,6 +173,8 @@ void main() {
       final log = await showLive(tester);
       // Preview hint strip, no control bar over the picture.
       expect(find.textContaining('上下换台'), findsOneWidget);
+      // No whole-picture focus frame on the immersive live page.
+      expect(find.byKey(const ValueKey('tv-player-focus-frame')), findsNothing);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
@@ -310,6 +313,24 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
+    testWidgets('back asks before leaving live, cancel keeps watching', (
+      tester,
+    ) async {
+      final log = await showLive(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('退出直播？'), findsOneWidget);
+      expect(find.text('继续看'), findsOneWidget);
+      // Default focus is 继续看: confirm stays.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(find.text('退出直播？'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(log.zaps, [1]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('dead channel error state: zap/menu/confirm still work', (
       tester,
     ) async {
@@ -352,6 +373,23 @@ void main() {
       expect(isBuiltinLiveUrl(' 3333 '), isTrue);
       expect(isBuiltinLiveUrl(builtinLiveUrl), isTrue);
       expect(isBuiltinLiveUrl('https://example.com/live.m3u'), isFalse);
+    });
+
+    test('tv live kernel defaults to MPV, manual choice wins', () {
+      expect(
+        effectiveTvLiveKernel(
+          current: PlayerKernel.exoplayer,
+          hasManualChoice: false,
+        ),
+        PlayerKernel.mpv,
+      );
+      expect(
+        effectiveTvLiveKernel(
+          current: PlayerKernel.exoplayer,
+          hasManualChoice: true,
+        ),
+        PlayerKernel.exoplayer,
+      );
     });
 
     test('bundled channel list parses offline with groups', () async {

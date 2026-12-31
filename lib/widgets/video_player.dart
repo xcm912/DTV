@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
+import '../services/android_video_backend.dart';
 import '../services/episode_label.dart';
 import '../services/hdr_format.dart';
 import '../services/ios_video_backend.dart';
@@ -86,6 +87,11 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
 
   /// TV live page only: see ZenVideoControls.tvLiveConfig.
   final TvLiveConfig? Function()? tvLiveConfig;
+
+  /// Per-surface kernel override (TV live defaults to MPV, manual
+  /// choice wins). Null keeps the global kernel choice; VOD never
+  /// sets this.
+  final PlayerKernel? kernelOverride;
   final Function(Duration position, Duration duration, {bool isFinal})?
   onProgress;
   final VoidCallback? onEnded;
@@ -139,6 +145,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.onTvMediaPlayKey,
     this.tvPreview = false,
     this.tvLiveConfig,
+    this.kernelOverride,
     this.onProgress,
     this.onEnded,
     this.onRetry,
@@ -467,9 +474,23 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           canUseCompatibility &&
           (_playbackEngine == IosPlaybackEngine.compatibility ||
               (allowAutomaticCompatibility && compatibility));
-      Uri backendUrl(Uri address) => usingCompatibility
-          ? IosVideoBackend.compatibilityUrl(address)
-          : address;
+      Uri backendUrl(Uri address) {
+        if (usingCompatibility) {
+          return IosVideoBackend.compatibilityUrl(address);
+        }
+        // Android per-surface kernel override (TV live): route
+        // this stream only, global choice untouched.
+        final override = widget.kernelOverride;
+        if (defaultTargetPlatform == TargetPlatform.android &&
+            override != null &&
+            override != PlayerKernelStore.current) {
+          return override == PlayerKernel.mpv
+              ? AndroidVideoBackend.mpvUrl(address, live: widget.isLive)
+              : AndroidVideoBackend.nativeUrl(address);
+        }
+        return address;
+      }
+
       Future<VideoPlayerController> openWithFallback(
         Uri address,
         Map<String, String> requestHeaders, {
@@ -479,7 +500,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         if (!usingCompatibility) {
           try {
             return await _openVideo(
-              address,
+              backendUrl(address),
               requestHeaders,
               hlsHint,
               volume,
@@ -617,7 +638,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           ? (usingCompatibility ? HdrKernel.mpv : HdrKernel.iosSystem)
           : isWindows
           ? HdrKernel.mpv
-          : PlayerKernelStore.current == PlayerKernel.mpv
+          : (widget.kernelOverride ?? PlayerKernelStore.current) ==
+                PlayerKernel.mpv
           ? HdrKernel.mpv
           : HdrKernel.exoplayer;
       _updateHdrHint(usingCompatibility: usingCompatibility);

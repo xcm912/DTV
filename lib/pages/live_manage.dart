@@ -231,6 +231,10 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
       updated[index] = saved;
     }
     await ref.read(configServiceProvider).saveLiveSources(updated);
+    // A source the user just added/edited is the one they want to
+    // watch: make it the one the live page opens (it used to open
+    // the first source, so a new source looked empty).
+    await ref.read(configServiceProvider).setSelectedLiveSourceKey(saved.key);
     if (mounted) setState(() => _sources = updated);
   }
 

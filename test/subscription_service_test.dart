@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:echotv/models/site.dart';
 import 'package:echotv/models/subscription.dart';
 import 'package:echotv/services/config_service.dart';
+import 'package:echotv/services/live_service.dart';
 import 'package:echotv/services/subscription_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -114,5 +115,38 @@ void main() {
         'https://example.test/sub');
     expect(() => SubscriptionService.parseAddress('9999'),
         throwsA(isA<FormatException>()));
+  });
+
+  test('built-in live shortcut adds a live source and selects it', () async {
+    final sync = SubscriptionService(config);
+    final source = await sync.addBuiltinLiveSource('1');
+    expect(source.name, '1');
+    expect(source.url, builtinLiveUrl);
+    expect(source.epg, builtinLiveEpg);
+    final lives = await config.getLiveSourcesAll();
+    expect(lives.map((s) => s.url), [builtinLiveUrl]);
+    // The live page opens the just-added source.
+    expect(await config.getSelectedLiveSourceKey(), source.key);
+    // Adding again updates in place, never duplicates.
+    final again = await sync.addBuiltinLiveSource('2');
+    expect(again.key, source.key);
+    expect((await config.getLiveSourcesAll()).length, 1);
+    expect((await config.getLiveSourcesAll()).single.name, '2');
+  });
+
+  test('subscription handing down the shortcut code stores canonical live url',
+      () async {
+    final sync = SubscriptionService(config);
+    await sync.importFromJson({
+      'lives': {
+        'a': {'name': '内置', 'url': '3333'},
+        'b': {'name': '普通', 'url': 'https://example.test/live.m3u'},
+      },
+    });
+    final lives = await config.getLiveSourcesAll();
+    expect(lives.firstWhere((s) => s.key == 'a').url, builtinLiveUrl);
+    expect(lives.firstWhere((s) => s.key == 'a').epg, builtinLiveEpg);
+    expect(lives.firstWhere((s) => s.key == 'b').url,
+        'https://example.test/live.m3u');
   });
 }

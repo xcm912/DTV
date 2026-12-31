@@ -335,11 +335,24 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     // behind it; player ticks rebuilding the overlay (and the live
     // config behind it) made category/channel movement stutter.
     if (_showChannelList && !_showSettings) return;
-    if (_displayToggles ||
-        _showSettings ||
+    final stateChanged =
         previous?.isInitialized != value.isInitialized ||
         previous?.isBuffering != value.isBuffering ||
-        previous?.errorDescription != value.errorDescription) {
+        previous?.isPlaying != value.isPlaying ||
+        previous?.errorDescription != value.errorDescription;
+    if (stateChanged || _showSettings) {
+      setState(() {});
+      return;
+    }
+    // Position ticks arrive several times a second; rebuilding the
+    // whole control stack per tick is the main-thread cost behind
+    // "操作不够丝滑" on TV boxes (live preview and collection
+    // playback alike). The bars only need one refresh a second;
+    // the immersive live picture needs none (hint strip is static
+    // text, state changes handled above).
+    if (_tvLive && !_displayToggles) return;
+    if (_displayToggles &&
+        value.position.inSeconds != previous?.position.inSeconds) {
       setState(() {});
     }
   }
@@ -914,6 +927,43 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     }
   }
 
+  bool _exitDialogOpen = false;
+
+  /// TV live back: ask first (Jason: one stray press dumped him
+  /// back home). Default focus stays on 继续看.
+  Future<void> _confirmExitLive() async {
+    if (_exitDialogOpen || !mounted) return;
+    // Fullscreen back just leaves fullscreen; the confirm guards
+    // leaving the live page itself.
+    if (_chewieController?.isFullScreen == true) {
+      _chewieController?.exitFullScreen();
+      return;
+    }
+    _exitDialogOpen = true;
+    final exit = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (context) => AlertDialog(
+        title: const Text('退出直播？'),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('继续看'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('退出直播'),
+          ),
+        ],
+      ),
+    );
+    _exitDialogOpen = false;
+    if (exit == true && mounted) {
+      Navigator.of(context, rootNavigator: true).pop();
+    }
+  }
+
   KeyEventResult _handleRemoteKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) {
       _seekRepeatCount = 0;
@@ -1108,13 +1158,15 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     if (_latestValue?.hasError ?? false) {
       _reclaimLiveFocus();
       return PopScope(
-        canPop: !_showSettings && !_showChannelList,
+        canPop: !_showSettings && !_showChannelList && !_tvLive,
         onPopInvokedWithResult: (didPop, result) {
           if (didPop) return;
           if (_showChannelList) {
             _closeChannelList();
-          } else {
+          } else if (_showSettings) {
             _closeSettingsLayer();
+          } else if (_tvLive) {
+            _confirmExitLive();
           }
         },
         child: Focus(
@@ -1194,13 +1246,15 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         child: PopScope(
           // Back closes the settings overlay layer first; only then does
           // it exit fullscreen / leave the page.
-          canPop: !_showSettings && !_showChannelList,
+          canPop: !_showSettings && !_showChannelList && !_tvLive,
           onPopInvokedWithResult: (didPop, result) {
             if (didPop) return;
             if (_showChannelList) {
               _closeChannelList();
-            } else {
+            } else if (_showSettings) {
               _closeSettingsLayer();
+            } else if (_tvLive) {
+              _confirmExitLive();
             }
           },
           child: Focus(
@@ -1343,6 +1397,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                       // plus a hint of what confirm does. In fullscreen
                       // the root node is the resting state, so no frame.
                       if (_isTv &&
+                          !_tvLive &&
                           _rootFocused &&
                           _chewieController?.isFullScreen != true)
                         Positioned.fill(

@@ -40,7 +40,13 @@ class _LivePageState extends ConsumerState<LivePage> {
   // TV live: favourite channel names (persisted), kernel choice and
   // a revision bump to reopen the stream after a kernel switch.
   Set<String> _favoriteNames = {};
-  PlayerKernel _kernel = PlayerKernelStore.current;
+  // TV live defaults to MPV (ExoPlayer drops frames on Jason's TV
+  // box); a manually picked kernel always wins. Resolved again
+  // after the persisted choice loads in initState.
+  PlayerKernel _kernel = effectiveTvLiveKernel(
+    current: PlayerKernelStore.current,
+    hasManualChoice: PlayerKernelStore.hasManualChoice,
+  );
   int _playbackRevision = 0;
   // Automatic source fallback (Jason: several live sources set up,
   // the first invalid must not trap him): on entry, a source that
@@ -82,7 +88,13 @@ class _LivePageState extends ConsumerState<LivePage> {
       });
     });
     PlayerKernelStore.load().then((kernel) {
-      if (mounted) setState(() => _kernel = kernel);
+      if (!mounted) return;
+      setState(
+        () => _kernel = effectiveTvLiveKernel(
+          current: kernel,
+          hasManualChoice: PlayerKernelStore.hasManualChoice,
+        ),
+      );
     });
   }
 
@@ -105,15 +117,22 @@ class _LivePageState extends ConsumerState<LivePage> {
   void _loadSources() async {
     final configService = ref.read(configServiceProvider);
     final sources = await configService.getLiveSources();
-    if (sources.isNotEmpty && mounted) {
-      setState(() {
-        _sources = sources;
-        _selectedSource = sources.first;
-      });
-      _triedSourceKeys.clear();
-      _autoFallbackArmed = true;
-      _loadChannels(sources.first);
-    }
+    if (sources.isEmpty || !mounted) return;
+    // Open the source the user last chose / just added, not always
+    // the first one (a newly added source sits at the end and
+    // looked like it had no content).
+    final preferredKey = await configService.getSelectedLiveSourceKey();
+    if (!mounted) return;
+    final initial =
+        sources.where((s) => s.key == preferredKey).firstOrNull ??
+        sources.first;
+    setState(() {
+      _sources = sources;
+      _selectedSource = initial;
+    });
+    _triedSourceKeys.clear();
+    _autoFallbackArmed = true;
+    _loadChannels(initial);
   }
 
   LiveSource? get _nextUntriedSource {
@@ -178,6 +197,9 @@ class _LivePageState extends ConsumerState<LivePage> {
     if (!mounted || request != _sourceRequest) return;
     if (channels.isEmpty && _fallbackToNextSource('没有可用频道')) return;
     _sourceLoadedAt = DateTime.now();
+    if (channels.isNotEmpty) {
+      ref.read(configServiceProvider).setSelectedLiveSourceKey(source.key);
+    }
     setState(() {
       _channels = channels;
       _isLoading = false;
@@ -283,7 +305,7 @@ class _LivePageState extends ConsumerState<LivePage> {
     _autoFallbackArmed = false;
     _pendingChannel = next;
     _zapTimer?.cancel();
-    _zapTimer = Timer(const Duration(milliseconds: 350), () {
+    _zapTimer = Timer(const Duration(milliseconds: 200), () {
       final pending = _pendingChannel;
       _pendingChannel = null;
       if (!mounted || pending == null || pending == _currentChannel) return;
@@ -358,12 +380,48 @@ class _LivePageState extends ConsumerState<LivePage> {
   /// right/confirm-in-fullscreen = channel overlay, menu = live
   /// settings. All key handling lives in the player controls.
   Widget _buildTvLayout(ThemeData theme) {
+    final playing = _currentChannel != null && !_isLoading;
     return Scaffold(
       backgroundColor: Colors.black,
-      body: _currentChannel != null && !_isLoading
+      // Placeholder (loading / no channels): back asks first, like
+      // the playing state does in the player controls, so one
+      // stray press cannot dump the user back home.
+      body: playing
           ? _buildPlayer(tv: true)
-          : _buildTvPlaceholder(),
+          : PopScope(
+              canPop: false,
+              onPopInvokedWithResult: (didPop, result) {
+                if (!didPop) _confirmExitLive();
+              },
+              child: _buildTvPlaceholder(),
+            ),
     );
+  }
+
+  bool _exitDialogOpen = false;
+
+  Future<void> _confirmExitLive() async {
+    if (_exitDialogOpen || !mounted) return;
+    _exitDialogOpen = true;
+    final exit = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('退出直播？'),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('继续看'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('退出直播'),
+          ),
+        ],
+      ),
+    );
+    _exitDialogOpen = false;
+    if (exit == true && mounted) Navigator.of(context).pop();
   }
 
   /// Loading / no-channel TV state. This MUST hold remote focus:
@@ -385,6 +443,11 @@ class _LivePageState extends ConsumerState<LivePage> {
           return KeyEventResult.ignored;
         }
         final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.escape ||
+            key == LogicalKeyboardKey.goBack) {
+          if (event is KeyDownEvent) _confirmExitLive();
+          return KeyEventResult.handled;
+        }
         if (key == LogicalKeyboardKey.contextMenu ||
             key == LogicalKeyboardKey.select ||
             key == LogicalKeyboardKey.enter ||
@@ -520,7 +583,10 @@ class _LivePageState extends ConsumerState<LivePage> {
           });
         }
       },
-      kernelLabels: kernels.map((k) => k.label).toList(),
+      kernelLabels: [
+        for (final k in kernels)
+          k == PlayerKernel.mpv ? '${k.label}（直播推荐）' : k.label,
+      ],
       kernelIndex: kernels.indexOf(_kernel).clamp(0, kernels.length - 1),
       onKernelSelected: (index) {
         if (index < 0 || index >= kernels.length) return;
@@ -663,6 +729,9 @@ class _LivePageState extends ConsumerState<LivePage> {
         onPlaybackFailed: _onPlaybackFailed,
         playbackRevision: _playbackRevision,
         tvLiveConfig: tv ? _tvLiveConfig : null,
+        // TV live kernel (MPV by default, manual choice wins);
+        // VOD and non-TV live keep the global kernel untouched.
+        kernelOverride: tv ? _kernel : null,
         httpHeaders: {
           ...?_selectedSource?.requestHeaders,
           ..._currentChannel!.requestHeaders,

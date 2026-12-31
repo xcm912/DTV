@@ -61,12 +61,41 @@ class AndroidVideoBackend extends VideoPlayerPlatform {
   /// compatibility scheme; video playback never generates it.
   static const mpvScheme = 'dtv-video-compatibility';
 
+  /// Force the native ExoPlayer backend for one stream even when
+  /// the global kernel choice is MPV (TV live menu picked
+  /// ExoPlayer explicitly).
+  static const nativeScheme = 'dtv-video-native';
+
+  static Uri mpvUrl(Uri uri, {bool live = false}) => Uri(
+    scheme: mpvScheme,
+    queryParameters: {'url': uri.toString(), if (live) 'live': '1'},
+  );
+
+  static Uri nativeUrl(Uri uri) =>
+      Uri(scheme: nativeScheme, queryParameters: {'url': uri.toString()});
+
   @override
   Future<int?> createWithOptions(VideoCreationOptions options) async {
     final source = options.dataSource;
     final uri = Uri.tryParse(source.uri ?? '');
     final forceMpv =
         source.sourceType == DataSourceType.network && uri?.scheme == mpvScheme;
+    final forceNative =
+        source.sourceType == DataSourceType.network &&
+        uri?.scheme == nativeScheme;
+    if (forceNative) {
+      return _native.createWithOptions(
+        VideoCreationOptions(
+          viewType: options.viewType,
+          dataSource: DataSource(
+            sourceType: DataSourceType.network,
+            uri: uri!.queryParameters['url'],
+            formatHint: source.formatHint,
+            httpHeaders: source.httpHeaders,
+          ),
+        ),
+      );
+    }
     if (!forceMpv && PlayerKernelStore.current != PlayerKernel.mpv) {
       return _native.createWithOptions(options);
     }
@@ -91,7 +120,10 @@ class AndroidVideoBackend extends VideoPlayerPlatform {
     if (mpv is NativePlayer) {
       await applyMpvPlaybackProperties(
         mpv.setProperty,
-        isLive: false,
+        // Live streams wrapped by the TV live page carry live=1;
+        // creation-time tuning used to hardcode VOD, so live got
+        // the deep VOD cache/framedrop profile.
+        isLive: uri?.queryParameters['live'] == '1',
         platform: MpvPlatform.android,
       );
     }
