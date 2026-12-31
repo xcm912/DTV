@@ -5,12 +5,24 @@ import 'dart:typed_data';
 import 'package:charset/charset.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:xml/xml.dart';
 import '../models/live.dart';
 import '../providers/settings_provider.dart';
 
 final liveServiceProvider = Provider((ref) => LiveService(ref));
+
+/// Built-in live subscription (Jason 1.1.69): adding a live source
+/// whose link is the shortcut code stores this URL instead; the
+/// channel list ships in the app bundle so it lists offline. The
+/// guide still comes from the public EPG the list declares.
+const builtinLiveUrl = 'builtin://3333';
+const builtinLiveEpg = 'https://live.fanmingming.com/e.xml.gz';
+const builtinLiveAsset = 'assets/live_builtin.m3u';
+
+bool isBuiltinLiveUrl(String url) =>
+    url.trim() == '3333' || url.trim() == builtinLiveUrl;
 
 class LiveService {
   final Ref _ref;
@@ -30,6 +42,17 @@ class LiveService {
   Future<List<LiveChannel>> fetchChannels(LiveSource source) async {
     lastError = null;
     try {
+      if (isBuiltinLiveUrl(source.url)) {
+        final content = await rootBundle.loadString(builtinLiveAsset);
+        final channels = parseLiveChannels(
+          content,
+          Uri.parse('https://live.fanmingming.com/tv/m3u/itv.m3u'),
+        );
+        if (channels.isEmpty) {
+          lastError = '内置直播频道加载失败，请重新添加该直播源';
+        }
+        return _filterTeenage(channels);
+      }
       final response = await _dio.get<List<int>>(
         source.url,
         options: Options(
@@ -49,17 +72,7 @@ class LiveService {
         return channels;
       }
 
-      final isTeenageMode = _ref.read(teenageModeProvider);
-      if (!isTeenageMode) return channels;
-
-      final filteredKeywords = _ref.read(filteredKeywordsProvider);
-
-      return channels.where((c) {
-        final content = '${c.name}${c.group ?? ''}'.toLowerCase();
-        return !filteredKeywords.any(
-          (kw) => content.contains(kw.toLowerCase()),
-        );
-      }).toList();
+      return _filterTeenage(channels);
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       lastError = status != null
@@ -72,13 +85,25 @@ class LiveService {
     }
   }
 
+  List<LiveChannel> _filterTeenage(List<LiveChannel> channels) {
+    if (!_ref.read(teenageModeProvider)) return channels;
+    final filteredKeywords = _ref.read(filteredKeywordsProvider);
+    return channels.where((c) {
+      final content = '${c.name}${c.group ?? ''}'.toLowerCase();
+      return !filteredKeywords.any((kw) => content.contains(kw.toLowerCase()));
+    }).toList();
+  }
+
   /// Decode a live source body: UTF-8 first, GBK fallback (many txt
   /// sources are GBK-encoded), lossy UTF-8 as the last resort so the
   /// ASCII URLs still parse even if names come out garbled.
   static String decodeLiveContent(List<int> bytes) {
     if (bytes.isEmpty) return '';
     var data = bytes;
-    if (data.length >= 3 && data[0] == 0xef && data[1] == 0xbb && data[2] == 0xbf) {
+    if (data.length >= 3 &&
+        data[0] == 0xef &&
+        data[1] == 0xbb &&
+        data[2] == 0xbf) {
       data = data.sublist(3);
     }
     try {
@@ -100,7 +125,9 @@ class LiveService {
   static List<LiveChannel> parseLiveChannels(String content, Uri base) {
     final upper = content.toUpperCase();
     final looksM3u = upper.contains('#EXTINF') || upper.contains('#EXTM3U');
-    final first = looksM3u ? _parseM3U(content, base) : _parseTxt(content, base);
+    final first = looksM3u
+        ? _parseM3U(content, base)
+        : _parseTxt(content, base);
     if (first.isNotEmpty) return first;
     return looksM3u ? _parseTxt(content, base) : _parseM3U(content, base);
   }
@@ -109,9 +136,7 @@ class LiveService {
     r'^(.+?)\s*[,，]?\s*#genre#\s*[,，]?\s*$',
     caseSensitive: false,
   );
-  static final _urlSplitPattern = RegExp(
-    r'#(?=[a-zA-Z][a-zA-Z0-9+.-]*://)',
-  );
+  static final _urlSplitPattern = RegExp(r'#(?=[a-zA-Z][a-zA-Z0-9+.-]*://)');
   static const _liveSchemes = {
     'http',
     'https',
@@ -299,11 +324,16 @@ class LiveService {
     return channels;
   }
 
-  static void _channelHeader(Map<String, String> headers, String key, String value) {
+  static void _channelHeader(
+    Map<String, String> headers,
+    String key,
+    String value,
+  ) {
     final name = key.trim().toLowerCase().replaceFirst(RegExp(r'^http-'), '');
     final normalized = name == 'referrer' ? 'referer' : name;
     if (const {'user-agent', 'referer'}.contains(normalized) &&
-        value.trim().isNotEmpty && value.length <= 4096 &&
+        value.trim().isNotEmpty &&
+        value.length <= 4096 &&
         !value.contains(RegExp(r'[\r\n]'))) {
       headers[normalized] = value.trim();
     }
