@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:charset/charset.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,17 +23,31 @@ class LiveService {
 
   LiveService(this._ref);
 
+  /// Why the most recent [fetchChannels] returned no channels, in
+  /// words the user can act on. Null when channels loaded fine.
+  String? lastError;
+
   Future<List<LiveChannel>> fetchChannels(LiveSource source) async {
+    lastError = null;
     try {
-      final response = await _dio.get<String>(
+      final response = await _dio.get<List<int>>(
         source.url,
         options: Options(
-          responseType: ResponseType.plain,
+          responseType: ResponseType.bytes,
           headers: source.requestHeaders,
         ),
       );
-      final content = response.data ?? '';
-      final channels = _parseM3U(content, response.realUri);
+      final content = decodeLiveContent(response.data ?? const []);
+      // Sniff the content, not the file name: txt sources are often
+      // served from links with no .txt suffix (and vice versa).
+      final channels = parseLiveChannels(content, response.realUri);
+      if (channels.isEmpty) {
+        lastError = content.trim().isEmpty
+            ? '直播源返回了空内容，请检查链接是否有效'
+            : '没有识别出频道：该链接既不是 M3U 也不是 TXT 直播格式，'
+                  '请确认链接指向直播源文件（支持 M3U 与 TXT）';
+        return channels;
+      }
 
       final isTeenageMode = _ref.read(teenageModeProvider);
       if (!isTeenageMode) return channels;
@@ -45,9 +60,140 @@ class LiveService {
           (kw) => content.contains(kw.toLowerCase()),
         );
       }).toList();
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      lastError = status != null
+          ? '直播源请求失败（HTTP $status），请检查链接或稍后重试'
+          : '直播源连接失败，请检查网络和链接后重试';
+      return [];
     } catch (e) {
+      lastError = '直播源加载失败，请检查链接后重试';
       return [];
     }
+  }
+
+  /// Decode a live source body: UTF-8 first, GBK fallback (many txt
+  /// sources are GBK-encoded), lossy UTF-8 as the last resort so the
+  /// ASCII URLs still parse even if names come out garbled.
+  static String decodeLiveContent(List<int> bytes) {
+    if (bytes.isEmpty) return '';
+    var data = bytes;
+    if (data.length >= 3 && data[0] == 0xef && data[1] == 0xbb && data[2] == 0xbf) {
+      data = data.sublist(3);
+    }
+    try {
+      return utf8.decode(data);
+    } on FormatException {
+      // Not UTF-8; try GBK below.
+    }
+    try {
+      return gbk.decode(data);
+    } catch (_) {
+      return utf8.decode(data, allowMalformed: true);
+    }
+  }
+
+  /// Parse either supported live format by content: M3U
+  /// (#EXTM3U/#EXTINF) or the common TXT format
+  /// (「分组,#genre#」/「台名,地址」). The other parser is tried as a
+  /// fallback so a mislabelled or mixed file still yields channels.
+  static List<LiveChannel> parseLiveChannels(String content, Uri base) {
+    final upper = content.toUpperCase();
+    final looksM3u = upper.contains('#EXTINF') || upper.contains('#EXTM3U');
+    final first = looksM3u ? _parseM3U(content, base) : _parseTxt(content, base);
+    if (first.isNotEmpty) return first;
+    return looksM3u ? _parseTxt(content, base) : _parseM3U(content, base);
+  }
+
+  static final _genrePattern = RegExp(
+    r'^(.+?)\s*[,，]?\s*#genre#\s*[,，]?\s*$',
+    caseSensitive: false,
+  );
+  static final _urlSplitPattern = RegExp(
+    r'#(?=[a-zA-Z][a-zA-Z0-9+.-]*://)',
+  );
+  static const _liveSchemes = {
+    'http',
+    'https',
+    'rtsp',
+    'rtmp',
+    'udp',
+    'rtp',
+    'mms',
+  };
+
+  /// TXT live format:
+  ///   央视,#genre#            ← group header
+  ///   CCTV-1,http://…         ← channel
+  ///   CCTV-1,http://…#http://… ← same channel, several lines
+  /// Same-name rows are alternate lines, exactly like duplicate
+  /// names in M3U, so line switching and zapping behave the same.
+  static List<LiveChannel> _parseTxt(String content, Uri base) {
+    final channels = <LiveChannel>[];
+    final seen = <String>{};
+    String? group;
+    for (var rawLine in content.split('\n')) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      final genre = _genrePattern.firstMatch(line);
+      if (genre != null) {
+        group = genre.group(1)!.trim();
+        if (group.isEmpty) group = null;
+        continue;
+      }
+      if (line.startsWith('#') || line.startsWith('//')) continue;
+      final separator = _firstComma(line);
+      if (separator <= 0) continue;
+      final name = line.substring(0, separator).trim();
+      final rest = line.substring(separator + 1).trim();
+      if (name.isEmpty || rest.isEmpty) continue;
+      for (final part in rest.split(_urlSplitPattern)) {
+        final candidate = part.trim();
+        if (candidate.isEmpty) continue;
+        final pipe = candidate.indexOf('|');
+        final address = (pipe < 0 ? candidate : candidate.substring(0, pipe))
+            .trim();
+        final uri = Uri.tryParse(address);
+        if (uri == null || !_liveSchemes.contains(uri.scheme.toLowerCase())) {
+          continue;
+        }
+        if (uri.host.isEmpty && uri.path.isEmpty) continue;
+        final headers = <String, String>{};
+        if (pipe >= 0) {
+          for (final entry in candidate.substring(pipe + 1).split('&')) {
+            final eq = entry.indexOf('=');
+            if (eq < 0) continue;
+            final raw = entry.substring(eq + 1);
+            String value;
+            try {
+              value = Uri.decodeComponent(raw);
+            } on FormatException {
+              value = raw;
+            }
+            _channelHeader(headers, entry.substring(0, eq), value);
+          }
+        }
+        final url = base.resolveUri(uri).toString();
+        if (!seen.add('$name|$url')) continue;
+        channels.add(
+          LiveChannel(
+            name: name,
+            url: url,
+            group: group,
+            requestHeaders: Map.unmodifiable(headers),
+          ),
+        );
+      }
+    }
+    return channels;
+  }
+
+  static int _firstComma(String line) {
+    final half = line.indexOf(',');
+    final full = line.indexOf('，');
+    if (half < 0) return full;
+    if (full < 0) return half;
+    return half < full ? half : full;
   }
 
   Future<Map<String, List<LiveProgramme>>> fetchGuide(
@@ -81,7 +227,7 @@ class LiveService {
     return bytes.takeBytes();
   }
 
-  List<LiveChannel> _parseM3U(String content, Uri base) {
+  static List<LiveChannel> _parseM3U(String content, Uri base) {
     final List<LiveChannel> channels = [];
     final lines = content.split('\n');
 
