@@ -192,11 +192,15 @@ class WindowsVideoBackend extends MediaKitVideoPlayer {
     if (id == null) return null;
     final player = mediaKitPlayer(this, id)?.platform;
     if (player is NativePlayer) {
-      // Apply the VOD cache set before loadfile: tuning after
-      // initialize left the first (4K) buffering on mpv defaults.
-      // The widget retunes live streams to the low-latency set.
-      await applyMpvPlaybackProperties(player.setProperty, isLive: false,
-          desktop: true, platform: MpvPlatform.windows);
+      if (isBiliAudioRelayUrl(Uri.tryParse(options.dataSource.uri ?? ''))) {
+        await applyMpvAudioProperties(player.setProperty);
+      } else {
+        // Apply the VOD cache set before loadfile: tuning after
+        // initialize left the first (4K) buffering on mpv defaults.
+        // The widget retunes live streams to the low-latency set.
+        await applyMpvPlaybackProperties(player.setProperty, isLive: false,
+            desktop: true, platform: MpvPlatform.windows);
+      }
     }
     return id;
   }
