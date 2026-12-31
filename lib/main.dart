@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'core/theme.dart';
 import 'core/tray_icon.dart';
 import 'pages/favorites.dart';
+import 'pages/fm_radio.dart';
 import 'pages/home.dart';
 import 'pages/explore.dart';
 import 'pages/live.dart';
@@ -498,6 +499,15 @@ final _router = GoRouter(
         ),
         // 我的收藏: sidebar entry under 直播 (bottom nav on
         // phones), Jason 1.1.63.
+        // FM 电台: phone header 字标 / tablet sidebar under 收藏
+        // (mobile only, Jason 1.1.67); no TV/Windows entry.
+        GoRoute(
+          path: '/fm',
+          pageBuilder: (context, state) => _buildPageWithPlatformTransition(
+            state,
+            const FmRadioPage(),
+          ),
+        ),
         GoRoute(
           path: '/favorites',
           pageBuilder: (context, state) => _buildPageWithPlatformTransition(
