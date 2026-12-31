@@ -8,6 +8,7 @@ import '../providers/history_provider.dart';
 import '../models/movie.dart';
 import '../models/site.dart';
 import '../widgets/zen_ui.dart';
+import '../widgets/music_entry_logos.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/dtv_brandmark.dart';
 import '../widgets/remote_action.dart';
@@ -397,15 +398,16 @@ class _HomePageState extends ConsumerState<HomePage> {
     final isTv =
         isTvMode(context, ref.watch(androidTvProvider).value ?? false);
     final isPC = screenWidth > 800 || isTv;
-    // FM 电台入口 (Jason 1.1.67): phone header FM 字标 beside the
-    // search icon; tablet landscape uses the sidebar entry under
-    // 收藏 instead. TV/Windows get no FM entry.
+    // FM/Bili 入口 (Jason 1.1.67/1.1.73): phone header shows the
+    // FM and bili small logos side by side beside search; tablet
+    // landscape uses sidebar entries under 收藏 instead, Windows
+    // sidebar for Bili音乐. TV gets neither entry.
     final platform = Theme.of(context).platform;
     final isMobile =
         platform == TargetPlatform.iOS || platform == TargetPlatform.android;
     final tabletLandscape =
         size.shortestSide >= 600 && size.width > size.height;
-    final showFmWordmark = isMobile && !isTv && !tabletLandscape;
+    final showMusicLogos = isMobile && !isTv && !tabletLandscape;
 
     return ZenScaffold(
       body: CustomScrollView(
@@ -413,25 +415,21 @@ class _HomePageState extends ConsumerState<HomePage> {
           SliverAppBar(
             backgroundColor: Colors.transparent,
             floating: true,
-            toolbarHeight: isPC && !showFmWordmark ? 20 : 56, // PC端大幅压缩标题栏高度
+            toolbarHeight: isPC && !showMusicLogos ? 20 : 56, // PC端大幅压缩标题栏高度
             title: isPC ? null : const DtvBrandmark(height: 28),
             actions: [
-              if (showFmWordmark)
-                TextButton(
+              if (showMusicLogos) ...[
+                IconButton(
                   onPressed: () => context.push('/fm'),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    minimumSize: const Size(44, 44),
-                  ),
-                  child: const Text(
-                    'FM',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1,
-                    ),
-                  ),
+                  tooltip: 'FM电台',
+                  icon: const FmEntryLogo(),
                 ),
+                IconButton(
+                  onPressed: () => context.push('/bili'),
+                  tooltip: 'Bili音乐',
+                  icon: const BiliEntryLogo(),
+                ),
+              ],
               if (!isPC) ...[
                 IconButton(
                   onPressed: () => context.push('/search'),
