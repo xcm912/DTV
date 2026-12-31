@@ -10,6 +10,7 @@ import '../models/live.dart';
 import '../models/site.dart';
 import '../models/subscription.dart';
 import 'config_service.dart';
+import 'live_service.dart' show builtinLiveEpg, builtinLiveUrl, isBuiltinLiveUrl;
 
 final subscriptionServiceProvider = Provider((ref) {
   return SubscriptionService(ref.read(configServiceProvider));
@@ -131,10 +132,22 @@ class SubscriptionService {
             LiveSource(
               key: entry.key,
               name: entry.value['name'] ?? entry.key,
-              url: entry.value['url'] ?? entry.value['api'] ?? '',
+              // A subscription may hand down the built-in shortcut
+              // code as a live url; store the canonical form.
+              url: isBuiltinLiveUrl(
+                    '${entry.value['url'] ?? entry.value['api'] ?? ''}',
+                  )
+                  ? builtinLiveUrl
+                  : entry.value['url'] ?? entry.value['api'] ?? '',
               ua: entry.value['ua'] ?? entry.value['userAgent'],
               referer: entry.value['referer'] ?? entry.value['referrer'],
-              epg: entry.value['epg'],
+              epg:
+                  entry.value['epg'] ??
+                  (isBuiltinLiveUrl(
+                        '${entry.value['url'] ?? entry.value['api'] ?? ''}',
+                      )
+                      ? builtinLiveEpg
+                      : null),
               from: from,
               subscriptionId: subscriptionId,
             ),
@@ -188,7 +201,7 @@ class SubscriptionService {
     );
   }
 
-  Future<void> _write(Future<void> Function() action) {
+  Future<T> _write<T>(Future<T> Function() action) {
     final next = _writes.then((_) => action());
     _writes = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return next;
@@ -224,6 +237,32 @@ class SubscriptionService {
       await _apply(data, replaceId: sub.id, subscriptions: subs);
     });
   }
+
+  /// The built-in live shortcut entered in 配置订阅管理 (Jason:
+  /// 名称随便、链接输快捷码）: it is not a downloadable config, so
+  /// adding it creates the bundled live source directly and makes
+  /// it the source the live page opens. Returns the source.
+  Future<LiveSource> addBuiltinLiveSource(String name) => _write(() async {
+    final lives = await _configService.getLiveSourcesAll();
+    final existing = lives.where((s) => isBuiltinLiveUrl(s.url)).firstOrNull;
+    final source = LiveSource(
+      key: existing?.key ??
+          'builtin-${DateTime.now().millisecondsSinceEpoch}',
+      name: name.trim().isEmpty ? (existing?.name ?? '直播') : name.trim(),
+      url: builtinLiveUrl,
+      epg: existing?.epg ?? builtinLiveEpg,
+      from: existing?.from ?? 'custom',
+      subscriptionId: existing?.subscriptionId,
+    );
+    final updated = [
+      for (final s in lives)
+        if (s.key != source.key) s,
+      source,
+    ];
+    await _configService.saveLiveSources(updated);
+    await _configService.setSelectedLiveSourceKey(source.key);
+    return source;
+  });
 
   Future<void> saveSubscription(Subscription sub) => _write(() async {
     final subs = await _configService.getSubscriptions();
