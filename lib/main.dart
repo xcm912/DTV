@@ -13,6 +13,7 @@ import 'core/theme.dart';
 import 'core/tray_icon.dart';
 import 'pages/favorites.dart';
 import 'pages/fm_radio.dart';
+import 'pages/bili_music.dart';
 import 'pages/home.dart';
 import 'pages/explore.dart';
 import 'pages/live.dart';
@@ -506,6 +507,15 @@ final _router = GoRouter(
           pageBuilder: (context, state) => _buildPageWithPlatformTransition(
             state,
             const FmRadioPage(),
+          ),
+        ),
+        // Bili音乐: sidebar under 收藏 on Windows/tablet/iPad,
+        // bili logo beside FM on phones; no TV entry (Jason 1.1.73).
+        GoRoute(
+          path: '/bili',
+          pageBuilder: (context, state) => _buildPageWithPlatformTransition(
+            state,
+            const BiliMusicPage(),
           ),
         ),
         GoRoute(

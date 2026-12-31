@@ -12,6 +12,7 @@ import '../services/media_server_service.dart';
 import 'remote_action.dart';
 import 'dtv_brandmark.dart';
 import 'fm_audio_player.dart';
+import 'bili_audio_player.dart';
 import '../pages/live.dart';
 
 class MainLayout extends ConsumerStatefulWidget {
@@ -348,6 +349,13 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           // 收藏 directly under 直播, before the TV enhanced
           // source entries (Jason 1.1.63).
           {'path': '/favorites', 'label': '收藏', 'icon': LucideIcons.heart},
+          // Bili音乐 directly under 收藏 in the sidebar on
+          // Windows/tablet/iPad (Jason 1.1.73); TV has no entry,
+          // phones use the bili logo beside FM on home.
+          if (!isTv &&
+              (theme.platform == TargetPlatform.windows ||
+                  viewport.shortestSide >= 600))
+            {'path': '/bili', 'label': 'Bili音乐', 'icon': LucideIcons.music},
           // FM 电台 under 收藏 on tablet/iPad only (Jason 1.1.67):
           // mobile platforms, never TV or Windows.
           if (!isTv &&
@@ -485,12 +493,16 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
               bottomNavigationBar:
                   (!isTv &&
                       (theme.platform == TargetPlatform.iOS ||
-                          theme.platform == TargetPlatform.android))
+                          theme.platform == TargetPlatform.android ||
+                          theme.platform == TargetPlatform.windows))
                   ? Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        const BiliAudioPlayerBar(),
                         const FmAudioPlayerBar(),
-                        if (!isPC)
+                        if (!isPC &&
+                            (theme.platform == TargetPlatform.iOS ||
+                                theme.platform == TargetPlatform.android))
                           Container(
                             key: const ValueKey('mobile_bottom_nav'),
                             decoration: BoxDecoration(

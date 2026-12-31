@@ -6,7 +6,7 @@ import 'package:video_player/video_player.dart';
 
 import '../services/fm_radio_service.dart';
 import '../services/resilient_video_controller.dart';
-import 'dav_audio_player.dart';
+import 'audio_exclusion.dart';
 
 /// FM live-radio playback (Jason 1.1.67, mobile only). One shared
 /// controller like the WebDAV audio bar: leaving the FM page keeps
@@ -15,7 +15,9 @@ import 'dav_audio_player.dart';
 /// overlap. Live streams have no seek/loop; prev/next wrap around
 /// the current station list.
 class FmAudioPlayerController extends ChangeNotifier {
-  FmAudioPlayerController._();
+  FmAudioPlayerController._() {
+    AudioExclusion.register('fm', stop);
+  }
   static final FmAudioPlayerController instance = FmAudioPlayerController._();
 
   List<FmStation> _stations = const [];
@@ -40,8 +42,8 @@ class FmAudioPlayerController extends ChangeNotifier {
 
   Future<void> playQueue(List<FmStation> stations, int index) async {
     if (stations.isEmpty) return;
-    // Music and radio never overlap.
-    await DavAudioPlayerController.instance.stop();
+    // Music and radio never overlap (WebDAV/Bili included).
+    await AudioExclusion.stopOthers('fm');
     _stations = List.of(stations);
     await _open(index.clamp(0, stations.length - 1));
   }
