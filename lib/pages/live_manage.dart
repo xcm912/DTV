@@ -85,7 +85,7 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
                   keyboardType: TextInputType.url,
                   validator: (value) => checkUrl(value, required: true),
                   decoration: InputDecoration(
-                    labelText: 'M3U 链接',
+                    labelText: '直播链接（M3U / TXT）',
                     filled: true,
                     fillColor: Theme.of(
                       context,
@@ -101,7 +101,7 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
                   title: '扫码添加直播源',
                   fields: const [
                     QrFormField(key: 'name', label: '源名称'),
-                    QrFormField(key: 'url', label: 'M3U 链接', required: true),
+                    QrFormField(key: 'url', label: '直播链接（M3U / TXT）', required: true),
                     QrFormField(key: 'ua', label: 'User-Agent（可选）'),
                     QrFormField(key: 'referer', label: 'Referer（可选）'),
                     QrFormField(key: 'epg', label: 'EPG 地址（可选）'),
@@ -222,7 +222,7 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
         slivers: [
           ZenSliverAppBar(
             title: '直播源管理',
-            subtitle: '管理 M3U 订阅链接',
+            subtitle: '管理直播订阅链接（支持 M3U / TXT）',
             actions: [
               IconButton(
                 onPressed: () => _showSourceDialog(),
