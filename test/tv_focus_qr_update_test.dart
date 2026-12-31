@@ -104,15 +104,12 @@ void main() {
       expect(UpdateService.hasNewVersion('1.1.29', ''), isFalse);
     });
 
-    test('proxy prefix and asset picking', () {
-      const url =
-          'https://github.com/xcm912/DTV/releases/download/v1.1.30/DTV-Android-test.apk';
-      expect(
-        UpdateService.proxiedUrl(url),
-        'https://445569.pages.dev/$url',
-      );
-      expect(UpdateService.proxiedUrl(UpdateService.proxiedUrl(url)),
-          UpdateService.proxiedUrl(url));
+    test('direct github urls, private-repo error and asset picking', () {
+      expect(UpdateService.apiUrl,
+          'https://api.github.com/repos/xcm912/DTV/releases/latest');
+      expect(UpdateService.errorMessageForStatus(404), contains('私有'));
+      expect(UpdateService.errorMessageForStatus(403), contains('私有'));
+      expect(UpdateService.errorMessageForStatus(500), isNot(contains('私有')));
       final assets = [
         {'name': 'DTV-Windows-x64.zip', 'browser_download_url': 'w'},
         {'name': 'DTV-Android-test.apk', 'browser_download_url': 'a'},

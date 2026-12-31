@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.73-blue" alt="Version 1.1.73">
+  <img src="https://img.shields.io/badge/version-1.1.74-blue" alt="Version 1.1.74">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -274,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.73**：新增 Bili音乐第一期——Win/平板/iPad 侧栏「收藏」下方分栏、手机首页 FM 旁 bili 小 logo（FM 字标换小 logo），扫码登录 B站、我的收藏夹点播底部播放条后台续播。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.74**：关于页更新去掉下载代理、直连 GitHub，仓库改私有后检查/下载失败明确提示登录 GitHub 手动下载。
 
 ---
 

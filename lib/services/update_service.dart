@@ -10,21 +10,25 @@ import '../widgets/zen_ui.dart';
 
 /// In-app update: 关于 DTV → check GitHub Releases latest → one-tap
 /// download + overlay install on Android/TV (fixed signing keeps
-/// data). Downloads go through Jason's proxy first
-/// (proxy prefix + github url) and fall back to the
-/// direct GitHub link. Windows/iOS get the download link / release
-/// page (iOS is unsigned, no automatic install).
+/// data). All requests go directly to GitHub (no download proxy).
+/// Windows/iOS get the download link / release page (iOS is
+/// unsigned, no automatic install).
 class UpdateService {
   static const String githubRepo = 'xcm912/DTV';
   static const String releaseUrl = 'https://github.com/$githubRepo/releases';
   static const String apiUrl =
       'https://api.github.com/repos/$githubRepo/releases/latest';
-  static const String proxyPrefix = 'https://445569.pages.dev/';
   static const _channel = MethodChannel('dtv/update');
 
-  /// Proxy-first download URL for a GitHub asset URL.
-  static String proxiedUrl(String url) =>
-      url.startsWith(proxyPrefix) ? url : '$proxyPrefix$url';
+  /// Human-readable reason for a failed update check, by HTTP status.
+  /// A private repository answers 404 (or 401/403) to unauthenticated
+  /// requests; say so plainly instead of pretending there is no update.
+  static String errorMessageForStatus(int? statusCode) {
+    return switch (statusCode) {
+      401 || 403 || 404 => '检查更新失败：无法访问 GitHub 发布页（仓库可能已设为私有），请登录 GitHub 后手动下载',
+      _ => '检查更新失败，请稍后再试',
+    };
+  }
 
   static bool hasNewVersion(String current, String latest) {
     if (latest.isEmpty) return false;
@@ -73,19 +77,10 @@ class UpdateService {
           receiveTimeout: const Duration(seconds: 15),
         ),
       );
-      Response<dynamic> response;
-      try {
-        response = await dio.get(
-          apiUrl,
-          options: Options(validateStatus: (status) => status! < 500),
-        );
-      } catch (_) {
-        // Direct API unreachable (common on TV networks): retry via proxy.
-        response = await dio.get(
-          proxiedUrl(apiUrl),
-          options: Options(validateStatus: (status) => status! < 500),
-        );
-      }
+      final response = await dio.get(
+        apiUrl,
+        options: Options(validateStatus: (status) => status! < 500),
+      );
       if (!context.mounted) return;
       if (response.statusCode == 200 && response.data is Map) {
         final data = Map<String, dynamic>.from(response.data as Map);
@@ -105,7 +100,7 @@ class UpdateService {
           _showSnackBar(context, '当前已是最新版本 v${packageInfo.version}');
         }
       } else if (showNoUpdate) {
-        _showSnackBar(context, '检查更新失败，请稍后再试');
+        _showSnackBar(context, errorMessageForStatus(response.statusCode));
       }
     } catch (_) {
       if (showNoUpdate && context.mounted) {
@@ -179,7 +174,7 @@ class UpdateService {
                 await _downloadAndInstall(context, assetUrl);
               } else {
                 final url = Uri.parse(
-                  assetUrl == null ? releaseUrl : proxiedUrl(assetUrl),
+                  assetUrl ?? releaseUrl,
                 );
                 final launched = await launchUrl(
                   url,
@@ -200,8 +195,8 @@ class UpdateService {
     );
   }
 
-  /// Download the APK (proxy first, direct fallback) with progress,
-  /// then hand it to the system installer for overlay install.
+  /// Download the APK directly from GitHub with progress, then hand
+  /// it to the system installer for overlay install.
   static Future<void> _downloadAndInstall(
     BuildContext context,
     String assetUrl,
@@ -242,33 +237,29 @@ class UpdateService {
 
     String? path;
     Object? lastError;
-    for (final url in [proxiedUrl(assetUrl), assetUrl]) {
-      if (cancelled) return;
-      try {
-        final dir = await getTemporaryDirectory();
-        path = '${dir.path}/dtv-update.apk';
-        await Dio().download(
-          url,
-          path,
-          onReceiveProgress: (received, total) {
-            if (total > 0) progress.value = received / total;
-          },
-          options: Options(
-            receiveTimeout: const Duration(minutes: 10),
-            followRedirects: true,
-          ),
-        );
-        lastError = null;
-        break;
-      } catch (e) {
-        lastError = e;
-        path = null;
-      }
+    if (cancelled) return;
+    try {
+      final dir = await getTemporaryDirectory();
+      path = '${dir.path}/dtv-update.apk';
+      await Dio().download(
+        assetUrl,
+        path,
+        onReceiveProgress: (received, total) {
+          if (total > 0) progress.value = received / total;
+        },
+        options: Options(
+          receiveTimeout: const Duration(minutes: 10),
+          followRedirects: true,
+        ),
+      );
+    } catch (e) {
+      lastError = e;
+      path = null;
     }
     if (!context.mounted || cancelled) return;
     Navigator.pop(context); // progress dialog
     if (path == null || lastError != null) {
-      _showSnackBar(context, '下载失败，请检查网络后重试');
+      _showSnackBar(context, '下载失败：无法从 GitHub 下载（仓库可能已设为私有），请登录 GitHub 后手动下载');
       return;
     }
     // Android 8+: per-app install grant. Guide the user if missing.
