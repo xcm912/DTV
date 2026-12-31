@@ -137,6 +137,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   bool _showChannelList = false;
   int _listGroup = 0;
   int _listChannel = 0;
+  int _listColumn = 1; // 0 = 一级分类， 1 = 频道
   String? _liveSubMenu; // 'source' | 'line' | 'kernel'
   final _groupScroll = ScrollController();
   final _channelScroll = ScrollController();
@@ -260,9 +261,29 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     });
   }
 
+  bool _reclaimScheduled = false;
+
+  /// TV live: a dead/buffering channel or a stream switch must
+  /// never leave the remote without a focus target. If focus fell
+  /// back to a scope (or nowhere), the picture takes it back.
+  void _reclaimLiveFocus() {
+    if (!_isTv || widget.tvLiveConfig == null || _reclaimScheduled) return;
+    _reclaimScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reclaimScheduled = false;
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (_showSettings) return;
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary == null || primary is FocusScopeNode) {
+        _keyboardFocus.requestFocus();
+      }
+    });
+  }
+
   @override
   void didUpdateWidget(ZenVideoControls oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _reclaimLiveFocus();
     if (oldWidget.skipConfig != widget.skipConfig) {
       setState(() {
         _localSkipConfig = widget.skipConfig;
@@ -310,6 +331,10 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     if (!mounted || value == null) return;
     final previous = _latestValue;
     _latestValue = value;
+    // While the channel overlay is open the picture keeps playing
+    // behind it; player ticks rebuilding the overlay (and the live
+    // config behind it) made category/channel movement stutter.
+    if (_showChannelList && !_showSettings) return;
     if (_displayToggles ||
         _showSettings ||
         previous?.isInitialized != value.isInitialized ||
@@ -651,6 +676,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       _showChannelList = true;
       _showSettings = false;
       _listGroup = group;
+      _listColumn = 1;
       _listChannel = index < 0 ? 0 : index;
     });
     _scrollListIntoView(jump: true);
@@ -667,15 +693,11 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       if (!mounted || !_showChannelList) return;
       void scroll(ScrollController controller, double offset) {
         if (!controller.hasClients) return;
+        // Instant, like the reference TV apps: an animated scroll
+        // queued behind every repeat press feels like lag.
         final target = offset.clamp(0.0, controller.position.maxScrollExtent);
-        if (jump) {
+        if ((controller.offset - target).abs() > 0.5) {
           controller.jumpTo(target);
-        } else {
-          controller.animateTo(
-            target,
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOut,
-          );
         }
       }
 
@@ -703,35 +725,52 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     switch (key) {
       case LogicalKeyboardKey.arrowUp:
       case LogicalKeyboardKey.arrowDown:
-        if (group.channels.isEmpty) return KeyEventResult.handled;
         final delta = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
-        setState(() {
-          _listChannel = (_listChannel + delta) % group.channels.length;
-          if (_listChannel < 0) _listChannel += group.channels.length;
-        });
+        if (_listColumn == 0) {
+          // 一级分类 column: up/down switches category, the
+          // channel cursor lands on the playing channel there.
+          final next = (_listGroup + delta) % groups.length;
+          final channels = groups[next].channels;
+          final selected = channels.indexWhere((c) => c.selected);
+          setState(() {
+            _listGroup = next;
+            _listChannel = selected >= 0
+                ? selected
+                : _listChannel.clamp(
+                    0,
+                    channels.isEmpty ? 0 : channels.length - 1,
+                  );
+          });
+        } else {
+          if (group.channels.isEmpty) return KeyEventResult.handled;
+          setState(() {
+            _listChannel = (_listChannel + delta) % group.channels.length;
+            if (_listChannel < 0) _listChannel += group.channels.length;
+          });
+        }
         _scrollListIntoView();
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowLeft:
+        if (_listColumn == 1) {
+          setState(() => _listColumn = 0);
+          _scrollListIntoView();
+        } else {
+          _closeChannelList();
+        }
+        return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowRight:
-        final delta = key == LogicalKeyboardKey.arrowRight ? 1 : -1;
-        final next = (_listGroup + delta).clamp(0, groups.length - 1);
-        if (next == _listGroup) return KeyEventResult.handled;
-        final channels = groups[next].channels;
-        final selected = channels.indexWhere((c) => c.selected);
-        setState(() {
-          _listGroup = next;
-          _listChannel = selected >= 0
-              ? selected
-              : _listChannel.clamp(
-                  0,
-                  channels.isEmpty ? 0 : channels.length - 1,
-                );
-        });
-        _scrollListIntoView();
+        if (_listColumn == 0) {
+          setState(() => _listColumn = 1);
+          _scrollListIntoView();
+        }
         return KeyEventResult.handled;
       case LogicalKeyboardKey.select:
       case LogicalKeyboardKey.enter:
         if (repeat) return KeyEventResult.handled;
+        if (_listColumn == 0) {
+          setState(() => _listColumn = 1);
+          return KeyEventResult.handled;
+        }
         if (group.channels.isNotEmpty) {
           final channel =
               group.channels[_listChannel.clamp(0, group.channels.length - 1)];
@@ -959,9 +998,10 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       case LogicalKeyboardKey.enter:
       case LogicalKeyboardKey.space:
         if (!repeat) {
-          if (_tvLive && isFullScreen && key != LogicalKeyboardKey.space) {
-            // Playing fullscreen: confirm shows the channel list
-            // (Jason), pause stays on the media play/pause key.
+          if (_tvLive && key != LogicalKeyboardKey.space) {
+            // Live picture (immersive, no sidebar): confirm shows
+            // the channel list (Jason); pause stays on the media
+            // play/pause key.
             _openChannelList();
           } else if (!isFullScreen) {
             _toggleFullScreen();
@@ -972,13 +1012,13 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowLeft:
       case LogicalKeyboardKey.arrowRight:
+        if (_tvLive) {
+          // Immersive live: left/right both summon the channel
+          // list, there is no sidebar beside the picture any more.
+          if (!repeat) _openChannelList();
+          return KeyEventResult.handled;
+        }
         if (!isFullScreen) {
-          // TV live preview: right opens the channel list, left
-          // falls through to the shell and returns to the sidebar.
-          if (_tvLive && key == LogicalKeyboardKey.arrowRight) {
-            if (!repeat) _openChannelList();
-            return KeyEventResult.handled;
-          }
           return KeyEventResult.ignored;
         }
         if (widget.isLive) {
@@ -1066,36 +1106,82 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
 
   Widget _buildControls(BuildContext context) {
     if (_latestValue?.hasError ?? false) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              LucideIcons.alertCircle,
-              color: Colors.white70,
-              size: 32,
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              '播放出错',
-              style: TextStyle(color: Colors.white70, fontSize: 12),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(
-                describePlaybackError(_latestValue?.errorDescription),
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white70, fontSize: 11),
+      _reclaimLiveFocus();
+      return PopScope(
+        canPop: !_showSettings && !_showChannelList,
+        onPopInvokedWithResult: (didPop, result) {
+          if (didPop) return;
+          if (_showChannelList) {
+            _closeChannelList();
+          } else {
+            _closeSettingsLayer();
+          }
+        },
+        child: Focus(
+          focusNode: _keyboardFocus,
+          onKeyEvent: _handleRemoteKey,
+          child: Stack(
+            children: [
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      LucideIcons.alertCircle,
+                      color: Colors.white70,
+                      size: 32,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      '播放出错',
+                      style: TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        describePlaybackError(_latestValue?.errorDescription),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: widget.onRetry,
+                      child: const Text(
+                        '点击重试',
+                        style: TextStyle(color: Colors.white, fontSize: 12),
+                      ),
+                    ),
+                    if (_tvLive)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text(
+                          '上下换台 · 确定频道列表 · 菜单设置',
+                          style: TextStyle(color: Colors.white54, fontSize: 12),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            TextButton(
-              onPressed: widget.onRetry,
-              child: const Text(
-                '点击重试',
-                style: TextStyle(color: Colors.white, fontSize: 12),
-              ),
-            ),
-          ],
+              // Menu/channel overlays must open above the error
+              // picture too, or a dead channel traps the remote.
+              if (_showSettings && !_isLocked) _buildSettingsOverlay(),
+              if (_showChannelList && widget.tvLiveConfig != null)
+                TvLiveChannelOverlay(
+                  groups: _liveConfig!.groups,
+                  groupIndex: _listGroup,
+                  channelIndex: _listChannel,
+                  focusColumn: _listColumn,
+                  groupScroll: _groupScroll,
+                  channelScroll: _channelScroll,
+                ),
+            ],
+          ),
         ),
       );
     }
@@ -1209,6 +1295,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                           groups: _liveConfig!.groups,
                           groupIndex: _listGroup,
                           channelIndex: _listChannel,
+                          focusColumn: _listColumn,
                           groupScroll: _groupScroll,
                           channelScroll: _channelScroll,
                         ),
@@ -1353,7 +1440,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                 ),
               ),
               const Text(
-                '上下换台 · 确定全屏 · 右键频道列表 · 菜单设置',
+                '上下换台 · 确定频道列表 · 菜单设置 · 返回退出',
                 style: TextStyle(color: Colors.white70, fontSize: 13),
               ),
             ],
