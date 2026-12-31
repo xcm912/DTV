@@ -57,6 +57,8 @@ class TvLiveConfig {
     this.currentFavorite = false,
     this.onToggleFavorite,
     this.onShowGuide,
+    this.zapInverted = false,
+    this.onToggleZapDirection,
   });
 
   final List<TvLiveGroup> groups;
@@ -85,6 +87,14 @@ class TvLiveConfig {
   /// EPG sheet; receives the controls' context so it opens above
   /// the fullscreen route too.
   final ValueChanged<BuildContext>? onShowGuide;
+
+  /// Up/down zap direction preference (Jason: habits differ).
+  /// false = up is previous channel, down is next (list order);
+  /// true flips the arrow keys. The channel list itself always
+  /// moves in list order, and dedicated channel+/− keys are
+  /// never flipped.
+  final bool zapInverted;
+  final VoidCallback? onToggleZapDirection;
 }
 
 /// Unique channel names in first-seen order. Duplicate names are
