@@ -120,8 +120,15 @@ List<TvLiveGroup> buildTvLiveGroups({
     for (var i = 0; i < unique.length; i++) unique[i].name: i + 1,
   };
 
+  final firstIndex = <String, int>{};
+  for (var i = 0; i < channels.length; i++) {
+    firstIndex.putIfAbsent(channels[i].name, () => i);
+  }
+  final currentIndex = current == null ? -1 : channels.indexOf(current);
   TvLiveChannelOption option(LiveChannel channel) => TvLiveChannelOption(
-    index: channels.indexOf(current?.name == channel.name ? current! : channel),
+    index: current?.name == channel.name && currentIndex >= 0
+        ? currentIndex
+        : firstIndex[channel.name]!,
     number: numbers[channel.name]!,
     name: channel.name,
     programme: guide[channel.guideKey]
@@ -167,6 +174,7 @@ class TvLiveChannelOverlay extends StatelessWidget {
     required this.groups,
     required this.groupIndex,
     required this.channelIndex,
+    this.focusColumn = 1,
     required this.groupScroll,
     required this.channelScroll,
   });
@@ -174,6 +182,11 @@ class TvLiveChannelOverlay extends StatelessWidget {
   final List<TvLiveGroup> groups;
   final int groupIndex;
   final int channelIndex;
+
+  /// 0 = 一级分类 column holds the strong highlight, 1 = channel
+  /// column. Exactly one column is strongly highlighted (Jason:
+  /// 一级分类也要能选）.
+  final int focusColumn;
   final ScrollController groupScroll;
   final ScrollController channelScroll;
 
@@ -190,130 +203,147 @@ class TvLiveChannelOverlay extends StatelessWidget {
       left: 0,
       top: 0,
       bottom: 0,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            width: groupWidth,
-            color: Colors.black.withValues(alpha: 0.82),
-            child: ListView.builder(
-              controller: groupScroll,
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              itemCount: groups.length,
-              itemExtent: groupRowHeight,
-              itemBuilder: (context, index) {
-                final active = index == groupIndex;
-                return Container(
-                  alignment: Alignment.centerLeft,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Text(
-                    groups[index].name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: active ? const Color(0xFF3FA9F5) : Colors.white70,
-                      fontSize: 17,
-                      fontWeight: active ? FontWeight.bold : FontWeight.w500,
+      child: RepaintBoundary(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              width: groupWidth,
+              color: Colors.black.withValues(alpha: 0.82),
+              child: ListView.builder(
+                controller: groupScroll,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                itemCount: groups.length,
+                itemExtent: groupRowHeight,
+                itemBuilder: (context, index) {
+                  final active = index == groupIndex;
+                  final focused = active && focusColumn == 0;
+                  return Container(
+                    alignment: Alignment.centerLeft,
+                    margin: const EdgeInsets.symmetric(horizontal: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: focused
+                          ? const Color(0xFF1E9BF0)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                  ),
-                );
-              },
-            ),
-          ),
-          Container(
-            width: channelWidth,
-            color: Colors.black.withValues(alpha: 0.68),
-            child: ListView.builder(
-              controller: channelScroll,
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
-              itemCount: group.channels.length,
-              itemExtent: channelRowHeight,
-              itemBuilder: (context, index) {
-                final channel = group.channels[index];
-                final active = index == channelIndex;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: active
-                        ? const Color(0xFF1E9BF0)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    children: [
-                      Text(
-                        channel.numberLabel,
-                        style: TextStyle(
-                          color: active ? Colors.white : Colors.white60,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
+                    child: Text(
+                      groups[index].name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: focused
+                            ? Colors.white
+                            : active
+                            ? const Color(0xFF3FA9F5)
+                            : Colors.white70,
+                        fontSize: 17,
+                        fontWeight: active ? FontWeight.bold : FontWeight.w500,
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    channel.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w600,
+                    ),
+                  );
+                },
+              ),
+            ),
+            Container(
+              width: channelWidth,
+              color: Colors.black.withValues(alpha: 0.68),
+              child: ListView.builder(
+                controller: channelScroll,
+                padding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 10,
+                ),
+                itemCount: group.channels.length,
+                itemExtent: channelRowHeight,
+                itemBuilder: (context, index) {
+                  final channel = group.channels[index];
+                  final active = index == channelIndex && focusColumn == 1;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? const Color(0xFF1E9BF0)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          channel.numberLabel,
+                          style: TextStyle(
+                            color: active ? Colors.white : Colors.white60,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      channel.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                if (channel.favorite) ...[
-                                  const SizedBox(width: 6),
-                                  Icon(
-                                    Icons.favorite,
-                                    size: 14,
-                                    color: active
-                                        ? Colors.white
-                                        : Colors.redAccent,
-                                  ),
+                                  if (channel.favorite) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.favorite,
+                                      size: 14,
+                                      color: active
+                                          ? Colors.white
+                                          : Colors.redAccent,
+                                    ),
+                                  ],
+                                  if (channel.selected) ...[
+                                    const SizedBox(width: 8),
+                                    Icon(
+                                      Icons.bar_chart,
+                                      size: 16,
+                                      color: active
+                                          ? Colors.white
+                                          : const Color(0xFF3FA9F5),
+                                    ),
+                                  ],
                                 ],
-                                if (channel.selected) ...[
-                                  const SizedBox(width: 8),
-                                  Icon(
-                                    Icons.bar_chart,
-                                    size: 16,
-                                    color: active
-                                        ? Colors.white
-                                        : const Color(0xFF3FA9F5),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            if (channel.programme != null)
-                              Text(
-                                channel.programme!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: active
-                                      ? Colors.white.withValues(alpha: 0.85)
-                                      : Colors.white54,
-                                  fontSize: 13,
-                                ),
                               ),
-                          ],
+                              if (channel.programme != null)
+                                Text(
+                                  channel.programme!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: active
+                                        ? Colors.white.withValues(alpha: 0.85)
+                                        : Colors.white54,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                );
-              },
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
