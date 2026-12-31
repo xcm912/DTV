@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.75-blue" alt="Version 1.1.75">
+  <img src="https://img.shields.io/badge/version-1.1.76-blue" alt="Version 1.1.76">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -274,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.75**：Bili音乐第二期——打开即内容首页（私人 FM/每日推荐/QQ·网易云·Bilibili 三榜单）、关键词搜索、App 登录本机确认、展开播放页歌词。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.76**：Bili音乐播放修复——播放前先取 buvid（无 buvid 时 B站接口 -412）、风控自动刷新重试、音频走本地中转带 Referer（CDN 无 Referer 返回 403）、备用线路逐条切换、iOS 纯音频走 MPV 兼容内核；真实接口验证三首不同来源音频可拉取。
 
 ---
 
