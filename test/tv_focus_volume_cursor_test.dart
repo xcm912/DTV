@@ -94,7 +94,7 @@ void main() {
       );
       final border = decoration.border as Border;
       expect(border.top.color, RemoteAction.focusBorderColor);
-      expect(border.top.width, 3.5);
+      expect(border.top.width, 2.5);
       // The whole-card blue tint came from a glow shadow showing
       // through a transparent decoration; both must stay absent.
       expect(decoration.color, isNull);
