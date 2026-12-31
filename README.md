@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.69-blue" alt="Version 1.1.69">
+  <img src="https://img.shields.io/badge/version-1.1.70-blue" alt="Version 1.1.70">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -273,7 +273,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.69**：TV 直播沉浸深修——点直播直达画面无侧栏、死源转圈按键有效可换台换源、频道列表一级分类可选、快速换台与列表滚动更丝滑，直播订阅添加优化。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.70**：TV 直播再深修——返回确认退出、直播画面去整圈蓝框、TV 直播默认 MPV 内核（手动选择优先）、控制层刷新合并更丝滑，直播订阅添加入口补齐并记住所选源。
 
 ---
 
