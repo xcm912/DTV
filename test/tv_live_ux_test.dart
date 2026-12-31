@@ -6,6 +6,7 @@ import 'package:echotv/providers/android_tv_provider.dart';
 import 'package:echotv/services/ad_block_service.dart';
 import 'package:echotv/services/live_service.dart';
 import 'package:echotv/services/player_kernel.dart';
+import 'package:echotv/services/resilient_video_controller.dart';
 import 'package:echotv/widgets/tv_live_overlay.dart';
 import 'package:echotv/widgets/video_player.dart';
 import 'package:flutter/material.dart';
@@ -405,6 +406,27 @@ void main() {
       expect(channels.map((c) => c.group), contains('央视'));
       expect(channels.map((c) => c.group), contains('卫视'));
       expect(channels.every((c) => c.url.startsWith('http')), isTrue);
+      // Carrier IPTV lines answer 403 off their own network, so
+      // the first line of the first channel must be a general
+      // public line (verified playable), with carrier lines kept
+      // as alternates further down the same channel.
+      expect(channels.first.name, 'CCTV 1');
+      expect(channels.first.url, isNot(contains('cmvideo.cn')));
+      expect(
+        channels.where((c) => c.name == 'CCTV 1').length,
+        greaterThan(2),
+      );
+    });
+
+    test('playback error names the HTTP status for screenshots', () {
+      expect(
+        describePlaybackError('Failed to open stream: HTTP 403 Forbidden'),
+        contains('403'),
+      );
+      expect(
+        describePlaybackError('mpv error: status code 503'),
+        contains('503'),
+      );
     });
   });
 }
