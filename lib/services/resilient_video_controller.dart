@@ -10,9 +10,17 @@ String describePlaybackError(Object? error) {
     return '视频连接超时，请重试或切换线路';
   }
   if (RegExp(r'\b(?:401|403)\b').hasMatch(message)) {
-    return '源站拒绝访问（401/403），请重试或切换线路';
+    return '源站拒绝访问（HTTP 403，常见于运营商/地域限制），请切换线路或频道';
   }
-  if (RegExp(r'\b(?:404|410)\b').hasMatch(message)) return '源站文件不存在或已失效';
+  if (RegExp(r'\b(?:404|410)\b').hasMatch(message)) {
+    return '源站文件不存在或已失效（HTTP 404），请切换线路或频道';
+  }
+  final httpStatus = RegExp(
+    r'(?:http|status|code)[^0-9]{0,12}([45]\d\d)\b',
+  ).firstMatch(message);
+  if (httpStatus != null) {
+    return '源站返回 HTTP ${httpStatus.group(1)}，请重试或切换线路';
+  }
   if (message.contains('decoder') || message.contains('decode')) {
     return '播放器解码失败，请重试或切换线路';
   }

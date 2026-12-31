@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.71-blue" alt="Version 1.1.71">
+  <img src="https://img.shields.io/badge/version-1.1.72-blue" alt="Version 1.1.72">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -273,7 +273,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.71**：TV 直播加载中按键全可用（上下换台/确定频道列表/菜单/返回确认）、内置直播添加后直出频道、上下换台方向可翻转、直播断流自动重连。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.72**：内置直播频道首选线路换成通用网络可播线路（运营商线路保留为备用，失败自动换同台下一线路），播放失败显示具体 HTTP 状态。
 
 ---
 
