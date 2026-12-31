@@ -367,4 +367,4 @@ jobs:
           files: release/*
           fail_on_unmatched_files: true
           prerelease: ${{ contains(needs.source.outputs.tag, '-') }}
-          body_path: release-notes.md
+          body: ${{ needs.source.outputs.tag }}
