@@ -197,13 +197,16 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
           },
         ),
       },
-      // TV focus must be unmistakable from across the room: a thick
-      // blue ring and a slight scale-up, with a transparent interior.
+      // TV focus must be unmistakable from across the room: a blue
+      // ring (2.5px — Jason asked for thinner than the old 3.5) and
+      // a slight scale-up, with a transparent interior. The scale
+      // stays small (1.02) so the ring's top/bottom edges are not
+      // clipped by fixed-height poster rows.
       // No glow shadow: a BoxShadow on a transparent decoration shows
       // through the whole box and tints the poster blue (Jason's TV
       // screenshot). Non-TV keeps the original ring only.
       child: AnimatedScale(
-        scale: isTv && !_compact && (_highlight || _focused) ? 1.04 : 1,
+        scale: isTv && !_compact && (_highlight || _focused) ? 1.02 : 1,
         duration: const Duration(milliseconds: 120),
         child: DecoratedBox(
           key: _boxKey,
@@ -220,7 +223,7 @@ class _RemoteActionState extends ConsumerState<RemoteAction> {
                         : widget.focusNode == null
                         ? Theme.of(context).colorScheme.primary
                         : Theme.of(context).colorScheme.onSurface,
-                    width: isTv ? (_compact ? 2 : 3.5) : 2,
+                    width: isTv ? (_compact ? 2 : 2.5) : 2,
                   )
                 : null,
           ),
@@ -269,7 +272,7 @@ class _TvFocusBorderState extends ConsumerState<TvFocusBorder> {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(widget.borderRadius),
           border: isTv && _focused
-              ? Border.all(color: RemoteAction.focusBorderColor, width: 3.5)
+              ? Border.all(color: RemoteAction.focusBorderColor, width: 2.5)
               : null,
         ),
         child: widget.child,

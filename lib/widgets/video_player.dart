@@ -93,6 +93,12 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   final ValueChanged<Size>? onVideoSizeChanged;
   final bool Function()? onStartupFailure;
 
+  /// Notified when startup/playback failure is surfaced to the user.
+  /// Purely observational (unlike [onStartupFailure] it changes no
+  /// retry or timeout behaviour); the live page uses it to fall back
+  /// to the next live source when the first channel cannot play.
+  final VoidCallback? onPlaybackFailed;
+
   /// Live only: remote channel change (delta -1/+1), returns the new
   /// channel name for the hint or null when not applicable.
   final String? Function(int delta)? onChannelChange;
@@ -138,6 +144,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
     this.onRetry,
     this.onVideoSizeChanged,
     this.onStartupFailure,
+    this.onPlaybackFailed,
     this.onChannelChange,
     this.resolvePlaybackFallback,
   });
@@ -681,6 +688,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               (value.isPlaying || value.isBuffering)) {
             if (!_retryStartup() && watchSourceStartup) {
               setState(() => _errorMessage = '线路未能开始播放，请重试或切换线路');
+              _notifyPlaybackFailed();
               unawaited(controller.pause().catchError((Object _) {}));
             }
           }
@@ -822,6 +830,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
               ? e.message
               : describePlaybackError(e),
         );
+        _notifyPlaybackFailed();
       }
     } finally {
       if (isCurrent()) {
@@ -1117,6 +1126,14 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   /// Whether startup/playback has failed, so an outside play button
   /// can retry with a fresh address instead of entering fullscreen
   /// on a dead player.
+  void _notifyPlaybackFailed() {
+    final callback = widget.onPlaybackFailed;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_isDisposed) callback();
+    });
+  }
+
   bool get hasPlaybackError =>
       _errorMessage != null || _videoController?.value.hasError == true;
 
@@ -1518,6 +1535,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         } else if (widget.onStartupFailure?.call() != true &&
             _videoController?.value.hasError != true) {
           setState(() => _errorMessage = '线路未能开始播放，请重试或切换线路');
+          _notifyPlaybackFailed();
         }
         _retryScheduled = false;
       }

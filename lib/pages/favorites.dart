@@ -400,7 +400,13 @@ class _FavoriteCardState extends State<_FavoriteCard> {
   Widget build(BuildContext context) {
     final favorite = widget.favorite;
     _menuFocus.skipTraversal = widget.isTv;
-    return Focus(
+    // Align loosens grid-cell height so the TV focus ring hugs the
+    // card (same fix as MovieCard).
+    return Align(
+      alignment: Alignment.topLeft,
+      widthFactor: 1,
+      heightFactor: 1,
+      child: Focus(
       canRequestFocus: false,
       onKeyEvent: _handleKey,
       child: RemoteAction(
@@ -413,6 +419,7 @@ class _FavoriteCardState extends State<_FavoriteCard> {
             onLongPress: widget.onMenu,
             onSecondaryTap: widget.onMenu,
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Stack(
@@ -507,6 +514,6 @@ class _FavoriteCardState extends State<_FavoriteCard> {
           ),
         ),
       ),
-    );
+    ));
   }
 }

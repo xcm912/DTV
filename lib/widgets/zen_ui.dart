@@ -359,7 +359,15 @@ class MovieCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
-    return RemoteAction(
+    // Align loosens the height constraint rows/grids impose, so the
+    // card (and its TV focus ring) hugs poster+title+caption instead
+    // of stretching to the cell height with empty space inside the
+    // ring and its bottom edge clipped (Jason's screenshot).
+    return Align(
+      alignment: Alignment.topLeft,
+      widthFactor: 1,
+      heightFactor: 1,
+      child: RemoteAction(
         // Keyed by movie so a refiltered/reordered grid never leaves
         // the focus ring lit on the wrong poster.
         key: ValueKey('movie-card-${movie.id}-${movie.title}'),
@@ -368,6 +376,11 @@ class MovieCard extends ConsumerWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Column(
+        // Hug poster+title+caption: stretching to the row height
+        // left empty space inside the TV focus ring below the
+        // caption and pushed its bottom edge out of the row
+        // (Jason's screenshot: ring sides visible, top/bottom gone).
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Stack(
@@ -416,6 +429,7 @@ class MovieCard extends ConsumerWidget {
             ),
           ),
         ],
+        ),
       ),
     )));
   }

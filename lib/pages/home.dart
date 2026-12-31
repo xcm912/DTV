@@ -144,7 +144,10 @@ class _HomePageState extends ConsumerState<HomePage> {
         SizedBox(
           height:
               posterWidth / MovieCard.posterAspectRatio +
-              MovieCard.captionHeightFor(isTv: isTv),
+              MovieCard.captionHeightFor(isTv: isTv) +
+              // TV focus ring headroom so its top/bottom edges are
+              // not clipped by the row viewport when scaled.
+              (isTv ? 12 : 0),
           child: data.maybeWhen(
             skipLoadingOnReload: true,
             skipLoadingOnRefresh: true,
@@ -154,7 +157,10 @@ class _HomePageState extends ConsumerState<HomePage> {
                   controller: scrollController,
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: isTv ? 6 : 0,
+                  ),
                   itemCount: movies.length,
                   itemBuilder: (context, index) {
                     return Container(
@@ -355,10 +361,19 @@ class _HomePageState extends ConsumerState<HomePage> {
           ),
         ),
         SizedBox(
-          height: 110, // 略微压缩高度，更精致
+          // TV: +12 headroom for the focus ring (see poster rows).
+          height: isTvMode(context, ref.watch(androidTvProvider).value ?? false)
+              ? 122
+              : 110,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+            padding: EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical:
+                  isTvMode(context, ref.watch(androidTvProvider).value ?? false)
+                  ? 6
+                  : 0,
+            ),
             physics: const BouncingScrollPhysics(),
             itemCount: history.length,
             itemBuilder: (context, index) {

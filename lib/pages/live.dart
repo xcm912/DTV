@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -29,6 +30,7 @@ class _LivePageState extends ConsumerState<LivePage> {
   List<LiveChannel> _channels = [];
   LiveChannel? _currentChannel;
   bool _isLoading = false;
+  String? _loadError;
   int _sourceRequest = 0;
   Map<String, List<LiveProgramme>> _guide = {};
   bool _loadingGuide = false;
@@ -40,6 +42,14 @@ class _LivePageState extends ConsumerState<LivePage> {
   Set<String> _favoriteNames = {};
   PlayerKernel _kernel = PlayerKernelStore.current;
   int _playbackRevision = 0;
+  // Automatic source fallback (Jason: several live sources set up,
+  // the first invalid must not trap him): on entry, a source that
+  // loads no channels — or whose first channel cannot play — moves
+  // on to the next enabled source, each tried once. Any manual
+  // source/channel choice disarms it.
+  final Set<String> _triedSourceKeys = {};
+  bool _autoFallbackArmed = false;
+  DateTime? _sourceLoadedAt;
 
   @override
   void dispose() {
@@ -88,16 +98,60 @@ class _LivePageState extends ConsumerState<LivePage> {
         _sources = sources;
         _selectedSource = sources.first;
       });
+      _triedSourceKeys.clear();
+      _autoFallbackArmed = true;
       _loadChannels(sources.first);
     }
   }
 
+  LiveSource? get _nextUntriedSource {
+    for (final source in _sources) {
+      if (!_triedSourceKeys.contains(source.key)) return source;
+    }
+    return null;
+  }
+
+  void _announceSourceSwitch(LiveSource from, LiveSource to, String why) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('直播源「${from.name}」$why，已自动切换到「${to.name}」'),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+  }
+
+  /// Move to the next untried enabled source. Returns false when the
+  /// fallback chain is exhausted or disarmed.
+  bool _fallbackToNextSource(String why) {
+    if (!_autoFallbackArmed || !mounted) return false;
+    final from = _selectedSource;
+    final next = _nextUntriedSource;
+    if (from == null || next == null) return false;
+    _announceSourceSwitch(from, next, why);
+    _loadChannels(next);
+    return true;
+  }
+
+  /// Manual source choice: exactly that source, no auto fallback.
+  void _manualLoadChannels(LiveSource source) {
+    _autoFallbackArmed = false;
+    _triedSourceKeys
+      ..clear()
+      ..add(source.key);
+    _loadChannels(source);
+  }
+
   void _loadChannels(LiveSource source) async {
+    _triedSourceKeys.add(source.key);
     final request = ++_sourceRequest;
     _guideClock?.cancel();
     setState(() {
       _selectedSource = source;
       _isLoading = true;
+      _loadError = null;
       _currentChannel = null;
       _channels = [];
       _guide = {};
@@ -107,9 +161,16 @@ class _LivePageState extends ConsumerState<LivePage> {
     final service = ref.read(liveServiceProvider);
     final channels = await service.fetchChannels(source);
     if (!mounted || request != _sourceRequest) return;
+    if (channels.isEmpty && _fallbackToNextSource('没有可用频道')) return;
+    _sourceLoadedAt = DateTime.now();
     setState(() {
       _channels = channels;
       _isLoading = false;
+      _loadError = channels.isEmpty
+          ? (_sources.length > 1 && _autoFallbackArmed
+                ? '所有直播源都没有返回频道。${service.lastError ?? ''}'
+                : service.lastError)
+          : null;
       _currentChannel = channels.firstOrNull;
     });
     // TV: the player controls claim remote focus on the picture
@@ -137,6 +198,60 @@ class _LivePageState extends ConsumerState<LivePage> {
     }
   }
 
+  /// First channel of the current source cannot play shortly after
+  /// loading (and the user has not chosen anything yet): fall back
+  /// to the next enabled source instead of leaving a dead picture.
+  void _onPlaybackFailed() {
+    if (!_autoFallbackArmed || _currentChannel == null) return;
+    if (_channels.isEmpty || _currentChannel != _channels.first) return;
+    final loadedAt = _sourceLoadedAt;
+    if (loadedAt == null ||
+        DateTime.now().difference(loadedAt) > const Duration(seconds: 90)) {
+      return;
+    }
+    _fallbackToNextSource('首个频道无法播放');
+  }
+
+  /// TV source picker, reachable from the empty/loading state where
+  /// there is no player to hold remote focus (menu / confirm / right
+  /// key). Manual choice: no auto fallback afterwards.
+  Future<void> _showSourcePicker() async {
+    if (_sources.isEmpty) return;
+    final picked = await showDialog<LiveSource>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('切换直播源'),
+        content: SizedBox(
+          width: 420,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: _sources.length,
+            itemBuilder: (context, index) {
+              final source = _sources[index];
+              final current = source.key == _selectedSource?.key;
+              return ListTile(
+                autofocus: current || index == 0,
+                leading: Icon(
+                  current ? Icons.check_circle : Icons.tv_outlined,
+                ),
+                title: Text(source.name, style: const TextStyle(fontSize: 17)),
+                subtitle: current ? const Text('当前直播源') : null,
+                onTap: () => Navigator.pop(context, source),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+    if (picked != null && mounted) _manualLoadChannels(picked);
+  }
+
   /// Fullscreen-remote channel change: wraps around the channel list
   /// and returns the new channel name for the on-screen hint. The
   /// player widget is not keyed by URL, so the fullscreen route and
@@ -151,6 +266,7 @@ class _LivePageState extends ConsumerState<LivePage> {
     );
     if (index < 0) return null;
     final next = unique[(index + delta) % unique.length];
+    _autoFallbackArmed = false;
     setState(() => _currentChannel = next);
     final number = (unique.indexOf(next) + 1).toString().padLeft(4, '0');
     return '$number  ${next.name}';
@@ -184,7 +300,7 @@ class _LivePageState extends ConsumerState<LivePage> {
               if (_sources.length > 1)
                 PopupMenuButton<LiveSource>(
                   icon: const Icon(LucideIcons.listVideo, size: 20),
-                  onSelected: _loadChannels,
+                  onSelected: _manualLoadChannels,
                   tooltip: '切换直播源',
                   itemBuilder: (context) => _sources
                       .map(
@@ -223,38 +339,83 @@ class _LivePageState extends ConsumerState<LivePage> {
   Widget _buildTvLayout(ThemeData theme) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: _isLoading
-          ? const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(color: Colors.white),
-                  SizedBox(height: 16),
-                  Text(
-                    '正在加载直播频道…',
-                    style: TextStyle(color: Colors.white70, fontSize: 16),
-                  ),
-                ],
-              ),
-            )
-          : _currentChannel == null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(
-                  _sources.isEmpty
-                      ? '还没有直播源\n请到 设置 → 直播源管理 添加 M3U 直播源'
-                      : '暂无频道\n直播源没有返回频道，请检查直播源或在菜单里切换直播源',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 18,
-                    height: 1.6,
-                  ),
+      body: _currentChannel != null && !_isLoading
+          ? _buildPlayer(tv: true)
+          : _buildTvPlaceholder(),
+    );
+  }
+
+  /// Loading / no-channel TV state. This MUST hold remote focus:
+  /// with no focusable in the content area, arrow-right from the
+  /// sidebar found no target and was swallowed, so an invalid first
+  /// source trapped the user (Jason, 1.1.66 real device). Menu,
+  /// confirm and right all open the source picker; left still
+  /// returns to the sidebar through the shell scope.
+  Widget _buildTvPlaceholder() {
+    final message = _isLoading
+        ? '正在加载直播频道…'
+        : _sources.isEmpty
+        ? '还没有直播源\n请到 设置 → 直播源管理 添加直播源（支持 M3U / TXT）'
+        : '暂无频道\n${_loadError ?? '直播源没有返回频道，请检查直播源或切换直播源'}';
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.contextMenu ||
+            key == LogicalKeyboardKey.select ||
+            key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.arrowRight) {
+          _showSourcePicker();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_isLoading) ...[
+                const CircularProgressIndicator(color: Colors.white),
+                const SizedBox(height: 20),
+              ],
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 18,
+                  height: 1.6,
                 ),
               ),
-            )
-          : _buildPlayer(tv: true),
+              if (_sources.isNotEmpty) ...[
+                const SizedBox(height: 24),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 22,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.white54, width: 1.5),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    _selectedSource == null
+                        ? '按菜单键或确定键切换直播源'
+                        : '当前直播源：${_selectedSource!.name}\n按菜单键或确定键切换直播源',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 16),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -281,21 +442,27 @@ class _LivePageState extends ConsumerState<LivePage> {
           ?.title,
       onChannelSelected: (index) {
         if (index >= 0 && index < _channels.length) {
-          setState(() => _currentChannel = _channels[index]);
+          setState(() {
+            _autoFallbackArmed = false;
+            _currentChannel = _channels[index];
+          });
         }
       },
       sourceNames: _sources.map((s) => s.name).toList(),
       sourceIndex: _sources.indexOf(_selectedSource ?? _sources.first),
       onSourceSelected: (index) {
         if (index >= 0 && index < _sources.length) {
-          _loadChannels(_sources[index]);
+          _manualLoadChannels(_sources[index]);
         }
       },
       lineCount: lines.length,
       lineIndex: lines.indexOf(_channels.indexOf(current)).clamp(0, 1 << 30),
       onLineSelected: (index) {
         if (index >= 0 && index < lines.length) {
-          setState(() => _currentChannel = _channels[lines[index]]);
+          setState(() {
+            _autoFallbackArmed = false;
+            _currentChannel = _channels[lines[index]];
+          });
         }
       },
       kernelLabels: kernels.map((k) => k.label).toList(),
@@ -438,6 +605,7 @@ class _LivePageState extends ConsumerState<LivePage> {
         title: _currentChannel!.name,
         isLive: true,
         onChannelChange: _changeChannel,
+        onPlaybackFailed: _onPlaybackFailed,
         playbackRevision: _playbackRevision,
         tvLiveConfig: tv ? _tvLiveConfig : null,
         httpHeaders: {
@@ -507,7 +675,15 @@ class _LivePageState extends ConsumerState<LivePage> {
     }
 
     if (_channels.isEmpty) {
-      return const Center(child: Text('暂无频道'));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            _loadError == null ? '暂无频道' : '暂无频道\n$_loadError',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
     }
 
     final now = DateTime.now();
@@ -526,7 +702,10 @@ class _LivePageState extends ConsumerState<LivePage> {
           child: TvFocusBorder(
             child: InkWell(
               focusNode: isSelected ? _currentChannelFocus : null,
-              onTap: () => setState(() => _currentChannel = channel),
+              onTap: () => setState(() {
+                _autoFallbackArmed = false;
+                _currentChannel = channel;
+              }),
               borderRadius: BorderRadius.circular(12),
               child: Container(
                 padding: const EdgeInsets.all(12),
