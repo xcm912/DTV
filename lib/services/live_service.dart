@@ -43,15 +43,26 @@ class LiveService {
     lastError = null;
     try {
       if (isBuiltinLiveUrl(source.url)) {
-        final content = await rootBundle.loadString(builtinLiveAsset);
+        final String content;
+        try {
+          content = await rootBundle.loadString(builtinLiveAsset);
+        } catch (_) {
+          lastError = '内置直播频道文件缺失，请更新应用后重试';
+          return [];
+        }
         final channels = parseLiveChannels(
           content,
           Uri.parse('https://live.fanmingming.com/tv/m3u/itv.m3u'),
         );
         if (channels.isEmpty) {
-          lastError = '内置直播频道加载失败，请重新添加该直播源';
+          lastError = '内置直播频道解析为空，请更新应用后重试';
+          return channels;
         }
-        return _filterTeenage(channels);
+        final visible = _filterTeenage(channels);
+        if (visible.isEmpty) {
+          lastError = '频道已被青少年模式过滤，请在设置中检查过滤词';
+        }
+        return visible;
       }
       final response = await _dio.get<List<int>>(
         source.url,
