@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -39,6 +40,9 @@ class BiliException implements Exception {
 String biliErrorMessage({int? code, int? httpStatus, String? raw}) {
   if (code == -412 || httpStatus == 412) {
     return 'B站风控拦截了这次请求（-412），请稍等一会儿再试，不要连续刷新。';
+  }
+  if (code == -352) {
+    return 'B站风控校验未通过（-352），请稍等一会儿再试，或先登录 B站。';
   }
   if (code == -101 || code == -111) {
     return 'B站登录已失效，请重新扫码登录。';
@@ -216,6 +220,7 @@ class BiliTrack {
     required this.author,
     this.cover,
     this.durationSeconds,
+    this.searchKeyword = '',
   });
   final int aid;
   final String bvid;
@@ -224,7 +229,16 @@ class BiliTrack {
   final String? cover;
   final int? durationSeconds;
 
-  String get identity => bvid.isNotEmpty ? 'bvid:$bvid' : 'aid:$aid';
+  /// Chart tracks from QQ/Netease have no Bilibili id yet; the
+  /// playable video is found by searching this keyword at play
+  /// time (same matching idea as bili-music).
+  final String searchKeyword;
+
+  String get identity => bvid.isNotEmpty
+      ? 'bvid:$bvid'
+      : aid > 0
+      ? 'aid:$aid'
+      : 'kw:$searchKeyword';
   String get durationText {
     final s = durationSeconds;
     if (s == null || s <= 0) return '';
@@ -244,6 +258,20 @@ class BiliFolderPage {
   final bool hasMore;
   final int page;
 }
+
+enum BiliChartSource { qq, netease, bili }
+
+class BiliLyricLine {
+  const BiliLyricLine(this.atSeconds, this.text);
+  final double atSeconds;
+  final String text;
+}
+
+/// Deep link that opens the Bilibili app on the QR-login confirm
+/// page (bili-music's app-login route), so phone users do not
+/// need a second device to scan.
+Uri biliAppLoginUri(String qrUrl) =>
+    Uri.parse('bilibili://browser?url=${Uri.encodeComponent(qrUrl)}');
 
 enum BiliQrState { waitingScan, scanned, expired, success, unknown }
 
@@ -695,6 +723,360 @@ class BiliMusicService {
     );
   }
 
+  // ---- Home content: charts, daily, search (phase 2) ----
+
+  bool _buvidReady = false;
+
+  /// Anonymous buvid cookies: ranking/search answer -352 without
+  /// them from many networks. Best-effort, never blocks content.
+  Future<void> _ensureBuvid() async {
+    if (_buvidReady || _session.cookie.contains('buvid3=')) {
+      _buvidReady = true;
+      return;
+    }
+    _buvidReady = true;
+    try {
+      final json = await _getJson('$_api/x/frontend/finger/spi');
+      final data = _asMap(json['data']);
+      final b3 = data['b_3'] as String? ?? '';
+      final b4 = data['b_4'] as String? ?? '';
+      if (b3.isEmpty) return;
+      final merged = <String, String>{
+        ...parseSetCookies(
+          _session.cookie.isEmpty ? const [] : _session.cookie.split('; '),
+        ),
+        'buvid3': b3,
+        if (b4.isNotEmpty) 'buvid4': b4,
+      };
+      await _saveSession(_session.copyWith(cookie: buildCookieHeader(merged)));
+    } catch (_) {
+      // Content still loads without buvid on most networks.
+    }
+  }
+
+  BiliTrack? _mapVideoItem(Map<String, dynamic> json) {
+    final aid = (json['aid'] as num? ?? json['id'] as num? ?? 0).toInt();
+    final bvid = json['bvid'] as String? ?? '';
+    if (aid <= 0 && bvid.isEmpty) return null;
+    final owner = json['owner'] is Map
+        ? (json['owner'] as Map).cast<String, dynamic>()
+        : const <String, dynamic>{};
+    var title = json['title'] as String? ?? '';
+    title = title.replaceAll(RegExp(r'<[^>]+>'), '').trim();
+    if (title.isEmpty) return null;
+    final pic = json['pic'] as String? ?? json['cover'] as String?;
+    int? duration;
+    final rawDuration = json['duration'];
+    if (rawDuration is num) {
+      duration = rawDuration.toInt();
+    } else if (rawDuration is String && rawDuration.contains(':')) {
+      final parts = rawDuration.split(':').map(int.tryParse).toList();
+      if (parts.every((e) => e != null)) {
+        duration = parts.fold<int>(0, (acc, e) => acc * 60 + e!);
+      }
+    }
+    return BiliTrack(
+      aid: aid,
+      bvid: bvid,
+      title: title,
+      author: (owner['name'] as String? ?? json['author'] as String? ?? '')
+          .trim(),
+      cover: pic == null || pic.isEmpty
+          ? null
+          : pic.startsWith('//')
+          ? 'https:$pic'
+          : pic.replaceFirst('http://', 'https://'),
+      durationSeconds: duration,
+    );
+  }
+
+  List<BiliTrack> _mapVideoList(Object? list) {
+    if (list is! List) return const [];
+    return [
+      for (final item in list)
+        if (item is Map) _mapVideoItem(item.cast<String, dynamic>()),
+    ].whereType<BiliTrack>().toList();
+  }
+
+  /// Bilibili music ranking (rid 1003, as bili-music). Falls back
+  /// to the popular feed filtered to music when ranking answers
+  /// -352 (seen from datacenter IPs), so the tab is never empty
+  /// just because of the network.
+  Future<List<BiliTrack>> fetchBiliChart() async {
+    await loadSession();
+    await _ensureBuvid();
+    try {
+      final json = await _getJson(
+        '$_api/x/web-interface/ranking/v2',
+        query: {
+          'rid': 1003,
+          'type': 'all',
+          'dm_img_list':
+              '[{"x":748,"y":-1686,"z":0,"timestamp":716,"k":123,"type":0}]',
+          'dm_img_str': 'V2ViR0wgMS',
+          'dm_cover_img_str':
+              'QU5HTEUgKE5WSURJQSwgTlZJRElBIEdlRm9yY2UgR1RYIDk4MCBEaXJlY3QzRDExIHZzXzVfMCBwc181XzApLCBvciBzaW1pbGFyR29vZ2xlIEluYy4gKE5WSURJQS',
+          'dm_img_inter':
+              '{"ds":[{"t":0,"c":"","p":[9,3,3],"s":[80,6232,2116]}],"wh":[4904,4883,48],"of":[212,424,212]}',
+        },
+      );
+      final tracks = _mapVideoList(_asMap(json['data'])['list']);
+      if (tracks.isNotEmpty) return tracks;
+      throw const BiliException('Bilibili 热门暂时没有数据。');
+    } on BiliException catch (e) {
+      if (e.code != -352) rethrow;
+      final json = await _getJson(
+        '$_api/x/web-interface/popular',
+        query: {'ps': 50, 'pn': 1},
+      );
+      final list = _asMap(json['data'])['list'];
+      final music = <BiliTrack>[];
+      final rest = <BiliTrack>[];
+      if (list is List) {
+        for (final item in list) {
+          if (item is! Map) continue;
+          final map = item.cast<String, dynamic>();
+          final track = _mapVideoItem(map);
+          if (track == null) continue;
+          final tname = map['tname'] as String? ?? '';
+          (tname.contains('音乐') || tname.contains('翻唱') ? music : rest).add(
+            track,
+          );
+        }
+      }
+      final tracks = [...music, ...rest];
+      if (tracks.isEmpty) rethrow;
+      return tracks;
+    }
+  }
+
+  /// QQ Music hot chart (public toplist endpoint, as bili-music).
+  /// Tracks carry a search keyword; the Bilibili video is matched
+  /// at play time.
+  Future<List<BiliTrack>> fetchQqChart() async {
+    final response = await _request(
+      BiliHttpRequest(
+        method: 'GET',
+        url: 'https://u.y.qq.com/cgi-bin/musicu.fcg',
+        query: {
+          'data': jsonEncode({
+            'comm': {'ct': 24, 'cv': 0, 'format': 'json'},
+            'toplist': {
+              'module': 'musicToplist.ToplistInfoServer',
+              'method': 'GetDetail',
+              'param': {'topId': 26, 'offset': 0, 'num': 100},
+            },
+          }),
+        },
+      ),
+    );
+    final json = _asMap(response.data);
+    final toplist = json['toplist'] is Map
+        ? (json['toplist'] as Map).cast<String, dynamic>()
+        : const <String, dynamic>{};
+    final data = toplist['data'] is Map
+        ? (toplist['data'] as Map).cast<String, dynamic>()
+        : const <String, dynamic>{};
+    final songs = data['songInfoList'];
+    final tracks = <BiliTrack>[];
+    if (songs is List) {
+      for (final song in songs) {
+        if (song is! Map) continue;
+        final map = song.cast<String, dynamic>();
+        final title = (map['title'] as String? ?? '').trim();
+        final singers = map['singer'];
+        final artist = singers is List
+            ? singers
+                  .whereType<Map>()
+                  .map((e) => (e['name'] as String? ?? '').trim())
+                  .where((e) => e.isNotEmpty)
+                  .toSet()
+                  .join(' / ')
+            : '';
+        if (title.isEmpty || artist.isEmpty) continue;
+        final album = map['album'] is Map
+            ? (map['album'] as Map).cast<String, dynamic>()
+            : const <String, dynamic>{};
+        final mid = album['mid'] as String? ?? '';
+        tracks.add(
+          BiliTrack(
+            aid: 0,
+            bvid: '',
+            title: title,
+            author: artist,
+            cover: RegExp(r'^[a-zA-Z0-9]+$').hasMatch(mid)
+                ? 'https://y.gtimg.cn/music/photo_new/T002R300x300M000$mid.jpg'
+                : null,
+            durationSeconds: int.tryParse('${map['interval']}'),
+            searchKeyword: '$title $artist',
+          ),
+        );
+      }
+    }
+    if (tracks.isEmpty) {
+      throw const BiliException('QQ音乐热歌榜暂时不可用，请稍后再试。');
+    }
+    return tracks;
+  }
+
+  /// Netease hot chart (public playlist endpoint, as bili-music).
+  Future<List<BiliTrack>> fetchNeteaseChart() async {
+    final response = await _request(
+      const BiliHttpRequest(
+        method: 'GET',
+        url: 'https://music.163.com/api/playlist/detail',
+        query: {'id': 3778678},
+      ),
+    );
+    final json = _asMap(response.data);
+    final result = json['result'] is Map
+        ? (json['result'] as Map).cast<String, dynamic>()
+        : const <String, dynamic>{};
+    final songs = result['tracks'];
+    final tracks = <BiliTrack>[];
+    if (songs is List) {
+      for (final song in songs) {
+        if (song is! Map) continue;
+        final map = song.cast<String, dynamic>();
+        final title = (map['name'] as String? ?? '').trim();
+        final artists = map['artists'];
+        final artist = artists is List
+            ? artists
+                  .whereType<Map>()
+                  .map((e) => (e['name'] as String? ?? '').trim())
+                  .where((e) => e.isNotEmpty)
+                  .toSet()
+                  .join(' / ')
+            : '';
+        if (title.isEmpty || artist.isEmpty) continue;
+        final album = map['album'] is Map
+            ? (map['album'] as Map).cast<String, dynamic>()
+            : const <String, dynamic>{};
+        final pic = album['picUrl'] as String? ?? '';
+        tracks.add(
+          BiliTrack(
+            aid: 0,
+            bvid: '',
+            title: title,
+            author: artist,
+            cover: pic.isEmpty
+                ? null
+                : '${pic.replaceFirst('http://', 'https://')}?param=300y300',
+            durationSeconds: ((map['duration'] as num? ?? 0) / 1000).round(),
+            searchKeyword: '$title $artist',
+          ),
+        );
+      }
+    }
+    if (tracks.isEmpty) {
+      throw const BiliException('网易云热歌榜暂时不可用，请稍后再试。');
+    }
+    return tracks;
+  }
+
+  Future<List<BiliTrack>> fetchChart(BiliChartSource source) =>
+      switch (source) {
+        BiliChartSource.qq => fetchQqChart(),
+        BiliChartSource.netease => fetchNeteaseChart(),
+        BiliChartSource.bili => fetchBiliChart(),
+      };
+
+  /// Daily picks: same 30 tracks all day (date-seeded shuffle of
+  /// the chart), like bili-music's 每日推荐 card.
+  static List<BiliTrack> dailyTracks(
+    List<BiliTrack> chart, {
+    DateTime? date,
+    int count = 30,
+  }) {
+    if (chart.isEmpty) return const [];
+    final day = date ?? DateTime.now();
+    final seed = day.year * 10000 + day.month * 100 + day.day;
+    final shuffled = List<BiliTrack>.of(chart)..shuffle(Random(seed));
+    return shuffled.take(count).toList();
+  }
+
+  /// Search Bilibili videos by keyword (WBI-signed, works
+  /// signed-out). Returns tracks plus whether more pages exist.
+  Future<({List<BiliTrack> tracks, bool hasMore})> searchVideos(
+    String keyword, {
+    int page = 1,
+  }) async {
+    await loadSession();
+    await _ensureBuvid();
+    await _ensureWbiKeys();
+    final signed = _signer.sign(
+      params: {
+        'search_type': 'video',
+        'keyword': keyword.trim(),
+        'order': 'totalrank',
+        'page': page,
+      },
+      imgKey: _session.imgKey!,
+      subKey: _session.subKey!,
+    );
+    final json = await _getJson(
+      '$_api/x/web-interface/wbi/search/type',
+      query: signed,
+    );
+    final data = _asMap(json['data']);
+    final tracks = _mapVideoList(data['result']);
+    final numPages = (data['numPages'] as num? ?? page).toInt();
+    return (tracks: tracks, hasMore: page < numPages && tracks.isNotEmpty);
+  }
+
+  /// Subtitle lines as lyrics for the expanded player. Empty when
+  /// the video has no subtitles; never throws for display use.
+  Future<List<BiliLyricLine>> fetchLyrics(BiliTrack track) async {
+    try {
+      await loadSession();
+      await _ensureWbiKeys();
+      final view = await _getJson(
+        '$_api/x/web-interface/view',
+        query: {
+          if (track.bvid.isNotEmpty) 'bvid': track.bvid,
+          if (track.bvid.isEmpty && track.aid > 0) 'aid': track.aid,
+        },
+      );
+      final viewData = _asMap(view['data']);
+      final pages = viewData['pages'];
+      final cid = pages is List && pages.isNotEmpty && pages.first is Map
+          ? ((pages.first as Map)['cid'] as num? ?? 0).toInt()
+          : (viewData['cid'] as num? ?? 0).toInt();
+      if (cid <= 0) return const [];
+      final signed = _signer.sign(
+        params: {
+          if (track.bvid.isNotEmpty) 'bvid': track.bvid,
+          if (track.aid > 0) 'aid': track.aid,
+          'cid': cid,
+        },
+        imgKey: _session.imgKey!,
+        subKey: _session.subKey!,
+      );
+      final json = await _getJson('$_api/x/player/wbi/v2', query: signed);
+      final subtitle = _asMap(json['data'])['subtitle'];
+      final subs = subtitle is Map ? subtitle['subtitles'] : null;
+      if (subs is! List || subs.isEmpty) return const [];
+      final first = subs.whereType<Map>().firstOrNull;
+      var url = first?['subtitle_url'] as String? ?? '';
+      if (url.isEmpty) return const [];
+      if (url.startsWith('//')) url = 'https:$url';
+      final response = await _request(BiliHttpRequest(method: 'GET', url: url));
+      final body = _asMap(response.data)['body'];
+      if (body is! List) return const [];
+      return [
+        for (final line in body)
+          if (line is Map &&
+              (line['content'] as String? ?? '').trim().isNotEmpty)
+            BiliLyricLine(
+              (line['from'] as num? ?? 0).toDouble(),
+              (line['content'] as String).trim(),
+            ),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   // ---- Playback ----
 
   /// Resolve a track to its best entitled DASH audio stream.
@@ -702,6 +1084,18 @@ class BiliMusicService {
   Future<({Uri url, Map<String, String> headers})> resolveAudio(
     BiliTrack track,
   ) async {
+    await loadSession();
+    if (track.aid <= 0 && track.bvid.isEmpty) {
+      // QQ/Netease chart track: match the Bilibili video first.
+      if (track.searchKeyword.isEmpty) {
+        throw const BiliException('这首歌没有可播放的 B站视频。');
+      }
+      final found = await searchVideos(track.searchKeyword);
+      if (found.tracks.isEmpty) {
+        throw BiliException('在 B站没找到「${track.title}」的可播放视频。');
+      }
+      track = found.tracks.first;
+    }
     await _ensureWbiKeys();
     final view = await _getJson(
       '$_api/x/web-interface/view',
