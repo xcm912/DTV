@@ -399,10 +399,10 @@ void main() {
 
       // Compact light chips / source cards: 38 high, more per row.
       expect(find.byKey(const ValueKey('tv-detail-poster')), findsNothing);
-      final episodeChip = tester.getRect(find.text('第01集'));
+      final episodeChip = tester.getRect(find.text('第1集'));
       final chipBox = tester.getRect(
         find
-            .ancestor(of: find.text('第01集'), matching: find.byType(Container))
+            .ancestor(of: find.text('第1集'), matching: find.byType(Container))
             .first,
       );
       expect(chipBox.height, 38);
@@ -411,7 +411,7 @@ void main() {
       final visibleEpisodes = [
         for (var e = 1; e <= 16; e++)
           if (find
-              .text('第${e.toString().padLeft(2, '0')}集')
+              .text('第$e集')
               .evaluate()
               .isNotEmpty)
             e,
