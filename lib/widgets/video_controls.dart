@@ -1083,8 +1083,10 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       case LogicalKeyboardKey.arrowUp:
       case LogicalKeyboardKey.arrowDown:
         if (_tvLive && widget.onChannelChange != null) {
-          // Preview and fullscreen alike: up/down zaps directly.
-          _changeChannel(key == LogicalKeyboardKey.arrowDown ? 1 : -1);
+          // Preview and fullscreen alike: up/down zaps directly,
+          // direction per the user's 上下换台方向 preference.
+          final delta = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
+          _changeChannel(_liveConfig?.zapInverted == true ? -delta : delta);
           return KeyEventResult.handled;
         }
         if (!isFullScreen) return KeyEventResult.ignored;
@@ -1732,6 +1734,25 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
               size: 12,
             ),
             onTap: () => _openSubMenu(() => _liveSubMenu = 'kernel'),
+          ),
+        if (config.onToggleZapDirection != null)
+          item(
+            title: '上下换台方向',
+            subtitle: config.zapInverted ? '上键下一台' : '上键上一台',
+            trailing: Transform.scale(
+              scale: 0.7,
+              child: ZenSwitch(
+                value: config.zapInverted,
+                onChanged: (_) {
+                  config.onToggleZapDirection!();
+                  setState(() {});
+                },
+              ),
+            ),
+            onTap: () {
+              config.onToggleZapDirection!();
+              setState(() {});
+            },
           ),
         item(
           title: '播放信息',
