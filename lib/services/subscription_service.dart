@@ -43,7 +43,7 @@ class SubscriptionService {
   Future<void> _writes = Future.value();
 
   static Uri parseAddress(String url) {
-    final uri = Uri.tryParse(url.trim());
+    final uri = Uri.tryParse(_expandAddress(url.trim()));
     if (uri == null ||
         (uri.scheme != 'https' && uri.scheme != 'http') ||
         uri.host.isEmpty ||
@@ -52,6 +52,13 @@ class SubscriptionService {
     }
     return uri.removeFragment();
   }
+
+  static String _expandAddress(String url) => switch (url) {
+    '1111' => 'https://api.sxdd.eu.org?format=1&source=jin18',
+    '2222' => 'https://api.sxdd.eu.org?format=1&source=jingjian',
+    '8888' => 'https://api.sxdd.eu.org?format=1&source=full',
+    _ => url,
+  };
 
   Future<_SourceConfiguration> _download(String url, String? subscriptionId) async {
     final uri = parseAddress(url);
