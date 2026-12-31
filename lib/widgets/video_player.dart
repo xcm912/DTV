@@ -193,6 +193,17 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   bool _endNotified = false;
   Timer? _startupWatchdog;
   Timer? _startupEarlyCheck;
+  // Live reconnect (Jason: 虎牙流播几秒就断): a live stream that
+  // errors or stalls after starting used to sit on the error
+  // picture forever — the long-play reopen below excluded live.
+  // Reopen with backoff on both kernels (same listener path);
+  // a healthy minute refills the budget, exhaustion reports
+  // failure so source fallback can move on.
+  int _liveReconnectStreak = 0;
+  DateTime? _liveHealthySince;
+  Timer? _liveReconnectTimer;
+  Timer? _liveStallTimer;
+  Duration _liveStallPosition = Duration.zero;
   Duration _playbackStart = Duration.zero;
   String? _errorMessage;
   DateTime? _openStartedAt;
@@ -281,6 +292,10 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
             !mapEquals(oldWidget.httpHeaders, widget.httpHeaders))) {
       _fallbackPlayback = null;
       _errorReopenStreak = 0;
+      _liveReconnectStreak = 0;
+      _liveHealthySince = null;
+      _liveReconnectTimer?.cancel();
+      _liveStallTimer?.cancel();
       final previous = _videoController?.value;
       if (previous?.isInitialized == true && _startupAdvanced && !_isSeeking) {
         oldWidget.onProgress?.call(
@@ -382,6 +397,16 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         if (referer?.isNotEmpty == true) 'referer': referer!,
         ...suppliedHeaders,
       };
+      // Huya CDN segments are anti-leech checked: without a
+      // huya.com referer the playlist opens, plays a few
+      // seconds of already-signed segments, then 403s on
+      // refresh (Jason: 虎牙直播流播放几秒就断). Only fills a
+      // missing referer; a source-supplied one wins.
+      if (widget.isLive &&
+          (headers['referer']?.isEmpty ?? true) &&
+          uri.host.toLowerCase().contains('huya')) {
+        headers = {...headers, 'referer': 'https://www.huya.com/'};
+      }
       var liveFormat = widget.mediaFormat?.call() ?? LiveMediaFormat.unknown;
       if (isIOS && widget.isLive) {
         if (liveFormat == LiveMediaFormat.unknown) {
@@ -1212,11 +1237,21 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       builder: (context, _, __) {
         if (_isDisposed) return const SizedBox.shrink();
         final placeholder = _playbackPlaceholder();
-        if (placeholder != null) return placeholder;
-        final chewie = _chewieController!;
-        return ChewieControllerProvider(
-          controller: chewie,
-          child: _enhancedBody(chewie, fullscreen: true),
+        final chewie = _chewieController;
+        if (chewie == null) return placeholder ?? const SizedBox.shrink();
+        // Keep the controls mounted under the loading/error
+        // placeholder: replacing them unmounted the remote focus
+        // node, so a channel that was still opening (or dead)
+        // could not be zapped away from in fullscreen.
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ChewieControllerProvider(
+              controller: chewie,
+              child: _enhancedBody(chewie, fullscreen: true),
+            ),
+            if (placeholder != null) placeholder,
+          ],
         );
       },
     );
@@ -1593,6 +1628,47 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     );
   }
 
+  /// Reopen a live stream that errored/stalled after starting.
+  /// Backoff 1/2/4/8/15s, budget refills after a healthy
+  /// minute; alternate proxy/direct route so a broken proxy
+  /// playlist refresh cannot loop forever. Returns false when
+  /// the budget is exhausted.
+  bool _reconnectLive(String why) {
+    if (_liveReconnectTimer?.isActive == true) return true;
+    final healthySince = _liveHealthySince;
+    if (healthySince != null &&
+        DateTime.now().difference(healthySince) > const Duration(seconds: 60)) {
+      _liveReconnectStreak = 0;
+    }
+    if (_liveReconnectStreak >= 8) return false;
+    _liveReconnectStreak++;
+    _liveHealthySince = null;
+    final delay = Duration(
+      seconds: switch (_liveReconnectStreak) {
+        1 => 1,
+        2 => 2,
+        3 => 4,
+        4 => 8,
+        _ => 15,
+      },
+    );
+    debugPrint('DTV live reconnect #$_liveReconnectStreak ($why)');
+    final request = _requestId;
+    _liveReconnectTimer = Timer(delay, () {
+      if (_isDisposed || _leavingPage || request != _requestId) return;
+      unawaited(
+        _initializePlayer(
+          // Alternate route each attempt: proxy first failure
+          // goes direct, next returns to the filtered route.
+          direct: _liveReconnectStreak.isOdd ? !_playingOrigin : _playingOrigin,
+          compatibility: _usingCompatibility,
+          sameRoute: true,
+        ),
+      );
+    });
+    return true;
+  }
+
   void _videoListener() {
     if (_videoController == null || _isDisposed) return;
 
@@ -1617,8 +1693,36 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       _startupWatchdog?.cancel();
       _startupEarlyCheck?.cancel();
     }
+    if (widget.isLive && _startupAdvanced) {
+      if (value.isPlaying && !value.isBuffering && !value.hasError) {
+        _liveHealthySince ??= DateTime.now();
+        _liveStallTimer?.cancel();
+        _liveStallTimer = null;
+      } else if (value.isBuffering && !value.hasError) {
+        // Stall watchdog: buffering with no position movement
+        // for 15s is a dead live stream, not a slow one.
+        if (_liveStallTimer == null) {
+          _liveStallPosition = value.position;
+          final request = _requestId;
+          _liveStallTimer = Timer(const Duration(seconds: 15), () {
+            _liveStallTimer = null;
+            if (_isDisposed || request != _requestId) return;
+            final current = _videoController?.value;
+            if (current != null &&
+                current.isBuffering &&
+                current.position <= _liveStallPosition) {
+              if (!_reconnectLive('stall')) _notifyPlaybackFailed();
+            }
+          });
+        }
+      }
+    }
     if (value.hasError) {
       if (_retryStartup()) return;
+      if (widget.isLive && _startupAdvanced) {
+        if (!_reconnectLive('error')) _notifyPlaybackFailed();
+        return;
+      }
       final now = DateTime.now();
       final healthySinceReopen =
           value.position >
@@ -1722,6 +1826,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     _isDisposed = true;
     _startupWatchdog?.cancel();
     _startupEarlyCheck?.cancel();
+    _liveReconnectTimer?.cancel();
+    _liveStallTimer?.cancel();
     _pipTimer?.cancel();
     _captionTimer?.cancel();
     _hdrHintTimer?.cancel();
@@ -1803,7 +1909,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     return Stack(
       fit: StackFit.expand,
       children: [
-        Offstage(offstage: placeholder != null, child: host),
+        // Not Offstage: hiding the host while a channel opens
+        // dropped the controls' remote focus, locking every key
+        // until the stream initialized (Jason: loading channel,
+        // nothing responds). The placeholder draws above it.
+        host,
         if (placeholder != null) placeholder,
         if (_hdrHint case final String hint)
           Positioned(
@@ -1949,8 +2059,8 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
       );
     }
     if (widget.isResolving || _isInitializing || _chewieController == null) {
-      return const Center(
-        child: CircularProgressIndicator(color: Colors.white),
+      return const IgnorePointer(
+        child: Center(child: CircularProgressIndicator(color: Colors.white)),
       );
     }
 

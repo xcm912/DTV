@@ -199,7 +199,13 @@ class ConfigService {
     if (data == null) return [];
     final sources = data.map((s) => LiveSource.fromJson(jsonDecode(s))).toList();
     final enabledSubIds = await getEnabledSubscriptionIds();
-    return sources.where((s) => s.subscriptionId == null || enabledSubIds.contains(s.subscriptionId)).toList();
+    return sources.where((s) =>
+        s.subscriptionId == null ||
+        enabledSubIds.contains(s.subscriptionId) ||
+        // The bundled live source must never vanish because an
+        // old record tied it to a disabled subscription.
+        s.url.trim() == 'builtin://3333' ||
+        s.url.trim() == '3333').toList();
   }
 
   Future<List<LiveSource>> getLiveSourcesAll() async {
