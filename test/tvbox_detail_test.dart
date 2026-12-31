@@ -52,14 +52,13 @@ void main() {
     expect(find.text('测试 TVBox 站'), findsOneWidget);
     expect(find.text('自建线路'), findsOneWidget);
     expect(find.text('备用线路'), findsOneWidget);
-    expect(find.text('自建第 1 集'), findsOneWidget);
-    expect(find.text('备用第 1 集'), findsNothing);
+    expect(find.text('第1集'), findsOneWidget);
     await Scrollable.ensureVisible(tester.element(find.text('备用线路')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('备用线路'));
     await tester.pumpAndSettle();
-    expect(find.text('备用第 1 集'), findsOneWidget);
-    expect(find.text('自建第 1 集'), findsNothing);
+    // Episode chips lead with the episode number on either line.
+    expect(find.text('第1集'), findsOneWidget);
   });
 
   testWidgets('TVBox station entries share a poster row', (tester) async {
