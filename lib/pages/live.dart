@@ -279,6 +279,18 @@ class _LivePageState extends ConsumerState<LivePage> {
         DateTime.now().difference(loadedAt) > const Duration(seconds: 90)) {
       return;
     }
+    // Same channel, next line first: the built-in list carries a
+    // verified public line plus carrier IPTV lines per channel, and
+    // which one plays depends on the viewer's network (carrier
+    // streams answer 403 off their own network). Switching line
+    // keeps the channel the user is looking at.
+    final lines = liveLineIndices(_channels, _currentChannel!);
+    final linePos = lines.indexOf(_channels.indexOf(_currentChannel!));
+    if (linePos >= 0 && linePos + 1 < lines.length) {
+      _sourceLoadedAt = DateTime.now();
+      setState(() => _currentChannel = _channels[lines[linePos + 1]]);
+      return;
+    }
     // The source returned channels, so it is not invalid: walk to
     // the next channels first (the built-in list's first stream is
     // a carrier IPTV address that is dead on some networks while
