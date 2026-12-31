@@ -67,24 +67,55 @@ class _LivePageState extends ConsumerState<LivePage> {
   Object? _cachedGroupsKey;
   TvLiveConfig? _cachedConfig;
   Object? _cachedConfigKey;
+  // Page-level remote fallback (Jason 1.1.71): while a channel is
+  // still opening, the player controls are not mounted yet (they
+  // are created only after the stream initializes), so the remote
+  // had no focus target at all — up/down/confirm/menu/back were
+  // all dead and a slow first channel looked like "no content".
+  // This hardware-key handler owns the remote whenever focus has
+  // fallen back to a scope (controls absent) or the page-level
+  // channel list below is open; once the controls hold focus they
+  // handle keys exactly as before.
+  bool _isTvPage = false;
+  bool _pageListOpen = false;
+  int _pageListGroup = 0;
+  int _pageListChannel = 0;
+  int _pageListColumn = 1;
+  final _pageGroupScroll = ScrollController();
+  final _pageChannelScroll = ScrollController();
+  String? _zapHint;
+  Timer? _zapHintTimer;
+  // First-channel failure walks to the next channels of the same
+  // source before abandoning it: a source that returned channels
+  // is not invalid just because its first stream is dead, and
+  // switching away hid the whole list (Jason: added the built-in
+  // source, entered live, saw nothing).
+  int _firstChannelFailures = 0;
+  bool _zapInverted = false;
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _currentChannelFocus.dispose();
     _guideClock?.cancel();
     _zapTimer?.cancel();
+    _zapHintTimer?.cancel();
+    _pageGroupScroll.dispose();
+    _pageChannelScroll.dispose();
     super.dispose();
   }
 
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
     _loadSources();
     SharedPreferences.getInstance().then((prefs) {
       if (!mounted) return;
       setState(() {
         _favoriteNames =
             (prefs.getStringList('live_favorite_channels') ?? const []).toSet();
+        _zapInverted = prefs.getBool('live_zap_inverted') ?? false;
       });
     });
     PlayerKernelStore.load().then((kernel) {
@@ -176,6 +207,8 @@ class _LivePageState extends ConsumerState<LivePage> {
   }
 
   void _loadChannels(LiveSource source) async {
+    _firstChannelFailures = 0;
+    _pageListOpen = false;
     _zapTimer?.cancel();
     _pendingChannel = null;
     _cachedGroups = null;
@@ -240,11 +273,26 @@ class _LivePageState extends ConsumerState<LivePage> {
   /// to the next enabled source instead of leaving a dead picture.
   void _onPlaybackFailed() {
     if (!_autoFallbackArmed || _currentChannel == null) return;
-    if (_channels.isEmpty || _currentChannel != _channels.first) return;
+    if (_channels.isEmpty) return;
     final loadedAt = _sourceLoadedAt;
     if (loadedAt == null ||
         DateTime.now().difference(loadedAt) > const Duration(seconds: 90)) {
       return;
+    }
+    // The source returned channels, so it is not invalid: walk to
+    // the next channels first (the built-in list's first stream is
+    // a carrier IPTV address that is dead on some networks while
+    // the rest of the list is fine). Only a source whose first
+    // channels all fail is abandoned for the next source.
+    if (_firstChannelFailures < 2) {
+      _firstChannelFailures++;
+      final unique = uniqueLiveChannels(_channels);
+      final index = unique.indexWhere((c) => c.name == _currentChannel!.name);
+      if (index >= 0 && index + 1 < unique.length) {
+        _sourceLoadedAt = DateTime.now();
+        setState(() => _currentChannel = unique[index + 1]);
+        return;
+      }
     }
     _fallbackToNextSource('首个频道无法播放');
   }
@@ -320,6 +368,7 @@ class _LivePageState extends ConsumerState<LivePage> {
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final isTv = isTvMode(context, ref.watch(androidTvProvider).value ?? false);
+    _isTvPage = isTv;
     // A 960-wide TV viewport is exactly at the old breakpoint; TV gets
     // the side-by-side layout from 800 logical px up.
     final isPC = screenWidth > 960 || (isTv && screenWidth >= 800);
@@ -379,6 +428,326 @@ class _LivePageState extends ConsumerState<LivePage> {
   /// picture, full-bleed. Confirm = fullscreen, up/down zaps,
   /// right/confirm-in-fullscreen = channel overlay, menu = live
   /// settings. All key handling lives in the player controls.
+
+  void _showZapHint(String text) {
+    _zapHintTimer?.cancel();
+    setState(() => _zapHint = text);
+    _zapHintTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (mounted) setState(() => _zapHint = null);
+    });
+  }
+
+  void _openPageList() {
+    if (_channels.isEmpty || _currentChannel == null) return;
+    final config = _tvLiveConfig();
+    var group = config.groups.indexWhere(
+      (g) => g.name != '全部频道' && g.channels.any((c) => c.selected),
+    );
+    if (group < 0) {
+      group = config.groups.indexWhere(
+        (g) => g.channels.any((c) => c.selected),
+      );
+    }
+    if (group < 0) group = 0;
+    final index = config.groups[group].channels.indexWhere((c) => c.selected);
+    setState(() {
+      _pageListOpen = true;
+      _pageListGroup = group;
+      _pageListColumn = 1;
+      _pageListChannel = index < 0 ? 0 : index;
+    });
+    _scrollPageList();
+  }
+
+  void _scrollPageList() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pageListOpen) return;
+      void scroll(ScrollController controller, double offset) {
+        if (!controller.hasClients) return;
+        final target = offset.clamp(0.0, controller.position.maxScrollExtent);
+        if ((controller.offset - target).abs() > 0.5) {
+          controller.jumpTo(target);
+        }
+      }
+
+      scroll(
+        _pageGroupScroll,
+        _pageListGroup * TvLiveChannelOverlay.groupRowHeight - 104,
+      );
+      scroll(
+        _pageChannelScroll,
+        _pageListChannel * TvLiveChannelOverlay.channelRowHeight - 192,
+      );
+    });
+  }
+
+  bool _pageListKey(LogicalKeyboardKey key, bool repeat) {
+    final config = _tvLiveConfig();
+    final groups = config.groups;
+    if (groups.isEmpty) {
+      setState(() => _pageListOpen = false);
+      return true;
+    }
+    final group = groups[_pageListGroup.clamp(0, groups.length - 1)];
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp:
+      case LogicalKeyboardKey.arrowDown:
+        final delta = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
+        if (_pageListColumn == 0) {
+          var next = (_pageListGroup + delta) % groups.length;
+          if (next < 0) next += groups.length;
+          final channels = groups[next].channels;
+          final selected = channels.indexWhere((c) => c.selected);
+          setState(() {
+            _pageListGroup = next;
+            _pageListChannel = selected >= 0
+                ? selected
+                : _pageListChannel.clamp(
+                    0,
+                    channels.isEmpty ? 0 : channels.length - 1,
+                  );
+          });
+        } else if (group.channels.isNotEmpty) {
+          setState(() {
+            _pageListChannel =
+                (_pageListChannel + delta) % group.channels.length;
+            if (_pageListChannel < 0) {
+              _pageListChannel += group.channels.length;
+            }
+          });
+        }
+        _scrollPageList();
+        return true;
+      case LogicalKeyboardKey.arrowLeft:
+        if (_pageListColumn == 1) {
+          setState(() => _pageListColumn = 0);
+          _scrollPageList();
+        } else {
+          setState(() => _pageListOpen = false);
+        }
+        return true;
+      case LogicalKeyboardKey.arrowRight:
+        if (_pageListColumn == 0) {
+          setState(() => _pageListColumn = 1);
+          _scrollPageList();
+        }
+        return true;
+      case LogicalKeyboardKey.select:
+      case LogicalKeyboardKey.enter:
+        if (repeat) return true;
+        if (_pageListColumn == 0) {
+          setState(() => _pageListColumn = 1);
+          return true;
+        }
+        if (group.channels.isNotEmpty) {
+          final channel = group
+              .channels[_pageListChannel.clamp(0, group.channels.length - 1)];
+          config.onChannelSelected(channel.index);
+          _showZapHint('${channel.numberLabel}  ${channel.name}');
+        }
+        setState(() => _pageListOpen = false);
+        return true;
+      case LogicalKeyboardKey.escape:
+      case LogicalKeyboardKey.goBack:
+        setState(() => _pageListOpen = false);
+        return true;
+      case LogicalKeyboardKey.contextMenu:
+        if (!repeat) {
+          setState(() => _pageListOpen = false);
+          _showPageSettings();
+        }
+        return true;
+      default:
+        return true;
+    }
+  }
+
+  /// Live settings while the player controls are not mounted yet
+  /// (channel still opening): same entries the menu key offers
+  /// during playback, through the same config callbacks.
+  Future<void> _showPageSettings() async {
+    if (_currentChannel == null) return;
+    final config = _tvLiveConfig();
+    Future<void> pick(
+      String title,
+      List<String> labels,
+      int current,
+      ValueChanged<int>? onPick,
+    ) async {
+      if (onPick == null || labels.isEmpty) return;
+      final picked = await showDialog<int>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 420,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: labels.length,
+              itemBuilder: (context, index) => ListTile(
+                autofocus: index == current,
+                leading: Icon(
+                  index == current ? Icons.check_circle : Icons.circle_outlined,
+                ),
+                title: Text(labels[index]),
+                onTap: () => Navigator.pop(context, index),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      );
+      if (picked != null && mounted) onPick(picked);
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('直播设置'),
+        content: SizedBox(
+          width: 420,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                autofocus: true,
+                title: const Text('直播源'),
+                subtitle: Text(
+                  config.sourceNames.isEmpty
+                      ? ''
+                      : config.sourceNames[config.sourceIndex.clamp(
+                          0,
+                          config.sourceNames.length - 1,
+                        )],
+                ),
+                onTap: () async {
+                  Navigator.pop(context);
+                  await pick(
+                    '直播源',
+                    config.sourceNames,
+                    config.sourceIndex,
+                    config.onSourceSelected,
+                  );
+                },
+              ),
+              ListTile(
+                title: const Text('线路'),
+                subtitle: Text(
+                  '线路 ${config.lineIndex + 1} / ${config.lineCount}',
+                ),
+                onTap: () async {
+                  Navigator.pop(context);
+                  await pick(
+                    '线路',
+                    [for (var i = 0; i < config.lineCount; i++) '线路 ${i + 1}'],
+                    config.lineIndex,
+                    config.onLineSelected,
+                  );
+                },
+              ),
+              ListTile(
+                title: const Text('播放器内核'),
+                subtitle: Text(
+                  config.kernelLabels.isEmpty
+                      ? ''
+                      : config.kernelLabels[config.kernelIndex.clamp(
+                          0,
+                          config.kernelLabels.length - 1,
+                        )],
+                ),
+                onTap: () async {
+                  Navigator.pop(context);
+                  await pick(
+                    '播放器内核',
+                    config.kernelLabels,
+                    config.kernelIndex,
+                    config.onKernelSelected,
+                  );
+                },
+              ),
+              ListTile(
+                title: const Text('上下换台方向'),
+                subtitle: Text(config.zapInverted ? '上键下一台' : '上键上一台'),
+                onTap: () {
+                  Navigator.pop(context);
+                  config.onToggleZapDirection?.call();
+                },
+              ),
+              ListTile(
+                title: Text(config.currentFavorite ? '取消收藏频道' : '收藏当前频道'),
+                onTap: () {
+                  Navigator.pop(context);
+                  config.onToggleFavorite?.call();
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Remote fallback while the player controls do not hold focus
+  /// (channel opening / dead stream / focus lost). Returns false
+  /// whenever the controls own the remote, so playback key
+  /// handling is unchanged.
+  bool _onHardwareKey(KeyEvent event) {
+    if (!_isTvPage || !mounted) return false;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    if (ModalRoute.of(context)?.isCurrent != true) return false;
+    if (_channels.isEmpty || _currentChannel == null) return false;
+    final primary = FocusManager.instance.primaryFocus;
+    final controlsOwnRemote = primary != null && primary is! FocusScopeNode;
+    if (controlsOwnRemote && !_pageListOpen) return false;
+    final repeat = event is KeyRepeatEvent;
+    final key = event.logicalKey;
+    if (_pageListOpen) return _pageListKey(key, repeat);
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp:
+        final name = _changeChannel(_zapInverted ? 1 : -1);
+        if (name != null) _showZapHint(name);
+        return true;
+      case LogicalKeyboardKey.channelUp:
+        final name = _changeChannel(1);
+        if (name != null) _showZapHint(name);
+        return true;
+      case LogicalKeyboardKey.arrowDown:
+        final name = _changeChannel(_zapInverted ? -1 : 1);
+        if (name != null) _showZapHint(name);
+        return true;
+      case LogicalKeyboardKey.channelDown:
+        final name = _changeChannel(-1);
+        if (name != null) _showZapHint(name);
+        return true;
+      case LogicalKeyboardKey.select:
+      case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.arrowLeft:
+      case LogicalKeyboardKey.arrowRight:
+        if (!repeat) _openPageList();
+        return true;
+      case LogicalKeyboardKey.contextMenu:
+        if (!repeat) _showPageSettings();
+        return true;
+      case LogicalKeyboardKey.escape:
+      case LogicalKeyboardKey.goBack:
+        if (!repeat) _confirmExitLive();
+        return true;
+      default:
+        return false;
+    }
+  }
+
   Widget _buildTvLayout(ThemeData theme) {
     final playing = _currentChannel != null && !_isLoading;
     return Scaffold(
@@ -386,15 +755,55 @@ class _LivePageState extends ConsumerState<LivePage> {
       // Placeholder (loading / no channels): back asks first, like
       // the playing state does in the player controls, so one
       // stray press cannot dump the user back home.
-      body: playing
-          ? _buildPlayer(tv: true)
-          : PopScope(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (playing)
+            _buildPlayer(tv: true)
+          else
+            PopScope(
               canPop: false,
               onPopInvokedWithResult: (didPop, result) {
                 if (!didPop) _confirmExitLive();
               },
               child: _buildTvPlaceholder(),
             ),
+          // Page-level channel list + zap hint for the loading
+          // state, when the player controls are not mounted yet.
+          if (_pageListOpen && _currentChannel != null)
+            TvLiveChannelOverlay(
+              groups: _tvLiveConfig().groups,
+              groupIndex: _pageListGroup,
+              channelIndex: _pageListChannel,
+              focusColumn: _pageListColumn,
+              groupScroll: _pageGroupScroll,
+              channelScroll: _pageChannelScroll,
+            ),
+          if (_zapHint != null && !_pageListOpen)
+            Positioned(
+              left: 28,
+              bottom: 28,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  _zapHint!,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -542,6 +951,7 @@ class _LivePageState extends ConsumerState<LivePage> {
       _kernel,
       _favoriteNames.contains(current.name),
       _channels.indexOf(current),
+      _zapInverted,
     );
     if (_cachedConfig != null && _cachedConfigKey == configKey) {
       return _cachedConfig!;
@@ -604,6 +1014,13 @@ class _LivePageState extends ConsumerState<LivePage> {
       onShowGuide: _selectedSource?.epg?.trim().isNotEmpty == true
           ? (context) => _showGuide(context)
           : null,
+      zapInverted: _zapInverted,
+      onToggleZapDirection: () {
+        setState(() => _zapInverted = !_zapInverted);
+        SharedPreferences.getInstance().then(
+          (prefs) => prefs.setBool('live_zap_inverted', _zapInverted),
+        );
+      },
     );
   }
 
