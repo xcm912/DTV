@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.72-blue" alt="Version 1.1.72">
+  <img src="https://img.shields.io/badge/version-1.1.73-blue" alt="Version 1.1.73">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -65,6 +65,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 继续观看 | 首页观看记录，断点续播；TV 遥控可达删除与清空 |
 | 收藏 | 左侧分类栏「直播」下方（手机底部导航同位置）新增「收藏」入口；采集详情、WebDAV 剧集文件夹、TVBox/猫爪/海阔/网页源、Emby、iDuanJu 均可点心形收藏，收藏页海报墙点开即播（WebDAV 整文件夹队列、Emby 整季队列、其他源全部剧集），长按/菜单取消收藏 |
 | FM 电台（手机/平板） | 手机首页顶部「FM」字标、平板/iPad 侧栏「收藏」下方入口；右上角 + 添加 JSON（name/logo/url）或 m3u 电台订阅，可切换/刷新/删除；图标+台名列表、分组、搜索，点播底部播放条（上一台/下一台），离开页面继续播放，与 WebDAV 音乐互斥；TV/Windows 无此入口 |
+| Bili音乐（Win/平板/iPad/手机） | Windows、平板、iPad 左侧分类「收藏」下方分栏，手机首页 FM 小 logo 旁 bili 小 logo 入口（TV 暂时无入口）；扫码登录 B站（凭据只存本机、界面掩码），我的收藏夹→歌曲列表（分页），点播底部播放条（封面/上下首/循环/拖进度，离开页面后台续播，与 FM/WebDAV 音乐互斥）；未登录可浏览公开收藏夹。只用账号有权访问的音频流，不绕大会员。形态与接口用法参考 AprDeci/bili-music（MIT，见开源鸣谢） |
 | 青少年模式 | 自定义关键字过滤，命中关键字的资源被过滤（设置 → 青少年模式） |
 
 ### 资源源（均需用户自行添加）
@@ -273,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.72**：内置直播频道首选线路换成通用网络可播线路（运营商线路保留为备用，失败自动换同台下一线路），播放失败显示具体 HTTP 状态。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.73**：新增 Bili音乐第一期——Win/平板/iPad 侧栏「收藏」下方分栏、手机首页 FM 旁 bili 小 logo（FM 字标换小 logo），扫码登录 B站、我的收藏夹点播底部播放条后台续播。
 
 ---
 
@@ -283,6 +284,10 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 - 第三方源（py / JS / 规则 / 插件）为任意代码，会在本机运行并可能接触你填入的 Cookie、Token 等凭据，只应从可信渠道获取。
 - 上游站点的 403、域名失效、地区限制与线路故障取决于远端站点与网络出口，本项目不保证任意来源持续可用。
 - 本项目仅供学习与个人使用，请遵守所在地法律法规与内容版权要求。
+
+## 开源鸣谢
+
+- Bili音乐的页面形态与 Bilibili 公开 Web 接口用法参考了 [AprDeci/bili-music](https://github.com/AprDeci/bili-music)（MIT License，Copyright (c) 2026 AprDec）；DTV 未使用其品牌素材。应用内「设置 → 开源鸣谢」同步标注。
 
 ## 开源协议
 
