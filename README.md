@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.66-blue" alt="Version 1.1.66">
+  <img src="https://img.shields.io/badge/version-1.1.67-blue" alt="Version 1.1.67">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -64,6 +64,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 全局搜索 | 一次搜索聚合全部已启用源（采集源、TVBox、猫爪、海阔、网页源、iDuanJu），慢源/失败源不阻塞已返回结果 |
 | 继续观看 | 首页观看记录，断点续播；TV 遥控可达删除与清空 |
 | 收藏 | 左侧分类栏「直播」下方（手机底部导航同位置）新增「收藏」入口；采集详情、WebDAV 剧集文件夹、TVBox/猫爪/海阔/网页源、Emby、iDuanJu 均可点心形收藏，收藏页海报墙点开即播（WebDAV 整文件夹队列、Emby 整季队列、其他源全部剧集），长按/菜单取消收藏 |
+| FM 电台（手机/平板） | 手机首页顶部「FM」字标、平板/iPad 侧栏「收藏」下方入口；右上角 + 添加 JSON（name/logo/url）或 m3u 电台订阅，可切换/刷新/删除；图标+台名列表、分组、搜索，点播底部播放条（上一台/下一台），离开页面继续播放，与 WebDAV 音乐互斥；TV/Windows 无此入口 |
 | 青少年模式 | 自定义关键字过滤，命中关键字的资源被过滤（设置 → 青少年模式） |
 
 ### 资源源（均需用户自行添加）
@@ -272,7 +273,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.66**：TV 端直播改版——点直播右侧就是直播画面，上下直接换台、确定全屏、全屏确定出频道列表（分类+频道号+当前节目）、菜单键直播设置（直播源/线路/节目单/收藏频道/画面比例/画面反转/播放器内核）。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.67**：手机/平板新增 FM 电台——手机首页放大镜旁「FM」字标、平板侧栏收藏下方「FM电台」，右上角 + 添加 JSON/m3u 电台订阅，图标+台名列表点播，底部播放条离开页面继续播放。
 
 ---
 
