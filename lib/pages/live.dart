@@ -50,11 +50,23 @@ class _LivePageState extends ConsumerState<LivePage> {
   final Set<String> _triedSourceKeys = {};
   bool _autoFallbackArmed = false;
   DateTime? _sourceLoadedAt;
+  // Zap debounce: rapid up/down only moves the pending channel and
+  // the hint; the stream switches once the presses settle, like
+  // the reference TV apps (reinitialising per press stuttered).
+  LiveChannel? _pendingChannel;
+  Timer? _zapTimer;
+  // Cached overlay groups: rebuilding them on every player tick
+  // made the channel list stutter on TV boxes.
+  List<TvLiveGroup>? _cachedGroups;
+  Object? _cachedGroupsKey;
+  TvLiveConfig? _cachedConfig;
+  Object? _cachedConfigKey;
 
   @override
   void dispose() {
     _currentChannelFocus.dispose();
     _guideClock?.cancel();
+    _zapTimer?.cancel();
     super.dispose();
   }
 
@@ -145,6 +157,9 @@ class _LivePageState extends ConsumerState<LivePage> {
   }
 
   void _loadChannels(LiveSource source) async {
+    _zapTimer?.cancel();
+    _pendingChannel = null;
+    _cachedGroups = null;
     _triedSourceKeys.add(source.key);
     final request = ++_sourceRequest;
     _guideClock?.cancel();
@@ -231,9 +246,7 @@ class _LivePageState extends ConsumerState<LivePage> {
               final current = source.key == _selectedSource?.key;
               return ListTile(
                 autofocus: current || index == 0,
-                leading: Icon(
-                  current ? Icons.check_circle : Icons.tv_outlined,
-                ),
+                leading: Icon(current ? Icons.check_circle : Icons.tv_outlined),
                 title: Text(source.name, style: const TextStyle(fontSize: 17)),
                 subtitle: current ? const Text('当前直播源') : null,
                 onTap: () => Navigator.pop(context, source),
@@ -261,14 +274,22 @@ class _LivePageState extends ConsumerState<LivePage> {
     // Zap across unique channel names; same-name entries are
     // alternate lines of one channel (menu → 线路), not channels.
     final unique = uniqueLiveChannels(_channels);
-    final index = unique.indexWhere(
-      (channel) => channel.name == _currentChannel!.name,
-    );
+    final from = _pendingChannel ?? _currentChannel!;
+    final index = unique.indexWhere((channel) => channel.name == from.name);
     if (index < 0) return null;
-    final next = unique[(index + delta) % unique.length];
+    var nextIndex = (index + delta) % unique.length;
+    if (nextIndex < 0) nextIndex += unique.length;
+    final next = unique[nextIndex];
     _autoFallbackArmed = false;
-    setState(() => _currentChannel = next);
-    final number = (unique.indexOf(next) + 1).toString().padLeft(4, '0');
+    _pendingChannel = next;
+    _zapTimer?.cancel();
+    _zapTimer = Timer(const Duration(milliseconds: 350), () {
+      final pending = _pendingChannel;
+      _pendingChannel = null;
+      if (!mounted || pending == null || pending == _currentChannel) return;
+      setState(() => _currentChannel = pending);
+    });
+    final number = (nextIndex + 1).toString().padLeft(4, '0');
     return '$number  ${next.name}';
   }
 
@@ -367,8 +388,10 @@ class _LivePageState extends ConsumerState<LivePage> {
         if (key == LogicalKeyboardKey.contextMenu ||
             key == LogicalKeyboardKey.select ||
             key == LogicalKeyboardKey.enter ||
-            key == LogicalKeyboardKey.arrowRight) {
-          _showSourcePicker();
+            key == LogicalKeyboardKey.arrowRight ||
+            key == LogicalKeyboardKey.arrowUp ||
+            key == LogicalKeyboardKey.arrowDown) {
+          if (event is KeyDownEvent) _showSourcePicker();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
@@ -428,13 +451,41 @@ class _LivePageState extends ConsumerState<LivePage> {
     final lines = liveLineIndices(_channels, current);
     final kernels = playerKernelsFor(defaultTargetPlatform);
     final now = DateTime.now();
-    return TvLiveConfig(
-      groups: buildTvLiveGroups(
+    final groupsKey = (
+      identityHashCode(_channels),
+      identityHashCode(_guide),
+      identityHashCode(_favoriteNames),
+      current.name,
+      now.year,
+      now.month,
+      now.day,
+      now.hour,
+      now.minute,
+    );
+    if (_cachedGroups == null || _cachedGroupsKey != groupsKey) {
+      _cachedGroupsKey = groupsKey;
+      _cachedGroups = buildTvLiveGroups(
         channels: _channels,
         current: current,
         guide: _guide,
         favoriteNames: _favoriteNames,
-      ),
+        now: now,
+      );
+    }
+    final configKey = (
+      groupsKey,
+      identityHashCode(_sources),
+      _selectedSource?.key,
+      _kernel,
+      _favoriteNames.contains(current.name),
+      _channels.indexOf(current),
+    );
+    if (_cachedConfig != null && _cachedConfigKey == configKey) {
+      return _cachedConfig!;
+    }
+    _cachedConfigKey = configKey;
+    return _cachedConfig = TvLiveConfig(
+      groups: _cachedGroups!,
       currentLabel: '$number  ${current.name}',
       currentProgramme: _guide[current.guideKey]
           ?.where((item) => item.isOnAir(now))
@@ -442,6 +493,8 @@ class _LivePageState extends ConsumerState<LivePage> {
           ?.title,
       onChannelSelected: (index) {
         if (index >= 0 && index < _channels.length) {
+          _zapTimer?.cancel();
+          _pendingChannel = null;
           setState(() {
             _autoFallbackArmed = false;
             _currentChannel = _channels[index];
@@ -459,6 +512,8 @@ class _LivePageState extends ConsumerState<LivePage> {
       lineIndex: lines.indexOf(_channels.indexOf(current)).clamp(0, 1 << 30),
       onLineSelected: (index) {
         if (index >= 0 && index < lines.length) {
+          _zapTimer?.cancel();
+          _pendingChannel = null;
           setState(() {
             _autoFallbackArmed = false;
             _currentChannel = _channels[lines[index]];
