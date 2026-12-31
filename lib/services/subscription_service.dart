@@ -251,8 +251,12 @@ class SubscriptionService {
       name: name.trim().isEmpty ? (existing?.name ?? '直播') : name.trim(),
       url: builtinLiveUrl,
       epg: existing?.epg ?? builtinLiveEpg,
-      from: existing?.from ?? 'custom',
-      subscriptionId: existing?.subscriptionId,
+      // Always a plain custom source: keeping a previous
+      // subscriptionId meant getLiveSources filtered it out when
+      // that subscription was disabled/deleted, so adding the
+      // shortcut appeared to do nothing. Disabled likewise reset.
+      from: 'custom',
+      disabled: false,
     );
     final updated = [
       for (final s in lives)
