@@ -303,4 +303,256 @@ void main() {
     expect(biliErrorMessage(code: -101), contains('重新扫码'));
     expect(biliErrorMessage(httpStatus: 503), contains('503'));
   });
+
+  group('phase 2 home/search/app-login', () {
+    late Map<String, BiliHttpResponse> byPath;
+    late List<BiliHttpRequest> requests;
+    late BiliMusicService service;
+
+    BiliHttpResponse ok(Map<String, dynamic> data) =>
+        BiliHttpResponse(statusCode: 200, data: {'code': 0, 'data': data});
+
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      requests = [];
+      byPath = {
+        '/x/frontend/finger/spi': ok({'b_3': 'buvid3v', 'b_4': 'buvid4v'}),
+        '/x/web-interface/nav': ok({
+          'isLogin': false,
+          'wbi_img': {
+            'img_url':
+                'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+            'sub_url':
+                'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+          },
+        }),
+      };
+      service = BiliMusicService(
+        minInterval: Duration.zero,
+        transport: (request) async {
+          requests.add(request);
+          final path = Uri.parse(request.url).path;
+          return byPath[path] ??
+              const BiliHttpResponse(
+                statusCode: 404,
+                data: {'code': -404, 'message': 'not found'},
+              );
+        },
+      );
+    });
+
+    test('app login deep link opens bilibili confirm page', () {
+      final uri = biliAppLoginUri(
+        'https://passport.bilibili.com/h5-app/passport/login/scan?x=1&y=2',
+      );
+      expect(uri.scheme, 'bilibili');
+      expect(uri.host, 'browser');
+      expect(
+        Uri.decodeComponent(uri.queryParameters['url']!),
+        contains('passport/login/scan'),
+      );
+    });
+
+    test('bili chart parses ranking, -352 falls back to popular', () async {
+      byPath['/x/web-interface/ranking/v2'] = ok({
+        'list': [
+          {
+            'aid': 11,
+            'bvid': 'BV11',
+            'title': '热歌一',
+            'pic': '//i0.hdslb.com/a.jpg',
+            'duration': 201,
+            'owner': {'name': 'UP甲'},
+          },
+        ],
+      });
+      var tracks = await service.fetchBiliChart();
+      expect(tracks.single.title, '热歌一');
+      expect(tracks.single.cover, 'https://i0.hdslb.com/a.jpg');
+      expect(service.session.cookie, contains('buvid3=buvid3v'));
+
+      byPath['/x/web-interface/ranking/v2'] = const BiliHttpResponse(
+        statusCode: 200,
+        data: {'code': -352, 'message': '-352'},
+      );
+      byPath['/x/web-interface/popular'] = ok({
+        'list': [
+          {
+            'aid': 22,
+            'bvid': 'BV22',
+            'title': '影视剪辑',
+            'tname': '影视剪辑',
+            'owner': {'name': 'UP乙'},
+          },
+          {
+            'aid': 33,
+            'bvid': 'BV33',
+            'title': '音乐现场',
+            'tname': '音乐综合',
+            'owner': {'name': 'UP丙'},
+          },
+        ],
+      });
+      tracks = await service.fetchBiliChart();
+      expect(tracks.first.title, '音乐现场');
+      expect(tracks.length, 2);
+    });
+
+    test('qq and netease charts carry search keywords', () async {
+      byPath['/cgi-bin/musicu.fcg'] = const BiliHttpResponse(
+        statusCode: 200,
+        data: {
+          'code': 0,
+          'toplist': {
+            'code': 0,
+            'data': {
+              'songInfoList': [
+                {
+                  'mid': 'm1',
+                  'title': '晴天',
+                  'interval': 269,
+                  'singer': [
+                    {'name': '周杰伦'},
+                  ],
+                  'album': {'mid': 'alb1'},
+                },
+              ],
+            },
+          },
+        },
+      );
+      final qq = await service.fetchQqChart();
+      expect(qq.single.searchKeyword, '晴天 周杰伦');
+      expect(qq.single.cover, contains('T002R300x300M000alb1'));
+      expect(qq.single.durationSeconds, 269);
+
+      byPath['/api/playlist/detail'] = const BiliHttpResponse(
+        statusCode: 200,
+        data: {
+          'code': 200,
+          'result': {
+            'tracks': [
+              {
+                'id': 1,
+                'name': '夜曲',
+                'duration': 226000,
+                'artists': [
+                  {'name': '周杰伦'},
+                ],
+                'album': {'picUrl': 'http://p1.music.126.net/x.jpg'},
+              },
+            ],
+          },
+        },
+      );
+      final ne = await service.fetchNeteaseChart();
+      expect(ne.single.searchKeyword, '夜曲 周杰伦');
+      expect(ne.single.cover, startsWith('https://'));
+    });
+
+    test('search is WBI signed and strips highlight tags', () async {
+      byPath['/x/web-interface/wbi/search/type'] = ok({
+        'page': 1,
+        'numPages': 3,
+        'result': [
+          {
+            'aid': 44,
+            'bvid': 'BV44',
+            'title': '<em class="keyword">晴天</em> 官方MV',
+            'author': '周杰伦',
+            'pic': '//i0.hdslb.com/b.jpg',
+            'duration': '4:29',
+          },
+        ],
+      });
+      final result = await service.searchVideos('晴天');
+      expect(result.tracks.single.title, '晴天 官方MV');
+      expect(result.tracks.single.durationSeconds, 269);
+      expect(result.hasMore, isTrue);
+      final req = requests.lastWhere((r) => r.url.contains('/wbi/search/type'));
+      expect(req.query['w_rid'], matches(RegExp(r'^[0-9a-f]{32}$')));
+      expect(req.query['keyword'], '晴天');
+    });
+
+    test('daily picks are stable within a day, 30 max', () {
+      final chart = [
+        for (var i = 0; i < 50; i++)
+          BiliTrack(aid: i + 1, bvid: 'BV$i', title: '歌$i', author: 'A'),
+      ];
+      final a = BiliMusicService.dailyTracks(
+        chart,
+        date: DateTime(2026, 12, 31),
+      );
+      final b = BiliMusicService.dailyTracks(
+        chart,
+        date: DateTime(2026, 12, 31, 23),
+      );
+      expect(a.length, 30);
+      expect(a.map((t) => t.aid), b.map((t) => t.aid));
+    });
+
+    test('chart track resolves via search then playurl', () async {
+      byPath['/x/web-interface/wbi/search/type'] = ok({
+        'page': 1,
+        'numPages': 1,
+        'result': [
+          {'aid': 55, 'bvid': 'BV55', 'title': '晴天 MV', 'author': '周杰伦'},
+        ],
+      });
+      byPath['/x/web-interface/view'] = ok({
+        'cid': 777,
+        'pages': [
+          {'cid': 777},
+        ],
+      });
+      byPath['/x/player/wbi/playurl'] = ok({
+        'dash': {
+          'audio': [
+            {'baseUrl': 'https://cdn.example/a.m4s', 'bandwidth': 128000},
+          ],
+        },
+      });
+      final resolved = await service.resolveAudio(
+        const BiliTrack(
+          aid: 0,
+          bvid: '',
+          title: '晴天',
+          author: '周杰伦',
+          searchKeyword: '晴天 周杰伦',
+        ),
+      );
+      expect(resolved.url.toString(), 'https://cdn.example/a.m4s');
+    });
+
+    test('lyrics parse subtitle lines, empty when none', () async {
+      byPath['/x/web-interface/view'] = ok({
+        'cid': 888,
+        'pages': [
+          {'cid': 888},
+        ],
+      });
+      byPath['/x/player/wbi/v2'] = ok({
+        'subtitle': {
+          'subtitles': [
+            {'subtitle_url': '//aisubtitle.hdslb.com/bfs/ai_subtitle/x.json'},
+          ],
+        },
+      });
+      byPath['/bfs/ai_subtitle/x.json'] = const BiliHttpResponse(
+        statusCode: 200,
+        data: {
+          'body': [
+            {'from': 1.5, 'to': 3.0, 'content': '故事的小黄花'},
+            {'from': 3.5, 'to': 5.0, 'content': '从出生那年就飘着'},
+          ],
+        },
+      );
+      final lines = await service.fetchLyrics(
+        const BiliTrack(aid: 66, bvid: 'BV66', title: '晴天', author: '周杰伦'),
+      );
+      expect(lines.length, 2);
+      expect(lines.first.text, '故事的小黄花');
+      expect(lines.first.atSeconds, 1.5);
+    });
+  });
 }

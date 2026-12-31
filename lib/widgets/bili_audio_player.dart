@@ -252,7 +252,11 @@ class BiliAudioPlayerBar extends StatelessWidget {
                       Expanded(
                         child: GestureDetector(
                           onTap: controller.error == null
-                              ? null
+                              ? () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => const BiliNowPlayingPage(),
+                                  ),
+                                )
                               : () => unawaited(controller.retry()),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -365,6 +369,271 @@ class BiliAudioPlayerBar extends StatelessWidget {
               ),
             ),
           ),
+        );
+      },
+    );
+  }
+}
+
+/// Expanded now-playing page (Jason 1.1.75, bili-music form):
+/// big cover, title/author, subtitle lyrics highlighted by
+/// position, seek + transport controls. Bottom bar stays the
+/// always-on surface; this page is opened by tapping it.
+class BiliNowPlayingPage extends StatefulWidget {
+  const BiliNowPlayingPage({super.key});
+
+  @override
+  State<BiliNowPlayingPage> createState() => _BiliNowPlayingPageState();
+}
+
+class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
+  final _controller = BiliAudioPlayerController.instance;
+  List<BiliLyricLine> _lyrics = const [];
+  String? _lyricsFor;
+  bool _lyricsLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_maybeLoadLyrics);
+    _maybeLoadLyrics();
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_maybeLoadLyrics);
+    super.dispose();
+  }
+
+  void _maybeLoadLyrics() {
+    final track = _controller.current;
+    if (track == null || track.identity == _lyricsFor) return;
+    _lyricsFor = track.identity;
+    setState(() {
+      _lyrics = const [];
+      _lyricsLoading = true;
+    });
+    BiliMusicService.instance.fetchLyrics(track).then((lines) {
+      if (!mounted || _lyricsFor != track.identity) return;
+      setState(() {
+        _lyrics = lines;
+        _lyricsLoading = false;
+      });
+    });
+  }
+
+  String _fmt(Duration d) =>
+      '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(LucideIcons.chevronDown),
+          tooltip: '收起',
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Text('Bili音乐'),
+      ),
+      body: ListenableBuilder(
+        listenable: _controller,
+        builder: (context, _) {
+          final track = _controller.current;
+          if (track == null) {
+            return const Center(child: Text('没有正在播放的歌曲'));
+          }
+          final wide = MediaQuery.sizeOf(context).width > 800;
+          final coverAndTitle = Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              BiliCover(url: track.cover, size: wide ? 300 : 260),
+              const SizedBox(height: 20),
+              Text(
+                track.title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                track.author,
+                style: theme.textTheme.bodyMedium,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (_controller.error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _controller.error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+                TextButton(
+                  onPressed: () => unawaited(_controller.retry()),
+                  child: const Text('重试'),
+                ),
+              ],
+            ],
+          );
+          final lyrics = _lyricsView(theme);
+          final controls = _controls(theme);
+          if (wide) {
+            return Padding(
+              padding: const EdgeInsets.all(24),
+              child: Row(
+                children: [
+                  Expanded(child: Center(child: coverAndTitle)),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Expanded(child: lyrics),
+                        controls,
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+            child: Column(
+              children: [
+                coverAndTitle,
+                const SizedBox(height: 12),
+                Expanded(child: lyrics),
+                controls,
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _lyricsView(ThemeData theme) {
+    if (_lyricsLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_lyrics.isEmpty) {
+      return Center(child: Text('暂无歌词', style: theme.textTheme.bodyMedium));
+    }
+    return ValueListenableBuilder<VideoPlayerValue?>(
+      valueListenable: _controller.progress,
+      builder: (context, value, _) {
+        final pos = (value?.position ?? Duration.zero).inMilliseconds / 1000;
+        var active = 0;
+        for (var i = 0; i < _lyrics.length; i++) {
+          if (_lyrics[i].atSeconds <= pos) active = i;
+        }
+        return ListView.builder(
+          itemCount: _lyrics.length,
+          itemBuilder: (context, i) {
+            final isActive = i == active;
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Text(
+                _lyrics[i].text,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: isActive ? 18 : 15,
+                  fontWeight: isActive ? FontWeight.w800 : FontWeight.w500,
+                  color: isActive
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _controls(ThemeData theme) {
+    return ValueListenableBuilder<VideoPlayerValue?>(
+      valueListenable: _controller.progress,
+      builder: (context, value, _) {
+        final duration = value?.duration ?? Duration.zero;
+        final position = value?.position ?? Duration.zero;
+        final isPlaying = value?.isPlaying ?? false;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (duration > Duration.zero)
+              Slider(
+                value: position.inMilliseconds
+                    .clamp(0, duration.inMilliseconds)
+                    .toDouble(),
+                max: duration.inMilliseconds.toDouble(),
+                onChanged: (v) => unawaited(
+                  _controller.seek(Duration(milliseconds: v.round())),
+                ),
+              ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(_fmt(position), style: theme.textTheme.bodySmall),
+                Text(
+                  '${_controller.index + 1}/${_controller.tracks.length}',
+                  style: theme.textTheme.bodySmall,
+                ),
+                Text(_fmt(duration), style: theme.textTheme.bodySmall),
+              ],
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  icon: Icon(
+                    LucideIcons.repeat,
+                    color: _controller.loop
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurface.withValues(alpha: 0.45),
+                  ),
+                  tooltip: _controller.loop ? '队列循环开' : '队列循环关',
+                  onPressed: _controller.toggleLoop,
+                ),
+                IconButton(
+                  icon: const Icon(LucideIcons.skipBack, size: 30),
+                  tooltip: '上一首',
+                  onPressed: () => unawaited(_controller.previous()),
+                ),
+                IconButton(
+                  icon: Icon(
+                    _controller.loading
+                        ? LucideIcons.loader
+                        : isPlaying
+                        ? LucideIcons.pause
+                        : LucideIcons.play,
+                    size: 44,
+                  ),
+                  tooltip: isPlaying ? '暂停' : '播放',
+                  onPressed: () => unawaited(_controller.toggle()),
+                ),
+                IconButton(
+                  icon: const Icon(LucideIcons.skipForward, size: 30),
+                  tooltip: '下一首',
+                  onPressed: () => unawaited(_controller.next()),
+                ),
+                IconButton(
+                  icon: const Icon(LucideIcons.x),
+                  tooltip: '关闭音乐',
+                  onPressed: () {
+                    unawaited(_controller.stop());
+                    Navigator.pop(context);
+                  },
+                ),
+              ],
+            ),
+          ],
         );
       },
     );
