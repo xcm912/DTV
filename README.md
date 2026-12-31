@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.67-blue" alt="Version 1.1.67">
+  <img src="https://img.shields.io/badge/version-1.1.68-blue" alt="Version 1.1.68">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -80,7 +80,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 海阔规则 | 规则导入 | 小程序规则运行（分类、搜索、详情、播放），含口令与云地址处理 |
 | 网页源 | 站点发现/添加 | 网页解析类源，独立 SDK 与发现脚本 |
 | iDuanJu 增强源 | 插件导入与编辑 | 可编辑域名/UA/Cookie/私有存储，网页登录验证页保存会话，网络日志排查 |
-| 直播源 | M3U 远程 URL / 本地文件 | 频道列表、节目单；TV 端画面优先：上下换台、确定全屏、频道列表浮层（分类/频道号/当前节目）、菜单键切直播源/线路/内核、收藏频道 |
+| 直播源 | M3U / TXT 远程 URL（按内容识别，后缀不限） | 频道列表、节目单；TV 端画面优先：上下换台、确定全屏、频道列表浮层（分类/频道号/当前节目）、菜单键切直播源/线路/内核、收藏频道 |
 
 ### 播放
 
@@ -174,7 +174,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 
 ### 添加直播源
 
-「直播源管理」添加 M3U 远程 URL 或本地文件。TV 端点「直播」右侧直接是直播画面：上下换台、确定全屏、全屏按确定出频道列表（左右切分类、上下选台）、菜单键打开直播设置（直播源/线路/节目单/收藏当前频道/画面比例/画面反转/播放器内核）；同名频道自动识别为多条线路。Win/iOS/手机直播页为播放器+频道列表。
+「直播源管理」添加直播远程 URL，支持 M3U 与 TXT 两种格式（TXT 含「分组,#genre#」与「台名,地址」、同名多线路、# 分隔多地址；按内容自动识别，链接无后缀也可，UTF-8/GBK 均可）。TV 端点「直播」右侧直接是直播画面：上下换台、确定全屏、全屏按确定出频道列表（左右切分类、上下选台）、菜单键打开直播设置（直播源/线路/节目单/收藏当前频道/画面比例/画面反转/播放器内核）；同名频道自动识别为多条线路。Win/iOS/手机直播页为播放器+频道列表。
 
 ### 配置迁移
 
@@ -273,7 +273,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.67**：手机/平板新增 FM 电台——手机首页放大镜旁「FM」字标、平板侧栏收藏下方「FM电台」，右上角 + 添加 JSON/m3u 电台订阅，图标+台名列表点播，底部播放条离开页面继续播放。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.68**：直播源新增 TXT 格式支持——分组/多线路/# 分隔多地址/GBK 编码，按内容自动识别（链接无 .txt 后缀也可），添加订阅、扫码填入、订阅下发的直播源均生效；解析失败显示可懂原因，多直播源首个无效自动切换下一个，TV 空状态菜单键可换源，海报卡焦点蓝框贴合整卡更细。
 
 ---
 
