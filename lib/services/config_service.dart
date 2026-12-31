@@ -16,6 +16,7 @@ final hlsAdRulesProvider = FutureProvider(
 class ConfigService {
   static const String keySites = 'cms_sites';
   static const String keyLiveSources = 'live_sources';
+  static const String keySelectedLiveSource = 'live_selected_source_key';
   static const String keyCategories = 'custom_categories';
   static const String keySubscriptions = 'subscriptions';
   static const String keyThemeMode = 'theme_mode';
@@ -212,6 +213,21 @@ class ConfigService {
     final prefs = await SharedPreferences.getInstance();
     final data = sources.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList(keyLiveSources, data);
+  }
+
+  /// The live source the user last chose (or just added). The live
+  /// page used to always open sources.first, so a source added at
+  /// the end of the list looked like it had no content at all
+  /// (Jason: added the built-in subscription, entered 直播， saw
+  /// nothing of it).
+  Future<String?> getSelectedLiveSourceKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(keySelectedLiveSource);
+  }
+
+  Future<void> setSelectedLiveSourceKey(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(keySelectedLiveSource, key);
   }
 
   Future<List<CustomCategory>> getCategories() async {
