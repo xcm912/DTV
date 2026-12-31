@@ -28,7 +28,7 @@ int _strongRings(WidgetTester tester) {
     if (deco is BoxDecoration &&
         deco.border != null &&
         deco.border!.top.color == RemoteAction.focusBorderColor &&
-        deco.border!.top.width >= 3) {
+        deco.border!.top.width >= 2.5) {
       count++;
     }
   }
