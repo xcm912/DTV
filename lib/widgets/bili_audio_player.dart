@@ -1,10 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:video_player/video_player.dart';
 
+import '../services/android_video_backend.dart';
 import '../services/bili_music_service.dart';
+import '../services/ios_video_backend.dart';
+import '../services/media_server_proxy.dart';
 import '../services/resilient_video_controller.dart';
 import 'audio_exclusion.dart';
 
@@ -65,34 +69,95 @@ class BiliAudioPlayerController extends ChangeNotifier {
     try {
       final resolved = await BiliMusicService.instance.resolveAudio(track);
       if (generation != _generation) return;
-      final player = ResilientVideoController.networkUrl(
-        resolved.url,
-        httpHeaders: resolved.headers,
-        videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
-        watchForStalls: false,
-      );
-      await player.initialize().timeout(const Duration(seconds: 30));
-      if (generation != _generation) {
-        unawaited(player.dispose());
-        return;
+      // Play through the local relay: the Bilibili CDN answers
+      // 403 without a Referer (verified 2026-12-31), and not
+      // every player backend forwards custom headers reliably.
+      // The relay fetches upstream with the headers and serves
+      // 127.0.0.1, exactly like WebDAV playback. Candidates are
+      // tried in order (primary, backups, lower bandwidths);
+      // a refused line falls through to the next instead of
+      // failing the song.
+      Object? lastError;
+      for (final upstream in resolved.urls) {
+        if (generation != _generation) return;
+        try {
+          final relayUrl = await MediaServerProxy.open(
+            upstream,
+            resolved.headers,
+          );
+          final diagnostic = await MediaServerProxy.probe(relayUrl);
+          if (diagnostic != null) {
+            lastError = diagnostic;
+            continue;
+          }
+          final player = await _openPlayer(relayUrl, generation);
+          if (player == null) return; // superseded
+          final old = _player;
+          _player = player;
+          progress.value = player.value;
+          player.addListener(() => _onValue(generation, player));
+          if (old != null) unawaited(old.dispose());
+          await player.play();
+          return;
+        } catch (error) {
+          lastError = error;
+        }
       }
-      final old = _player;
-      _player = player;
-      progress.value = player.value;
-      player.addListener(() => _onValue(generation, player));
-      if (old != null) unawaited(old.dispose());
-      await player.play();
+      throw lastError ?? const BiliException('所有音频线路都不可用。');
     } catch (error) {
       if (generation != _generation) return;
       _error = error is BiliException
           ? error.message
-          : '这首播放失败：${track.title}（可换一首，或点重试）';
+          : '这首播放失败：${track.title}（${describePlaybackError(error)}，可换一首或点重试）';
     } finally {
       if (generation == _generation) {
         _loading = false;
         notifyListeners();
       }
     }
+  }
+
+  /// Open one relay URL. Bilibili DASH audio is fragmented MP4
+  /// with no video track: iOS goes straight to the MPV
+  /// compatibility backend (AVFoundation is unreliable on
+  /// progressive fMP4 audio), Android tries ExoPlayer first
+  /// and falls back to MPV once, Windows is media_kit already.
+  Future<ResilientVideoController?> _openPlayer(
+    Uri relayUrl,
+    int generation,
+  ) async {
+    final attempts = <Uri>[
+      if (defaultTargetPlatform == TargetPlatform.iOS &&
+          IosVideoBackend.isInstalled)
+        IosVideoBackend.compatibilityUrl(relayUrl)
+      else ...[
+        relayUrl,
+        if (defaultTargetPlatform == TargetPlatform.android &&
+            AndroidVideoBackend.isInstalled)
+          AndroidVideoBackend.mpvUrl(relayUrl),
+      ],
+    ];
+    Object? lastError;
+    for (final url in attempts) {
+      final player = ResilientVideoController.networkUrl(
+        url,
+        videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
+        watchForStalls: false,
+      );
+      try {
+        await player.initialize().timeout(const Duration(seconds: 30));
+        if (generation != _generation) {
+          unawaited(player.dispose());
+          return null;
+        }
+        return player;
+      } catch (error) {
+        lastError = error;
+        unawaited(player.dispose());
+        if (generation != _generation) return null;
+      }
+    }
+    throw lastError ?? StateError('播放器打开失败');
   }
 
   void _onValue(int generation, VideoPlayerController player) {
