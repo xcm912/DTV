@@ -11,6 +11,7 @@ import '../services/web_source_discovery.dart';
 import '../services/media_server_service.dart';
 import 'remote_action.dart';
 import 'dtv_brandmark.dart';
+import 'fm_audio_player.dart';
 
 class MainLayout extends ConsumerStatefulWidget {
   final Widget child;
@@ -328,6 +329,12 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           // 收藏 directly under 直播, before the TV enhanced
           // source entries (Jason 1.1.63).
           {'path': '/favorites', 'label': '收藏', 'icon': LucideIcons.heart},
+          // FM 电台 under 收藏 on tablet/iPad only (Jason 1.1.67):
+          // mobile platforms, never TV or Windows.
+          if (!isTv &&
+              (theme.platform == TargetPlatform.iOS ||
+                  theme.platform == TargetPlatform.android))
+            {'path': '/fm', 'label': 'FM电台', 'icon': LucideIcons.radio},
           ...enhancedNavItems,
         ];
         if (isPC) {
@@ -450,9 +457,16 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
             ],
           ),
 
-          bottomNavigationBar: isPC
-              ? null
-              : Container(
+          bottomNavigationBar:
+              (!isTv &&
+                  (theme.platform == TargetPlatform.iOS ||
+                      theme.platform == TargetPlatform.android))
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const FmAudioPlayerBar(),
+                    if (!isPC)
+                      Container(
                   key: const ValueKey('mobile_bottom_nav'),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.surface,
@@ -512,7 +526,10 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                       ),
                     ),
                   ),
-                ),
+                      ),
+                  ],
+                )
+              : null,
           ),
           ),
         );

@@ -11,6 +11,7 @@ import '../services/media_server_service.dart';
 import '../services/qr_input_service.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/dav_audio_player.dart';
+import '../widgets/fm_audio_player.dart';
 import '../widgets/enhanced_source_ui.dart';
 import '../widgets/favorite_button.dart';
 import '../widgets/friendly_error.dart';
@@ -704,6 +705,7 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
         await audio.toggle();
         return;
       }
+      await FmAudioPlayerController.instance.stop();
       await audio.playQueue(
         tracks,
         initial < 0 ? 0 : initial,
