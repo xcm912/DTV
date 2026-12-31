@@ -265,6 +265,95 @@ void main() {
       expect(playurl.headers['Cookie'], contains('SESSDATA='));
     });
 
+    test('resolveAudio ensures buvid and returns backup lines', () async {
+      // Real-API finding (2026-12-31): view answers -412 without
+      // buvid cookies, CDN answers 403 without Referer.
+      byPath['/x/frontend/finger/spi'] = ok({'b_3': 'buvid3val', 'b_4': 'b4'});
+      byPath['/x/web-interface/view'] = ok({
+        'cid': 9001,
+        'pages': [
+          {'cid': 9001},
+        ],
+      });
+      byPath['/x/player/wbi/playurl'] = ok({
+        'dash': {
+          'audio': [
+            {
+              'baseUrl': 'https://cdn.example/high.m4s',
+              'backupUrl': ['https://cdn2.example/high.m4s'],
+              'bandwidth': 320000,
+            },
+            {'baseUrl': 'https://cdn.example/low.m4s', 'bandwidth': 64000},
+          ],
+        },
+      });
+      final before = requests.length;
+      final resolved = await service.resolveAudio(
+        const BiliTrack(aid: 111, bvid: 'BV1xx', title: '歌一', author: 'UP'),
+      );
+      expect(
+        requests[before].url,
+        contains('/x/frontend/finger/spi'),
+        reason: 'buvid must be fetched before view/playurl',
+      );
+      final view = requests.firstWhere(
+        (r) => r.url.contains('/x/web-interface/view'),
+      );
+      expect(view.headers['Cookie'], contains('buvid3=buvid3val'));
+      expect(resolved.urls.map((u) => u.toString()), [
+        'https://cdn.example/high.m4s',
+        'https://cdn2.example/high.m4s',
+        'https://cdn.example/low.m4s',
+      ]);
+      expect(resolved.headers['Referer'], biliReferer);
+    });
+
+    test('resolveAudio retries once after -412 with fresh buvid', () async {
+      byPath['/x/frontend/finger/spi'] = ok({'b_3': 'fresh3', 'b_4': 'b4'});
+      var viewCalls = 0;
+      byPath['/x/web-interface/view'] = ok({
+        'cid': 9001,
+        'pages': [
+          {'cid': 9001},
+        ],
+      });
+      byPath['/x/player/wbi/playurl'] = ok({
+        'dash': {
+          'audio': [
+            {'baseUrl': 'https://cdn.example/a.m4s', 'bandwidth': 128000},
+          ],
+        },
+      });
+      final flaky = BiliMusicService(
+        minInterval: Duration.zero,
+        transport: (request) async {
+          requests.add(request);
+          final path = Uri.parse(request.url).path;
+          if (path == '/x/web-interface/view' && ++viewCalls == 1) {
+            return const BiliHttpResponse(
+              statusCode: 412,
+              data: {'code': -412, 'message': 'request was banned'},
+            );
+          }
+          return byPath[path] ??
+              const BiliHttpResponse(
+                statusCode: 404,
+                data: {'code': -404, 'message': 'not found'},
+              );
+        },
+      );
+      final resolved = await flaky.resolveAudio(
+        const BiliTrack(aid: 111, bvid: 'BV1xx', title: '歌一', author: 'UP'),
+      );
+      expect(resolved.url.toString(), 'https://cdn.example/a.m4s');
+      expect(viewCalls, 2);
+      expect(
+        requests.where((r) => r.url.contains('/x/frontend/finger/spi')).length,
+        greaterThanOrEqualTo(2),
+        reason: 'buvid refreshed before the retry',
+      );
+    });
+
     test('-412 surfaces a readable risk-control message', () async {
       byPath['/x/v3/fav/resource/list'] = const BiliHttpResponse(
         statusCode: 412,
