@@ -145,6 +145,7 @@ void main() {
                     currentFavorite: favorite,
                     onToggleFavorite: () =>
                         setState(() => favorite = !favorite),
+                    onToggleZapDirection: () => menu.add('zapdir'),
                   ),
                 ),
               ),
@@ -235,6 +236,7 @@ void main() {
       expect(find.text('画面反转'), findsOneWidget);
       expect(find.text('播放器内核'), findsOneWidget);
       expect(find.text('收藏当前频道'), findsOneWidget);
+      expect(find.text('上下换台方向'), findsOneWidget);
 
       // First item （直播源） is focused; confirm opens its submenu.
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
