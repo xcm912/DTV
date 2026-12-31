@@ -224,6 +224,41 @@ Map<String, String> mpvPlaybackProperties({
   };
 }
 
+/// Bili音乐 audio runs through the loopback relay
+/// (127.0.0.1/.../x.m4s). It must NOT get the VOD video
+/// tuning: cache-pause + cache-pause-wait=3s on a 216kbps
+/// audio stream reads as 出声就卡 (Jason 1.1.78, iPad).
+/// Upstream bili-music runs mpv defaults; these are the
+/// audio-appropriate equivalents.
+bool isBiliAudioRelayUrl(Uri? uri) =>
+    uri != null &&
+    uri.host == '127.0.0.1' &&
+    uri.path.toLowerCase().endsWith('.m4s');
+
+Map<String, String> mpvAudioProperties() => const {
+  'cache': 'yes',
+  'cache-pause': 'no',
+  'cache-secs': '60',
+  'demuxer-max-bytes': '${64 * 1024 * 1024}',
+  'demuxer-max-back-bytes': '${16 * 1024 * 1024}',
+  'demuxer-readahead-secs': '30',
+  'audio-buffer': '1.0',
+  'network-timeout': '15',
+  'video-sync': 'audio',
+};
+
+Future<void> applyMpvAudioProperties(
+  Future<void> Function(String, String) setProperty,
+) async {
+  for (final entry in mpvAudioProperties().entries) {
+    try {
+      await setProperty(entry.key, entry.value);
+    } catch (error) {
+      debugPrint('Audio option ${entry.key} unavailable: $error');
+    }
+  }
+}
+
 Future<void> applyMpvPlaybackProperties(
   Future<void> Function(String, String) setProperty, {
   required bool isLive,
