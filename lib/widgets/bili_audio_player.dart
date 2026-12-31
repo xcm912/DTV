@@ -8,7 +8,7 @@ import 'package:video_player/video_player.dart';
 import '../services/android_video_backend.dart';
 import '../services/bili_music_service.dart';
 import '../services/ios_video_backend.dart';
-import '../services/media_server_proxy.dart';
+import '../services/bili_audio_relay.dart';
 import '../services/resilient_video_controller.dart';
 import 'audio_exclusion.dart';
 
@@ -27,6 +27,8 @@ class BiliAudioPlayerController extends ChangeNotifier {
   List<BiliTrack> _tracks = const [];
   VideoPlayerController? _player;
   int _index = 0;
+  BiliVideoDetail? _detail;
+  int _pageIndex = 0;
   int _generation = 0;
   bool _loading = false;
   bool _loop = true;
@@ -43,6 +45,11 @@ class BiliAudioPlayerController extends ChangeNotifier {
   bool get loop => _loop;
   String? get error => _error;
   bool get isPlaying => progress.value?.isPlaying ?? false;
+  BiliVideoDetail? get detail => _detail;
+  int get pageIndex => _pageIndex;
+  List<BiliPage> get pages => _detail?.pages ?? const [];
+  BiliPage? get currentPage =>
+      pages.isEmpty ? null : pages[_pageIndex.clamp(0, pages.length - 1)];
 
   bool isCurrent(BiliTrack track) =>
       hasQueue && _tracks[_index].identity == track.identity;
@@ -56,51 +63,79 @@ class BiliAudioPlayerController extends ChangeNotifier {
 
   Future<void> playAt(int index) => _open(index);
 
-  Future<void> _open(int index) async {
+  /// Switch part (选集) of the current multi-part video.
+  Future<void> playPage(int pageIndex) => _open(_index, pageIndex: pageIndex);
+
+  Future<void> _open(int index, {int pageIndex = 0}) async {
     if (index < 0 || index >= _tracks.length) return;
     final generation = ++_generation;
     _index = index;
+    _pageIndex = pageIndex;
     _loading = true;
     _error = null;
     _endedHandled = false;
-    progress.value = null;
+    // Keep the old player (and its progress) alive until the new
+    // one is initialized: opening pages / switching parts must
+    // not stop the music first (Jason 1.1.77).
     notifyListeners();
     final track = _tracks[index];
     try {
-      final resolved = await BiliMusicService.instance.resolveAudio(track);
+      final resolved = await BiliMusicService.instance.resolveAudio(
+        track,
+        pageIndex: pageIndex,
+      );
       if (generation != _generation) return;
-      // Play through the local relay: the Bilibili CDN answers
-      // 403 without a Referer (verified 2026-12-31), and not
-      // every player backend forwards custom headers reliably.
-      // The relay fetches upstream with the headers and serves
-      // 127.0.0.1, exactly like WebDAV playback. Candidates are
-      // tried in order (primary, backups, lower bandwidths);
-      // a refused line falls through to the next instead of
-      // failing the song.
+      _detail = resolved.detail;
+      _pageIndex = resolved.pageIndex;
+      // Replace the queue entry with the resolved track (real
+      // aid/bvid/total duration) so favorites/lyrics/hearts work
+      // for chart tracks too.
+      _tracks = List.of(_tracks)..[index] = resolved.detail.track;
+      notifyListeners();
       Object? lastError;
       for (final upstream in resolved.urls) {
         if (generation != _generation) return;
-        try {
-          final relayUrl = await MediaServerProxy.open(
-            upstream,
-            resolved.headers,
-          );
-          final diagnostic = await MediaServerProxy.probe(relayUrl);
-          if (diagnostic != null) {
-            lastError = diagnostic;
-            continue;
+        // Direct first with headers (ExoPlayer/media_kit forward
+        // them; no relay hop, no probe — 起播快), lightweight
+        // relay as fallback, iOS straight to relay+MPV because
+        // AVFoundation/MPV-compat cannot carry the headers.
+        final attempts = <({Uri url, Map<String, String>? headers})>[];
+        if (defaultTargetPlatform == TargetPlatform.iOS) {
+          final relay = await BiliAudioRelay.open(upstream, resolved.headers);
+          attempts.add((
+            url: IosVideoBackend.isInstalled
+                ? IosVideoBackend.compatibilityUrl(relay)
+                : relay,
+            headers: null,
+          ));
+        } else {
+          attempts.add((url: upstream, headers: resolved.headers));
+          final relay = await BiliAudioRelay.open(upstream, resolved.headers);
+          attempts.add((url: relay, headers: null));
+          if (defaultTargetPlatform == TargetPlatform.android &&
+              AndroidVideoBackend.isInstalled) {
+            attempts.add((
+              url: AndroidVideoBackend.mpvUrl(relay),
+              headers: null,
+            ));
           }
-          final player = await _openPlayer(relayUrl, generation);
-          if (player == null) return; // superseded
-          final old = _player;
-          _player = player;
-          progress.value = player.value;
-          player.addListener(() => _onValue(generation, player));
-          if (old != null) unawaited(old.dispose());
-          await player.play();
-          return;
-        } catch (error) {
-          lastError = error;
+        }
+        for (final attempt in attempts) {
+          if (generation != _generation) return;
+          try {
+            final player = await _openPlayer(attempt, generation);
+            if (player == null) return; // superseded
+            final old = _player;
+            _player = player;
+            progress.value = player.value;
+            player.addListener(() => _onValue(generation, player));
+            if (old != null) unawaited(old.dispose());
+            await player.play();
+            _prefetchNext();
+            return;
+          } catch (error) {
+            lastError = error;
+          }
         }
       }
       throw lastError ?? const BiliException('所有音频线路都不可用。');
@@ -117,47 +152,40 @@ class BiliAudioPlayerController extends ChangeNotifier {
     }
   }
 
-  /// Open one relay URL. Bilibili DASH audio is fragmented MP4
-  /// with no video track: iOS goes straight to the MPV
-  /// compatibility backend (AVFoundation is unreliable on
-  /// progressive fMP4 audio), Android tries ExoPlayer first
-  /// and falls back to MPV once, Windows is media_kit already.
+  /// Warm the next track's detail (pages/aid) while this one
+  /// plays so auto-next only pays playurl. Stream URLs are NOT
+  /// prefetched: they expire.
+  void _prefetchNext() {
+    if (_tracks.length < 2) return;
+    final next = _tracks[(_index + 1) % _tracks.length];
+    unawaited(
+      BiliMusicService.instance
+          .fetchDetail(next)
+          .catchError((_) => BiliVideoDetail(track: next, pages: const [])),
+    );
+  }
+
   Future<ResilientVideoController?> _openPlayer(
-    Uri relayUrl,
+    ({Uri url, Map<String, String>? headers}) attempt,
     int generation,
   ) async {
-    final attempts = <Uri>[
-      if (defaultTargetPlatform == TargetPlatform.iOS &&
-          IosVideoBackend.isInstalled)
-        IosVideoBackend.compatibilityUrl(relayUrl)
-      else ...[
-        relayUrl,
-        if (defaultTargetPlatform == TargetPlatform.android &&
-            AndroidVideoBackend.isInstalled)
-          AndroidVideoBackend.mpvUrl(relayUrl),
-      ],
-    ];
-    Object? lastError;
-    for (final url in attempts) {
-      final player = ResilientVideoController.networkUrl(
-        url,
-        videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
-        watchForStalls: false,
-      );
-      try {
-        await player.initialize().timeout(const Duration(seconds: 30));
-        if (generation != _generation) {
-          unawaited(player.dispose());
-          return null;
-        }
-        return player;
-      } catch (error) {
-        lastError = error;
+    final player = ResilientVideoController.networkUrl(
+      attempt.url,
+      httpHeaders: attempt.headers ?? const {},
+      videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
+      watchForStalls: false,
+    );
+    try {
+      await player.initialize().timeout(const Duration(seconds: 12));
+      if (generation != _generation) {
         unawaited(player.dispose());
-        if (generation != _generation) return null;
+        return null;
       }
+      return player;
+    } catch (_) {
+      unawaited(player.dispose());
+      rethrow;
     }
-    throw lastError ?? StateError('播放器打开失败');
   }
 
   void _onValue(int generation, VideoPlayerController player) {
@@ -176,7 +204,9 @@ class BiliAudioPlayerController extends ChangeNotifier {
         !value.isPlaying &&
         !_loading) {
       _endedHandled = true;
-      if (_index + 1 < _tracks.length) {
+      if (_pageIndex + 1 < pages.length) {
+        unawaited(_open(_index, pageIndex: _pageIndex + 1));
+      } else if (_index + 1 < _tracks.length) {
         unawaited(_open(_index + 1));
       } else if (_loop && _tracks.isNotEmpty) {
         unawaited(_open(0));
@@ -209,7 +239,7 @@ class BiliAudioPlayerController extends ChangeNotifier {
   }
 
   Future<void> retry() async {
-    if (hasQueue) await _open(_index);
+    if (hasQueue) await _open(_index, pageIndex: _pageIndex);
   }
 
   Future<void> next() async {
@@ -225,6 +255,8 @@ class BiliAudioPlayerController extends ChangeNotifier {
   Future<void> stop() async {
     _generation++;
     _tracks = const [];
+    _detail = null;
+    _pageIndex = 0;
     _error = null;
     _loading = false;
     progress.value = null;
@@ -238,11 +270,203 @@ class BiliAudioPlayerController extends ChangeNotifier {
   void resetForTest() {
     _generation++;
     _tracks = const [];
+    _detail = null;
+    _pageIndex = 0;
     _player = null;
     _index = 0;
     _loading = false;
     _error = null;
     progress.value = null;
+  }
+}
+
+/// Favorite sheet (Jason 1.1.77): pick a folder to add the
+/// track to, or create one. Signed in uses Bilibili folders;
+/// signed out uses on-device local folders (labeled as such).
+Future<void> showBiliFavoriteSheet(BuildContext context, BiliTrack track) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (_) => _BiliFavoriteSheet(track: track),
+  );
+}
+
+class _BiliFavoriteSheet extends StatefulWidget {
+  const _BiliFavoriteSheet({required this.track});
+  final BiliTrack track;
+  @override
+  State<_BiliFavoriteSheet> createState() => _BiliFavoriteSheetState();
+}
+
+class _BiliFavoriteSheetState extends State<_BiliFavoriteSheet> {
+  final _service = BiliMusicService.instance;
+  List<BiliFolder> _folders = const [];
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+
+  bool get _remote => _service.isLoggedIn;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final folders = _remote
+          ? await _service.fetchMyFolders()
+          : await _service.localFolders();
+      if (mounted) {
+        setState(() {
+          _folders = folders;
+          _loading = false;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = error is BiliException ? error.message : '加载收藏夹失败，请重试。';
+        });
+      }
+    }
+  }
+
+  Future<void> _add(BiliFolder folder) async {
+    setState(() => _busy = true);
+    try {
+      if (_remote) {
+        await _service.dealFavorite(
+          track: widget.track,
+          addFolderIds: [folder.id],
+        );
+      } else {
+        await _service.addLocalFavorite(folder.id, widget.track);
+      }
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已收藏到「${folder.title}」')));
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = error is BiliException ? error.message : '收藏失败，请重试。';
+        });
+      }
+    }
+  }
+
+  Future<void> _create() async {
+    final controller = TextEditingController();
+    final title = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(_remote ? '新建 B站收藏夹' : '新建本地收藏夹'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: '收藏夹名称'),
+          onSubmitted: (v) => Navigator.pop(context, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('创建'),
+          ),
+        ],
+      ),
+    );
+    if (title == null || title.isEmpty || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final folder = _remote
+          ? await _service.createFolder(title)
+          : await _service.createLocalFolder(title);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      await _add(folder);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = error is BiliException ? error.message : '创建收藏夹失败，请重试。';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '收藏「${widget.track.title}」',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _remote ? '收藏到你的 B站收藏夹' : '未登录：收藏到本机本地收藏夹，登录后可收藏到 B站',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            if (_loading)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            else ...[
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final folder in _folders)
+                      ListTile(
+                        leading: const Icon(LucideIcons.folderHeart),
+                        title: Text(folder.title),
+                        subtitle: Text('${folder.mediaCount} 首'),
+                        enabled: !_busy,
+                        onTap: () => unawaited(_add(folder)),
+                      ),
+                    ListTile(
+                      leading: const Icon(LucideIcons.plus),
+                      title: const Text('新建收藏夹'),
+                      enabled: !_busy,
+                      onTap: () => unawaited(_create()),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -342,8 +566,13 @@ class BiliAudioPlayerBar extends StatelessWidget {
                               Text(
                                 controller.loading
                                     ? '正在连接…'
-                                    : 'Bili音乐 · ${track.author} · '
-                                          '${controller.index + 1}/${controller.tracks.length}',
+                                    : [
+                                        if ((controller.currentPage?.part ?? '')
+                                            .isNotEmpty)
+                                          controller.currentPage!.part,
+                                        track.author,
+                                        '${controller.index + 1}/${controller.tracks.length}',
+                                      ].where((e) => e.isNotEmpty).join(' · '),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodySmall,
@@ -351,6 +580,12 @@ class BiliAudioPlayerBar extends StatelessWidget {
                             ],
                           ),
                         ),
+                      ),
+                      IconButton(
+                        icon: const Icon(LucideIcons.heart, size: 20),
+                        tooltip: '收藏',
+                        onPressed: () =>
+                            unawaited(showBiliFavoriteSheet(context, track)),
                       ),
                       IconButton(
                         icon: Icon(
@@ -456,6 +691,8 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
   List<BiliLyricLine> _lyrics = const [];
   String? _lyricsFor;
   bool _lyricsLoading = false;
+  final _lyricScroll = ScrollController();
+  int _activeLyric = -1;
 
   @override
   void initState() {
@@ -467,24 +704,34 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
   @override
   void dispose() {
     _controller.removeListener(_maybeLoadLyrics);
+    _lyricScroll.dispose();
     super.dispose();
   }
 
   void _maybeLoadLyrics() {
     final track = _controller.current;
-    if (track == null || track.identity == _lyricsFor) return;
-    _lyricsFor = track.identity;
+    if (track == null) return;
+    final key = '${track.identity}#${_controller.pageIndex}';
+    if (key == _lyricsFor) return;
+    _lyricsFor = key;
+    _activeLyric = -1;
     setState(() {
       _lyrics = const [];
       _lyricsLoading = true;
     });
-    BiliMusicService.instance.fetchLyrics(track).then((lines) {
-      if (!mounted || _lyricsFor != track.identity) return;
-      setState(() {
-        _lyrics = lines;
-        _lyricsLoading = false;
-      });
-    });
+    BiliMusicService.instance
+        .fetchLyrics(
+          track,
+          pageIndex: _controller.pageIndex,
+          partTitle: _controller.currentPage?.part,
+        )
+        .then((lines) {
+          if (!mounted || _lyricsFor != key) return;
+          setState(() {
+            _lyrics = lines;
+            _lyricsLoading = false;
+          });
+        });
   }
 
   String _fmt(Duration d) =>
@@ -527,10 +774,20 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
               ),
               const SizedBox(height: 6),
               Text(
-                track.author,
+                [
+                  if ((_controller.currentPage?.part ?? '').isNotEmpty)
+                    _controller.currentPage!.part,
+                  track.author,
+                ].where((e) => e.isNotEmpty).join(' · '),
                 style: theme.textTheme.bodyMedium,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+              ),
+              IconButton(
+                icon: const Icon(LucideIcons.heart),
+                tooltip: '收藏',
+                onPressed: () =>
+                    unawaited(showBiliFavoriteSheet(context, track)),
               ),
               if (_controller.error != null) ...[
                 const SizedBox(height: 10),
@@ -548,6 +805,7 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
           );
           final lyrics = _lyricsView(theme);
           final controls = _controls(theme);
+          final pages = _pagesView(theme);
           if (wide) {
             return Padding(
               padding: const EdgeInsets.all(24),
@@ -559,6 +817,7 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
                     child: Column(
                       children: [
                         Expanded(child: lyrics),
+                        pages,
                         controls,
                       ],
                     ),
@@ -574,6 +833,7 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
                 coverAndTitle,
                 const SizedBox(height: 12),
                 Expanded(child: lyrics),
+                pages,
                 controls,
               ],
             ),
@@ -598,7 +858,25 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
         for (var i = 0; i < _lyrics.length; i++) {
           if (_lyrics[i].atSeconds <= pos) active = i;
         }
+        if (active != _activeLyric) {
+          _activeLyric = active;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!_lyricScroll.hasClients) return;
+            final target = (active * 34.0 - 90).clamp(
+              0.0,
+              _lyricScroll.position.maxScrollExtent,
+            );
+            unawaited(
+              _lyricScroll.animateTo(
+                target,
+                duration: const Duration(milliseconds: 350),
+                curve: Curves.easeOut,
+              ),
+            );
+          });
+        }
         return ListView.builder(
+          controller: _lyricScroll,
           itemCount: _lyrics.length,
           itemBuilder: (context, i) {
             final isActive = i == active;
@@ -619,6 +897,63 @@ class _BiliNowPlayingPageState extends State<BiliNowPlayingPage> {
           },
         );
       },
+    );
+  }
+
+  /// 选集: parts of a multi-part video (Jason 1.1.77). Hidden
+  /// for single-part songs.
+  Widget _pagesView(ThemeData theme) {
+    final pages = _controller.pages;
+    if (pages.length < 2) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 6),
+          child: Text(
+            '选集 · 共 ${pages.length} P · 总时长 ${_controller.detail?.totalDurationSeconds == null ? '' : BiliTrack(aid: 0, bvid: '', title: '', author: '', durationSeconds: _controller.detail!.totalDurationSeconds).durationText}',
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+        ),
+        SizedBox(
+          height: 148,
+          child: ListView.builder(
+            itemCount: pages.length,
+            itemBuilder: (context, i) {
+              final page = pages[i];
+              final current = i == _controller.pageIndex;
+              return ListTile(
+                dense: true,
+                selected: current,
+                leading: SizedBox(
+                  width: 36,
+                  child: Text(
+                    'P${page.page}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: current ? theme.colorScheme.primary : null,
+                    ),
+                  ),
+                ),
+                title: Text(
+                  page.part.isEmpty ? '第 ${page.page} P' : page.part,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: current ? FontWeight.w800 : FontWeight.w500,
+                    color: current ? theme.colorScheme.primary : null,
+                  ),
+                ),
+                trailing: Text(page.durationText),
+                onTap: current
+                    ? null
+                    : () => unawaited(_controller.playPage(i)),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 

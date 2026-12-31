@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -242,8 +243,98 @@ class BiliTrack {
   String get durationText {
     final s = durationSeconds;
     if (s == null || s <= 0) return '';
+    if (s >= 3600) {
+      return '${s ~/ 3600}小时${(s % 3600) ~/ 60}分';
+    }
     return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
   }
+
+  BiliTrack copyWith({
+    int? aid,
+    String? bvid,
+    String? title,
+    String? author,
+    String? cover,
+    int? durationSeconds,
+    String? searchKeyword,
+  }) => BiliTrack(
+    aid: aid ?? this.aid,
+    bvid: bvid ?? this.bvid,
+    title: title ?? this.title,
+    author: author ?? this.author,
+    cover: cover ?? this.cover,
+    durationSeconds: durationSeconds ?? this.durationSeconds,
+    searchKeyword: searchKeyword ?? this.searchKeyword,
+  );
+
+  Map<String, Object?> toJson() => {
+    'aid': aid,
+    'bvid': bvid,
+    'title': title,
+    'author': author,
+    'cover': cover,
+    'durationSeconds': durationSeconds,
+    'searchKeyword': searchKeyword,
+  };
+
+  factory BiliTrack.fromJson(Map<String, dynamic> json) => BiliTrack(
+    aid: (json['aid'] as num? ?? 0).toInt(),
+    bvid: json['bvid'] as String? ?? '',
+    title: json['title'] as String? ?? '未命名',
+    author: json['author'] as String? ?? '',
+    cover: json['cover'] as String?,
+    durationSeconds: (json['durationSeconds'] as num?)?.toInt(),
+    searchKeyword: json['searchKeyword'] as String? ?? '',
+  );
+}
+
+/// One part (分P) of a multi-part video. Search results show the
+/// whole video's total duration (e.g. 120分钟合集) while playback
+/// is per part (Jason 1.1.77: 进去只有40分钟、没有选集), so the
+/// player needs every part with its own title/duration/cid.
+class BiliPage {
+  const BiliPage({
+    required this.page,
+    required this.cid,
+    required this.part,
+    this.durationSeconds,
+  });
+  final int page;
+  final int cid;
+  final String part;
+  final int? durationSeconds;
+  String get durationText {
+    final s = durationSeconds;
+    if (s == null || s <= 0) return '';
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+}
+
+/// Full video detail: resolved track + all parts.
+class BiliVideoDetail {
+  const BiliVideoDetail({required this.track, required this.pages});
+  final BiliTrack track;
+  final List<BiliPage> pages;
+  int get totalDurationSeconds =>
+      pages.fold(0, (sum, p) => sum + (p.durationSeconds ?? 0));
+}
+
+/// Playable audio for one part: candidate CDN lines in the order
+/// they should be tried (fastest measured first, see
+/// [BiliMusicService.rankAudioLines]).
+class BiliResolvedAudio {
+  const BiliResolvedAudio({
+    required this.detail,
+    required this.pageIndex,
+    required this.urls,
+    required this.headers,
+  });
+  final BiliVideoDetail detail;
+  final int pageIndex;
+  final List<Uri> urls;
+  final Map<String, String> headers;
+  Uri get url => urls.first;
+  BiliPage get page => detail.pages[pageIndex];
 }
 
 class BiliFolderPage {
@@ -272,6 +363,15 @@ class BiliLyricLine {
 /// need a second device to scan.
 Uri biliAppLoginUri(String qrUrl) =>
     Uri.parse('bilibili://browser?url=${Uri.encodeComponent(qrUrl)}');
+
+/// Login launch candidates in order (Jason 1.1.77: App 登录点击
+/// 不跳转). The bilibili:// browser route is bili-music's; the
+/// passport https URL itself is an app link on many installs and
+/// is the fallback when the custom scheme does not resolve.
+List<Uri> biliAppLoginCandidates(String qrUrl) => [
+  biliAppLoginUri(qrUrl),
+  Uri.parse(qrUrl),
+];
 
 enum BiliQrState { waitingScan, scanned, expired, success, unknown }
 
@@ -358,9 +458,13 @@ String buildCookieHeader(Map<String, String> cookies) =>
     cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
 
 class BiliMusicService {
-  BiliMusicService({BiliTransport? transport, Duration? minInterval})
-    : _transport = transport ?? _dioTransport,
-      _minInterval = minInterval ?? const Duration(milliseconds: 350);
+  BiliMusicService({
+    BiliTransport? transport,
+    Duration? minInterval,
+    Future<double> Function(Uri)? lineProber,
+  }) : _transport = transport ?? _dioTransport,
+       _minInterval = minInterval ?? const Duration(milliseconds: 350),
+       _lineProber = lineProber;
 
   static final BiliMusicService instance = BiliMusicService();
 
@@ -369,6 +473,7 @@ class BiliMusicService {
   static const _passport = 'https://passport.bilibili.com';
 
   final BiliTransport _transport;
+  final Future<double> Function(Uri)? _lineProber;
   final Duration _minInterval;
   final _signer = const BiliWbiSigner();
 
@@ -406,7 +511,19 @@ class BiliMusicService {
 
   /// Serialized, rate-limited request: Bilibili's web API answers
   /// bursts with -412, so requests never fire back-to-back.
-  Future<BiliHttpResponse> _request(BiliHttpRequest request) {
+  /// Playback-path requests ([fast]) skip the queue wait: Jason
+  /// 1.1.77 起播很慢 — view+playurl each waited out the 350ms
+  /// spacing behind whatever the home page was loading. They
+  /// still stamp [_lastRequestAt] so background traffic keeps
+  /// its distance afterwards.
+  Future<BiliHttpResponse> _request(
+    BiliHttpRequest request, {
+    bool fast = false,
+  }) {
+    if (fast) {
+      _lastRequestAt = DateTime.now();
+      return _transport(request);
+    }
     final completer = Completer<BiliHttpResponse>();
     _queue = _queue.then((_) async {
       try {
@@ -482,6 +599,7 @@ class BiliMusicService {
     String url, {
     Map<String, dynamic> query = const {},
     bool withCookie = true,
+    bool fast = false,
   }) async {
     final response = await _request(
       BiliHttpRequest(
@@ -490,6 +608,31 @@ class BiliMusicService {
         query: query,
         headers: _authHeaders(withCookie: withCookie),
       ),
+      fast: fast,
+    );
+    return _ensureOk(response);
+  }
+
+  Future<Map<String, dynamic>> _postForm(
+    String url,
+    Map<String, String> form,
+  ) async {
+    final response = await _request(
+      BiliHttpRequest(
+        method: 'POST',
+        url: url,
+        headers: {
+          ..._authHeaders(),
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.entries
+            .map(
+              (e) =>
+                  '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
+            )
+            .join('&'),
+      ),
+      fast: true,
     );
     return _ensureOk(response);
   }
@@ -721,6 +864,166 @@ class BiliMusicService {
           : cover,
       durationSeconds: (json['duration'] as num?)?.toInt(),
     );
+  }
+
+  // ---- Favorites write path (Jason 1.1.77) ----
+  // Signed in: Bilibili folder APIs (create folder, add/remove a
+  // video). Signed out: on-device local folders so the heart
+  // button still works; the UI labels them 本地收藏夹.
+
+  static const _localFavKey = 'bili_music_local_folders_v1';
+
+  void _requireLogin(String action) {
+    if (!isLoggedIn) {
+      throw BiliException('$action需要先登录 B站。', code: -101);
+    }
+  }
+
+  /// Create a Bilibili favorite folder. Verified signed-out
+  /// against the real API (2026-12-31): answers -101 账号未登录;
+  /// the signed-in form (title/intro/privacy/csrf) is the public
+  /// web form, mock-tested, device check pending Jason's login.
+  Future<BiliFolder> createFolder(String title, {bool private = false}) async {
+    _requireLogin('新建收藏夹');
+    final json = await _postForm('$_api/x/v3/fav/folder/add', {
+      'title': title.trim(),
+      'intro': '',
+      'privacy': private ? '1' : '0',
+      'csrf': _session.biliJct,
+    });
+    final data = json['data'];
+    if (data is Map) return _mapFolder(data.cast<String, dynamic>());
+    // Some answers carry no folder body; refetch the list.
+    final folders = await fetchMyFolders();
+    return folders.firstWhere(
+      (f) => f.title == title.trim(),
+      orElse: () => BiliFolder(id: '', title: title.trim()),
+    );
+  }
+
+  /// Add (or remove) a video in Bilibili folders via
+  /// /x/v3/fav/resource/deal. Signed-out real-API answer is
+  /// -101; signed-in form mock-tested.
+  Future<void> dealFavorite({
+    required BiliTrack track,
+    List<String> addFolderIds = const [],
+    List<String> removeFolderIds = const [],
+  }) async {
+    _requireLogin('收藏');
+    var aid = track.aid;
+    if (aid <= 0) {
+      final detail = await fetchDetail(track);
+      aid = detail.track.aid;
+    }
+    if (aid <= 0) throw const BiliException('这首歌还没有对应的 B站视频，无法收藏。');
+    await _postForm('$_api/x/v3/fav/resource/deal', {
+      'rid': '$aid',
+      'type': '2',
+      if (addFolderIds.isNotEmpty) 'add_media_ids': addFolderIds.join(','),
+      if (removeFolderIds.isNotEmpty)
+        'del_media_ids': removeFolderIds.join(','),
+      'csrf': _session.biliJct,
+    });
+  }
+
+  // Local folders: [{id,title,tracks:[trackJson]}] in prefs.
+  Future<List<Map<String, dynamic>>> _readLocalFolders() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_localFavKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return [
+          for (final e in decoded)
+            if (e is Map) e.cast<String, dynamic>(),
+        ];
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> _writeLocalFolders(List<Map<String, dynamic>> folders) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_localFavKey, jsonEncode(folders));
+  }
+
+  Future<List<BiliFolder>> localFolders() async {
+    final folders = await _readLocalFolders();
+    return [
+      for (final f in folders)
+        BiliFolder(
+          id: f['id'] as String? ?? '',
+          title: f['title'] as String? ?? '本地收藏夹',
+          mediaCount: (f['tracks'] as List? ?? const []).length,
+        ),
+    ];
+  }
+
+  Future<BiliFolder> createLocalFolder(String title) async {
+    final folders = await _readLocalFolders();
+    final folder = <String, dynamic>{
+      'id': 'local:${DateTime.now().millisecondsSinceEpoch}',
+      'title': title.trim(),
+      'tracks': <Object?>[],
+    };
+    folders.add(folder);
+    await _writeLocalFolders(folders);
+    return BiliFolder(id: folder['id'] as String, title: title.trim());
+  }
+
+  Future<List<BiliTrack>> localFolderTracks(String folderId) async {
+    final folders = await _readLocalFolders();
+    for (final f in folders) {
+      if (f['id'] != folderId) continue;
+      return [
+        for (final t in (f['tracks'] as List? ?? const []))
+          if (t is Map) BiliTrack.fromJson(t.cast<String, dynamic>()),
+      ];
+    }
+    return const [];
+  }
+
+  Future<void> addLocalFavorite(String folderId, BiliTrack track) async {
+    final folders = await _readLocalFolders();
+    for (final f in folders) {
+      if (f['id'] != folderId) continue;
+      final tracks = <Object?>[...(f['tracks'] as List? ?? const [])];
+      final exists = tracks.any(
+        (t) =>
+            t is Map &&
+            BiliTrack.fromJson(t.cast<String, dynamic>()).identity ==
+                track.identity,
+      );
+      if (!exists) tracks.add(track.toJson());
+      f['tracks'] = tracks;
+    }
+    await _writeLocalFolders(folders);
+  }
+
+  Future<void> removeLocalFavorite(String folderId, BiliTrack track) async {
+    final folders = await _readLocalFolders();
+    for (final f in folders) {
+      if (f['id'] != folderId) continue;
+      f['tracks'] = [
+        for (final t in (f['tracks'] as List? ?? const []))
+          if (t is Map &&
+              BiliTrack.fromJson(t.cast<String, dynamic>()).identity !=
+                  track.identity)
+            t,
+      ];
+    }
+    await _writeLocalFolders(folders);
+  }
+
+  /// Identities favorited anywhere local (heart fill state).
+  Future<Set<String>> localFavoriteIdentities() async {
+    final folders = await _readLocalFolders();
+    return {
+      for (final f in folders)
+        for (final t in (f['tracks'] as List? ?? const []))
+          if (t is Map) BiliTrack.fromJson(t.cast<String, dynamic>()).identity,
+    };
   }
 
   // ---- Home content: charts, daily, search (phase 2) ----
@@ -1024,79 +1327,18 @@ class BiliMusicService {
     return (tracks: tracks, hasMore: page < numPages && tracks.isNotEmpty);
   }
 
-  /// Subtitle lines as lyrics for the expanded player. Empty when
-  /// the video has no subtitles; never throws for display use.
-  Future<List<BiliLyricLine>> fetchLyrics(BiliTrack track) async {
-    try {
-      await loadSession();
-      await _ensureWbiKeys();
-      final view = await _getJson(
-        '$_api/x/web-interface/view',
-        query: {
-          if (track.bvid.isNotEmpty) 'bvid': track.bvid,
-          if (track.bvid.isEmpty && track.aid > 0) 'aid': track.aid,
-        },
-      );
-      final viewData = _asMap(view['data']);
-      final pages = viewData['pages'];
-      final cid = pages is List && pages.isNotEmpty && pages.first is Map
-          ? ((pages.first as Map)['cid'] as num? ?? 0).toInt()
-          : (viewData['cid'] as num? ?? 0).toInt();
-      if (cid <= 0) return const [];
-      final signed = _signer.sign(
-        params: {
-          if (track.bvid.isNotEmpty) 'bvid': track.bvid,
-          if (track.aid > 0) 'aid': track.aid,
-          'cid': cid,
-        },
-        imgKey: _session.imgKey!,
-        subKey: _session.subKey!,
-      );
-      final json = await _getJson('$_api/x/player/wbi/v2', query: signed);
-      final subtitle = _asMap(json['data'])['subtitle'];
-      final subs = subtitle is Map ? subtitle['subtitles'] : null;
-      if (subs is! List || subs.isEmpty) return const [];
-      final first = subs.whereType<Map>().firstOrNull;
-      var url = first?['subtitle_url'] as String? ?? '';
-      if (url.isEmpty) return const [];
-      if (url.startsWith('//')) url = 'https:$url';
-      final response = await _request(BiliHttpRequest(method: 'GET', url: url));
-      final body = _asMap(response.data)['body'];
-      if (body is! List) return const [];
-      return [
-        for (final line in body)
-          if (line is Map &&
-              (line['content'] as String? ?? '').trim().isNotEmpty)
-            BiliLyricLine(
-              (line['from'] as num? ?? 0).toDouble(),
-              (line['content'] as String).trim(),
-            ),
-      ];
-    } catch (_) {
-      return const [];
-    }
-  }
+  // ---- Detail / parts / lyrics / playback (Jason 1.1.77) ----
 
-  // ---- Playback ----
+  final _detailCache = <String, BiliVideoDetail>{};
 
-  /// Resolve a track to its best entitled DASH audio stream.
-  /// Resolved at play time only: stream URLs expire.
-  ///
-  /// Verified against the real API (2026-12-31, signed out):
-  /// without buvid cookies /x/web-interface/view answers -412
-  /// from many networks, and the audio CDN answers 403 without
-  /// a Referer header. So buvid is ensured here (not only on
-  /// the home/search paths), a -412/-352 answer refreshes
-  /// buvid + WBI keys and retries once, and every candidate
-  /// (primary, backups, lower bandwidths) is returned so the
-  /// player can fall through lines instead of failing the song.
-  Future<
-    ({Uri url, List<Uri> urls, Map<String, String> headers})
-  > resolveAudio(BiliTrack track) async {
+  /// Resolve a chart/search track to its video + all parts.
+  /// Cached per video: switching parts, loading lyrics and
+  /// favoriting reuse it instead of re-asking view each time
+  /// (part of the 起播慢 fix).
+  Future<BiliVideoDetail> fetchDetail(BiliTrack track) async {
     await loadSession();
     await _ensureBuvid();
     if (track.aid <= 0 && track.bvid.isEmpty) {
-      // QQ/Netease chart track: match the Bilibili video first.
       if (track.searchKeyword.isEmpty) {
         throw const BiliException('这首歌没有可播放的 B站视频。');
       }
@@ -1104,42 +1346,246 @@ class BiliMusicService {
       if (found.tracks.isEmpty) {
         throw BiliException('在 B站没找到「${track.title}」的可播放视频。');
       }
-      track = found.tracks.first;
+      // Keep the chart title/author/cover the user tapped; the
+      // matched video supplies aid/bvid/pages.
+      track = found.tracks.first.copyWith(
+        title: track.title,
+        author: track.author.isEmpty ? null : track.author,
+        cover: track.cover,
+      );
     }
+    final cached = _detailCache[track.identity];
+    if (cached != null) return cached;
     try {
-      return await _resolveAudioOnce(track);
+      return await _fetchDetailOnce(track);
     } on BiliException catch (e) {
       if (e.code != -412 && e.code != -352) rethrow;
-      // Risk-control answer: fresh buvid + fresh WBI keys, once.
       await _ensureBuvid(force: true);
       await refreshProfile();
-      return _resolveAudioOnce(track);
+      return _fetchDetailOnce(track);
     }
   }
 
-  Future<({Uri url, List<Uri> urls, Map<String, String> headers})>
-  _resolveAudioOnce(BiliTrack track) async {
-    await _ensureWbiKeys();
+  Future<BiliVideoDetail> _fetchDetailOnce(BiliTrack track) async {
     final view = await _getJson(
       '$_api/x/web-interface/view',
       query: {
         if (track.bvid.isNotEmpty) 'bvid': track.bvid,
         if (track.bvid.isEmpty && track.aid > 0) 'aid': track.aid,
       },
+      fast: true,
     );
-    final viewData = _asMap(view['data']);
-    final pages = viewData['pages'];
-    final cid = pages is List && pages.isNotEmpty && pages.first is Map
-        ? ((pages.first as Map)['cid'] as num? ?? 0).toInt()
-        : (viewData['cid'] as num? ?? 0).toInt();
-    if (cid <= 0) {
-      throw const BiliException('这个视频没有可播放的分P。');
+    final data = _asMap(view['data']);
+    final pages = <BiliPage>[];
+    final rawPages = data['pages'];
+    if (rawPages is List) {
+      for (final item in rawPages) {
+        if (item is! Map) continue;
+        final map = item.cast<String, dynamic>();
+        final cid = (map['cid'] as num? ?? 0).toInt();
+        if (cid <= 0) continue;
+        pages.add(
+          BiliPage(
+            page: (map['page'] as num? ?? pages.length + 1).toInt(),
+            cid: cid,
+            part: (map['part'] as String? ?? '').trim(),
+            durationSeconds: (map['duration'] as num?)?.toInt(),
+          ),
+        );
+      }
     }
+    if (pages.isEmpty) {
+      final cid = (data['cid'] as num? ?? 0).toInt();
+      if (cid <= 0) throw const BiliException('这个视频没有可播放的分P。');
+      pages.add(
+        BiliPage(
+          page: 1,
+          cid: cid,
+          part: '',
+          durationSeconds: (data['duration'] as num?)?.toInt(),
+        ),
+      );
+    }
+    final owner = data['owner'] is Map
+        ? (data['owner'] as Map).cast<String, dynamic>()
+        : const <String, dynamic>{};
+    final resolved = track.copyWith(
+      aid: (data['aid'] as num? ?? track.aid).toInt(),
+      bvid: data['bvid'] as String? ?? track.bvid,
+      author: track.author.isEmpty
+          ? (owner['name'] as String? ?? '')
+          : track.author,
+      cover: track.cover ?? (data['pic'] as String?),
+      durationSeconds: (data['duration'] as num?)?.toInt(),
+    );
+    final detail = BiliVideoDetail(track: resolved, pages: pages);
+    _detailCache[resolved.identity] = detail;
+    _detailCache[track.identity] = detail;
+    return detail;
+  }
+
+  /// Lyrics for one part: Bilibili subtitles first; when the
+  /// video has none (common for music uploads, verified
+  /// 2026-12-31: 合集 page 1 subtitles=0), fall back to LRCLIB
+  /// synced lyrics by song title. Empty only when both miss;
+  /// never throws for display use.
+  Future<List<BiliLyricLine>> fetchLyrics(
+    BiliTrack track, {
+    int pageIndex = 0,
+    String? partTitle,
+  }) async {
+    try {
+      final detail = await fetchDetail(track);
+      final page = detail.pages[pageIndex.clamp(0, detail.pages.length - 1)];
+      await _ensureWbiKeys();
+      final signed = _signer.sign(
+        params: {
+          if (detail.track.bvid.isNotEmpty) 'bvid': detail.track.bvid,
+          if (detail.track.aid > 0) 'aid': detail.track.aid,
+          'cid': page.cid,
+        },
+        imgKey: _session.imgKey!,
+        subKey: _session.subKey!,
+      );
+      final json = await _getJson('$_api/x/player/wbi/v2', query: signed);
+      final subtitle = _asMap(json['data'])['subtitle'];
+      final subs = subtitle is Map ? subtitle['subtitles'] : null;
+      if (subs is List && subs.isNotEmpty) {
+        // Prefer Chinese subtitles when several languages exist.
+        final maps = subs.whereType<Map>().toList();
+        final chosen = maps.firstWhere(
+          (m) => '${m['lan']}'.startsWith('zh'),
+          orElse: () => maps.first,
+        );
+        var url = chosen['subtitle_url'] as String? ?? '';
+        if (url.startsWith('//')) url = 'https:$url';
+        if (url.isNotEmpty) {
+          final response = await _request(
+            BiliHttpRequest(method: 'GET', url: url),
+          );
+          final body = _asMap(response.data)['body'];
+          if (body is List) {
+            final lines = [
+              for (final line in body)
+                if (line is Map &&
+                    (line['content'] as String? ?? '').trim().isNotEmpty)
+                  BiliLyricLine(
+                    (line['from'] as num? ?? 0).toDouble(),
+                    (line['content'] as String).trim(),
+                  ),
+            ];
+            if (lines.isNotEmpty) return lines;
+          }
+        }
+      }
+    } catch (_) {
+      // fall through to LRCLIB
+    }
+    return _fetchLrclibLyrics(partTitle ?? track.title, track.author);
+  }
+
+  /// LRCLIB (lrclib.net) synced-lyrics fallback. Real-API
+  /// verified 2026-12-31: 夜曲/周杰伦 returns synced LRC.
+  Future<List<BiliLyricLine>> _fetchLrclibLyrics(
+    String title,
+    String author,
+  ) async {
+    try {
+      final song = cleanSongTitle(title);
+      if (song.isEmpty) return const [];
+      final response = await _request(
+        BiliHttpRequest(
+          method: 'GET',
+          url: 'https://lrclib.net/api/search',
+          query: {
+            'track_name': song,
+            if (author.trim().isNotEmpty) 'artist_name': author.trim(),
+          },
+          headers: const {'User-Agent': 'DTV BiliMusic'},
+        ),
+      );
+      final data = response.data;
+      if (data is! List || data.isEmpty) return const [];
+      for (final item in data) {
+        if (item is! Map) continue;
+        final synced = item['syncedLyrics'] as String? ?? '';
+        final lines = parseLrc(synced);
+        if (lines.isNotEmpty) return lines;
+      }
+      return const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Strip part numbering / brackets so 合集 part titles like
+  /// 「001. 夜曲-周杰伦」 search as a song name.
+  static String cleanSongTitle(String title) {
+    var t = title.trim();
+    t = t.replaceFirst(RegExp(r'^\d+\s*[.、\-_]\s*'), '');
+    t = t.replaceAll(RegExp(r'【[^】]*】|\[[^\]]*\]|（[^）]*）|\([^)]*\)'), ' ');
+    final dash = t.split(RegExp(r'\s*[-—]\s*'));
+    if (dash.length > 1 && dash.first.trim().isNotEmpty) {
+      t = dash.first;
+    }
+    return t.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static List<BiliLyricLine> parseLrc(String lrc) {
+    final lines = <BiliLyricLine>[];
+    final stamp = RegExp(r'\[(\d+):(\d+(?:\.\d+)?)\]');
+    for (final raw in lrc.split('\n')) {
+      final matches = stamp.allMatches(raw).toList();
+      if (matches.isEmpty) continue;
+      final text = raw.replaceAll(stamp, '').trim();
+      if (text.isEmpty) continue;
+      for (final m in matches) {
+        final at = int.parse(m.group(1)!) * 60 + double.parse(m.group(2)!);
+        lines.add(BiliLyricLine(at, text));
+      }
+    }
+    lines.sort((a, b) => a.atSeconds.compareTo(b.atSeconds));
+    return lines;
+  }
+
+  /// Resolve one part to playable audio lines, fastest first.
+  ///
+  /// Verified against the real API (2026-12-31, signed out):
+  /// without buvid view answers -412; the audio CDN answers 403
+  /// without Referer; and CDN lines differ wildly — the same
+  /// song's primary pulled 220KB/s while its backup managed
+  /// 20KB/s (below the 27KB/s a 216kbps stream needs = 卡顿),
+  /// another song's primary timed out entirely. So candidates
+  /// are speed-probed concurrently and ordered by measured
+  /// throughput, FLAC is deprioritised (huge, stalls), and the
+  /// player falls through lines instead of failing the song.
+  Future<BiliResolvedAudio> resolveAudio(
+    BiliTrack track, {
+    int pageIndex = 0,
+  }) async {
+    final detail = await fetchDetail(track);
+    final index = pageIndex.clamp(0, detail.pages.length - 1);
+    try {
+      return await _resolveAudioOnce(detail, index);
+    } on BiliException catch (e) {
+      if (e.code != -412 && e.code != -352) rethrow;
+      await _ensureBuvid(force: true);
+      await refreshProfile();
+      return _resolveAudioOnce(detail, index);
+    }
+  }
+
+  Future<BiliResolvedAudio> _resolveAudioOnce(
+    BiliVideoDetail detail,
+    int pageIndex,
+  ) async {
+    await _ensureWbiKeys();
+    final track = detail.track;
     final signed = _signer.sign(
       params: {
         if (track.bvid.isNotEmpty) 'bvid': track.bvid,
         if (track.aid > 0) 'avid': track.aid,
-        'cid': cid,
+        'cid': detail.pages[pageIndex].cid,
         'fnval': 4048,
         'fnver': 0,
         'qn': 80,
@@ -1148,18 +1594,23 @@ class BiliMusicService {
       imgKey: _session.imgKey!,
       subKey: _session.subKey!,
     );
-    final json = await _getJson('$_api/x/player/wbi/playurl', query: signed);
+    final json = await _getJson(
+      '$_api/x/player/wbi/playurl',
+      query: signed,
+      fast: true,
+    );
     final data = _asMap(json['data']);
     final dash = data['dash'] is Map
         ? (data['dash'] as Map).cast<String, dynamic>()
         : const <String, dynamic>{};
-    final candidates = <({List<String> urls, int bandwidth})>[];
-    void collect(Object? list) {
+    final candidates = <({List<Uri> urls, int bandwidth, bool flac})>[];
+    void collect(Object? list, {bool flac = false}) {
       if (list is! List) return;
       for (final item in list) {
         if (item is! Map) continue;
         final map = item.cast<String, dynamic>();
-        final urls = <String>[
+        final urls = <Uri>[];
+        for (final raw in <String>[
           if ((map['baseUrl'] as String? ?? '').isNotEmpty)
             map['baseUrl'] as String,
           if ((map['base_url'] as String? ?? '').isNotEmpty)
@@ -1168,33 +1619,94 @@ class BiliMusicService {
             if (map[key] is List)
               for (final u in map[key] as List)
                 if (u is String && u.isNotEmpty) u,
-        ];
+        ]) {
+          final uri = Uri.tryParse(raw);
+          if (uri != null && !urls.contains(uri)) urls.add(uri);
+        }
         if (urls.isEmpty) continue;
         candidates.add((
           urls: urls,
           bandwidth: (map['bandwidth'] as num? ?? 0).toInt(),
+          flac: flac,
         ));
       }
     }
 
     collect(dash['audio']);
-    // FLAC lossless track, present only when the account is
-    // entitled to it; using it is not a bypass.
     final flac = dash['flac'];
     if (flac is Map && flac['audio'] is Map) {
-      collect([flac['audio']]);
+      collect([flac['audio']], flac: true);
     }
     if (candidates.isEmpty) {
       throw const BiliException('这个视频没有可用的音频流（可能需要大会员或已下架）。');
     }
-    candidates.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
-    final urls = <Uri>[];
-    for (final candidate in candidates) {
-      for (final raw in candidate.urls) {
-        final uri = Uri.tryParse(raw);
-        if (uri != null && !urls.contains(uri)) urls.add(uri);
+    // Prefer the best non-FLAC quality; keep lower qualities and
+    // FLAC as fallbacks. Within the chosen quality, order lines
+    // by measured speed.
+    candidates.sort((a, b) {
+      if (a.flac != b.flac) return a.flac ? 1 : -1;
+      return b.bandwidth.compareTo(a.bandwidth);
+    });
+    final ordered = <Uri>[];
+    for (var i = 0; i < candidates.length; i++) {
+      final urls = i == 0
+          ? await rankAudioLines(candidates[i].urls)
+          : candidates[i].urls;
+      for (final uri in urls) {
+        if (!ordered.contains(uri)) ordered.add(uri);
       }
     }
-    return (url: urls.first, urls: urls, headers: biliPlaybackHeaders());
+    return BiliResolvedAudio(
+      detail: detail,
+      pageIndex: pageIndex,
+      urls: ordered,
+      headers: biliPlaybackHeaders(),
+    );
+  }
+
+  /// Probe candidate lines concurrently (first 128KB, 4s cap)
+  /// and order by measured throughput; dead/slow lines sink.
+  /// Probing is best-effort: any failure keeps the original
+  /// order for that line. Uses a throwaway client so it never
+  /// queues behind the rate-limited API transport.
+  Future<List<Uri>> rankAudioLines(List<Uri> urls) async {
+    if (urls.length < 2) return urls;
+    final scores = await Future.wait([
+      for (final url in urls) (_lineProber ?? _probeLine)(url),
+    ]);
+    final indexed = [for (var i = 0; i < urls.length; i++) i];
+    indexed.sort((a, b) {
+      final byScore = scores[b].compareTo(scores[a]);
+      return byScore != 0 ? byScore : a.compareTo(b);
+    });
+    return [for (final i in indexed) urls[i]];
+  }
+
+  Future<double> _probeLine(Uri url) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 4)
+      ..autoUncompress = false;
+    try {
+      final watch = Stopwatch()..start();
+      final request = await client.getUrl(url);
+      biliPlaybackHeaders().forEach(request.headers.set);
+      request.headers.set('Range', 'bytes=0-131071');
+      final response = await request.close().timeout(
+        const Duration(seconds: 4),
+      );
+      if (response.statusCode >= 400) return -1;
+      var bytes = 0;
+      await for (final chunk in response.timeout(const Duration(seconds: 4))) {
+        bytes += chunk.length;
+        if (bytes >= 131072) break;
+      }
+      final seconds = watch.elapsedMilliseconds / 1000;
+      if (bytes == 0 || seconds <= 0) return -1;
+      return bytes / seconds;
+    } catch (_) {
+      return -1;
+    } finally {
+      client.close(force: true);
+    }
   }
 }
