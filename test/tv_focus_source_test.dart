@@ -24,7 +24,7 @@ Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
   await tester.pump(const Duration(milliseconds: 350));
 }
 
-/// The strong TV focus ring (3.5px blue border) around the element
+/// The strong TV focus ring (2.5px blue border) around the element
 /// containing [finder], or null when it is not focus-highlighted.
 Border? _focusRing(WidgetTester tester, Finder finder) {
   final center = tester.getCenter(finder.first);
@@ -45,7 +45,7 @@ Border? _focusRing(WidgetTester tester, Finder finder) {
     final decoration = (element.widget as DecoratedBox).decoration;
     if (decoration is BoxDecoration && decoration.border != null) {
       final border = decoration.border! as Border;
-      if (border.top.width == 3.5 &&
+      if (border.top.width == 2.5 &&
           border.top.color == RemoteAction.focusBorderColor) {
         return border;
       }
