@@ -16,6 +16,7 @@ import 'remote_action.dart';
 import 'zen_ui.dart';
 import 'video_presentation.dart';
 import 'playback_info_view.dart';
+import 'tv_live_overlay.dart';
 
 /// Windows only: hide the mouse cursor over the video after this
 /// long without mouse movement (same delay as the control bar).
@@ -30,8 +31,7 @@ bool shouldAutoHideCursor({
   required TargetPlatform platform,
   required bool isPlaying,
   required bool settingsOpen,
-}) =>
-    platform == TargetPlatform.windows && isPlaying && !settingsOpen;
+}) => platform == TargetPlatform.windows && isPlaying && !settingsOpen;
 
 class ZenVideoControls extends ConsumerStatefulWidget {
   final bool isAdBlockingEnabled;
@@ -71,6 +71,11 @@ class ZenVideoControls extends ConsumerStatefulWidget {
   /// the full controls. False everywhere else.
   final bool tvPreview;
 
+  /// TV live page only (Jason 1.1.66): channel overlay + live
+  /// settings menu + preview key map. Null everywhere else, so
+  /// VOD/phone/desktop controls keep their exact behaviour.
+  final TvLiveConfig? Function()? tvLiveConfig;
+
   const ZenVideoControls({
     super.key,
     this.isAdBlockingEnabled = true,
@@ -100,6 +105,7 @@ class ZenVideoControls extends ConsumerStatefulWidget {
     this.onChannelChange,
     this.onTvMediaPlayKey,
     this.tvPreview = false,
+    this.tvLiveConfig,
   });
 
   @override
@@ -126,6 +132,14 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   bool _showSpeedSubMenu = false;
   bool _showAspectSubMenu = false;
   bool _showInfoSubMenu = false;
+
+  // TV live channel overlay + live settings submenus.
+  bool _showChannelList = false;
+  int _listGroup = 0;
+  int _listChannel = 0;
+  String? _liveSubMenu; // 'source' | 'line' | 'kernel'
+  final _groupScroll = ScrollController();
+  final _channelScroll = ScrollController();
   bool _isBarHovered = false;
   double? _scrubPosition;
   bool _isLocked = false;
@@ -203,7 +217,12 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       // fullscreen entry any more).
       if (_isTv &&
           widget.onTvMediaPlayKey == null &&
-          (primary == null || primary is FocusScopeNode)) {
+          (widget.tvLiveConfig != null ||
+              primary == null ||
+              primary is FocusScopeNode)) {
+        // TV live: entering 直播 lands the remote on the picture
+        // itself (Jason: right from the sidebar went nowhere).
+        // Left returns to the sidebar, right re-enters here.
         _keyboardFocus.requestFocus();
       }
     });
@@ -281,6 +300,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     }
     _settingsEntryFocus.dispose();
     _submenuEntryFocus.dispose();
+    _groupScroll.dispose();
+    _channelScroll.dispose();
     super.dispose();
   }
 
@@ -356,6 +377,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       _showSpeedSubMenu = false;
       _showAspectSubMenu = false;
       _showInfoSubMenu = false;
+      _liveSubMenu = null;
+      _showChannelList = false;
       _displayToggles = true;
     });
     _afterFrame(() {
@@ -387,11 +410,15 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   /// Closes one layer of the settings overlay (submenu first, then the
   /// overlay itself). Returns false when no layer was open.
   bool _closeSettingsLayer() {
-    if (_showSpeedSubMenu || _showAspectSubMenu || _showInfoSubMenu) {
+    if (_showSpeedSubMenu ||
+        _showAspectSubMenu ||
+        _showInfoSubMenu ||
+        _liveSubMenu != null) {
       setState(() {
         _showSpeedSubMenu = false;
         _showAspectSubMenu = false;
         _showInfoSubMenu = false;
+        _liveSubMenu = null;
       });
       _afterFrame(() {
         if (_showSettings) _settingsEntryFocus.requestFocus();
@@ -401,7 +428,10 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     if (_showSettings) {
       setState(() => _showSettings = false);
       _startHideTimer();
-      if (_chewieController?.isFullScreen == true) {
+      if (widget.tvLiveConfig != null) {
+        // Live picture owns the remote again (preview and fullscreen).
+        _keyboardFocus.requestFocus();
+      } else if (_chewieController?.isFullScreen == true) {
         final settings = _barFocus['settings'];
         if (settings != null && settings.context != null) {
           settings.requestFocus();
@@ -555,9 +585,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     _videoPlayerController?.setVolume(1.0);
     // Optimistic local state so the slider tracks the drag; the
     // native read-back (quantised to stream steps) then replaces it.
-    setState(
-      () => _tvVolume = TvVolumeState(volume: fraction, muted: false),
-    );
+    setState(() => _tvVolume = TvVolumeState(volume: fraction, muted: false));
     // Coalesce drag writes: one channel call in flight, latest
     // value wins, instead of a call per drag pixel.
     if (_volumeWriteInFlight) {
@@ -594,6 +622,137 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     if (name == null) return false;
     _showActionHint(name, LucideIcons.tv);
     return true;
+  }
+
+  bool get _tvLive => _isTv && widget.tvLiveConfig != null;
+
+  /// Fresh config on every read: the controls widget inside Chewie
+  /// is created once per stream, while channels/guide/favourites
+  /// keep changing on the live page behind it.
+  TvLiveConfig? get _liveConfig => widget.tvLiveConfig?.call();
+
+  void _openChannelList() {
+    final config = _liveConfig;
+    if (config == null || config.groups.isEmpty) return;
+    // Land on the playing channel in its own category when known,
+    // else in 全部频道.
+    var group = config.groups.indexWhere(
+      (g) => g.name != '全部频道' && g.channels.any((c) => c.selected),
+    );
+    if (group < 0) {
+      group = config.groups.indexWhere(
+        (g) => g.channels.any((c) => c.selected),
+      );
+    }
+    if (group < 0) group = 0;
+    final channels = config.groups[group].channels;
+    final index = channels.indexWhere((c) => c.selected);
+    setState(() {
+      _showChannelList = true;
+      _showSettings = false;
+      _listGroup = group;
+      _listChannel = index < 0 ? 0 : index;
+    });
+    _scrollListIntoView(jump: true);
+  }
+
+  void _closeChannelList() {
+    if (!_showChannelList) return;
+    setState(() => _showChannelList = false);
+    _keyboardFocus.requestFocus();
+  }
+
+  void _scrollListIntoView({bool jump = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_showChannelList) return;
+      void scroll(ScrollController controller, double offset) {
+        if (!controller.hasClients) return;
+        final target = offset.clamp(0.0, controller.position.maxScrollExtent);
+        if (jump) {
+          controller.jumpTo(target);
+        } else {
+          controller.animateTo(
+            target,
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+          );
+        }
+      }
+
+      scroll(
+        _groupScroll,
+        _listGroup * TvLiveChannelOverlay.groupRowHeight - 104,
+      );
+      scroll(
+        _channelScroll,
+        _listChannel * TvLiveChannelOverlay.channelRowHeight - 192,
+      );
+    });
+  }
+
+  /// Keys while the channel overlay is open. Root keeps focus;
+  /// selection is state, so it cannot be lost in traversal.
+  KeyEventResult _handleChannelListKey(LogicalKeyboardKey key, bool repeat) {
+    final config = _liveConfig!;
+    final groups = config.groups;
+    if (groups.isEmpty) {
+      _closeChannelList();
+      return KeyEventResult.handled;
+    }
+    final group = groups[_listGroup.clamp(0, groups.length - 1)];
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp:
+      case LogicalKeyboardKey.arrowDown:
+        if (group.channels.isEmpty) return KeyEventResult.handled;
+        final delta = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
+        setState(() {
+          _listChannel = (_listChannel + delta) % group.channels.length;
+          if (_listChannel < 0) _listChannel += group.channels.length;
+        });
+        _scrollListIntoView();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowLeft:
+      case LogicalKeyboardKey.arrowRight:
+        final delta = key == LogicalKeyboardKey.arrowRight ? 1 : -1;
+        final next = (_listGroup + delta).clamp(0, groups.length - 1);
+        if (next == _listGroup) return KeyEventResult.handled;
+        final channels = groups[next].channels;
+        final selected = channels.indexWhere((c) => c.selected);
+        setState(() {
+          _listGroup = next;
+          _listChannel = selected >= 0
+              ? selected
+              : _listChannel.clamp(
+                  0,
+                  channels.isEmpty ? 0 : channels.length - 1,
+                );
+        });
+        _scrollListIntoView();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.select:
+      case LogicalKeyboardKey.enter:
+        if (repeat) return KeyEventResult.handled;
+        if (group.channels.isNotEmpty) {
+          final channel =
+              group.channels[_listChannel.clamp(0, group.channels.length - 1)];
+          config.onChannelSelected(channel.index);
+          _showActionHint(
+            '${channel.numberLabel}  ${channel.name}',
+            LucideIcons.tv,
+          );
+        }
+        _closeChannelList();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.escape:
+      case LogicalKeyboardKey.goBack:
+        _closeChannelList();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.contextMenu:
+        if (!repeat) _openSettings();
+        return KeyEventResult.handled;
+      default:
+        return KeyEventResult.handled;
+    }
   }
 
   /// Dedicated remote media keys, honored wherever focus sits inside
@@ -650,6 +809,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       case LogicalKeyboardKey.channelDown:
         return _changeChannel(-1);
       case LogicalKeyboardKey.contextMenu:
+        // Remote menu key: opens settings (live settings on the
+        // TV live page).
         if (!repeat) {
           if (_showSettings) {
             _closeSettingsLayer();
@@ -738,6 +899,11 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       return KeyEventResult.handled;
     }
 
+    // TV live channel overlay owns the D-pad while open.
+    if (_showChannelList && _tvLive) {
+      return _handleChannelListKey(key, repeat);
+    }
+
     // Settings overlay: back closes one layer instead of leaving the
     // page/fullscreen; other keys traverse the overlay items.
     if (_showSettings) {
@@ -793,7 +959,11 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       case LogicalKeyboardKey.enter:
       case LogicalKeyboardKey.space:
         if (!repeat) {
-          if (!isFullScreen) {
+          if (_tvLive && isFullScreen && key != LogicalKeyboardKey.space) {
+            // Playing fullscreen: confirm shows the channel list
+            // (Jason), pause stays on the media play/pause key.
+            _openChannelList();
+          } else if (!isFullScreen) {
             _toggleFullScreen();
           } else {
             _togglePlayPause();
@@ -802,7 +972,15 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowLeft:
       case LogicalKeyboardKey.arrowRight:
-        if (!isFullScreen) return KeyEventResult.ignored;
+        if (!isFullScreen) {
+          // TV live preview: right opens the channel list, left
+          // falls through to the shell and returns to the sidebar.
+          if (_tvLive && key == LogicalKeyboardKey.arrowRight) {
+            if (!repeat) _openChannelList();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        }
         if (widget.isLive) {
           _cancelAndRestartTimer();
         } else {
@@ -814,6 +992,11 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowUp:
       case LogicalKeyboardKey.arrowDown:
+        if (_tvLive && widget.onChannelChange != null) {
+          // Preview and fullscreen alike: up/down zaps directly.
+          _changeChannel(key == LogicalKeyboardKey.arrowDown ? 1 : -1);
+          return KeyEventResult.handled;
+        }
         if (!isFullScreen) return KeyEventResult.ignored;
         if (widget.isLive &&
             widget.onChannelChange != null &&
@@ -925,9 +1108,14 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         child: PopScope(
           // Back closes the settings overlay layer first; only then does
           // it exit fullscreen / leave the page.
-          canPop: !_showSettings,
+          canPop: !_showSettings && !_showChannelList,
           onPopInvokedWithResult: (didPop, result) {
-            if (!didPop) _closeSettingsLayer();
+            if (didPop) return;
+            if (_showChannelList) {
+              _closeChannelList();
+            } else {
+              _closeSettingsLayer();
+            }
           },
           child: Focus(
             focusNode: _keyboardFocus,
@@ -1016,7 +1204,28 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
 
                       if (_showSettings && !_isLocked) _buildSettingsOverlay(),
 
-                      if (!_showSettings) ...[
+                      if (_showChannelList && widget.tvLiveConfig != null)
+                        TvLiveChannelOverlay(
+                          groups: _liveConfig!.groups,
+                          groupIndex: _listGroup,
+                          channelIndex: _listChannel,
+                          groupScroll: _groupScroll,
+                          channelScroll: _channelScroll,
+                        ),
+
+                      // TV live preview: picture + one hint strip,
+                      // no control bars over the programme.
+                      if (widget.tvLiveConfig != null &&
+                          _isTv &&
+                          _chewieController?.isFullScreen != true &&
+                          !_showChannelList &&
+                          !_showSettings)
+                        _buildLivePreviewHint(),
+
+                      if (!_showSettings &&
+                          !(widget.tvLiveConfig != null &&
+                              _isTv &&
+                              _chewieController?.isFullScreen != true)) ...[
                         // Hidden bars must not be reachable by the remote:
                         // ExcludeFocus keeps focus off invisible buttons and
                         // the progress slider while opacity is 0.
@@ -1097,6 +1306,63 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     );
   }
 
+  Widget _buildLivePreviewHint() {
+    final config = _liveConfig!;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: IgnorePointer(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 26, 20, 14),
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.bottomCenter,
+              end: Alignment.topCenter,
+              colors: [Colors.black87, Colors.transparent],
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      config.currentLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    if (config.currentProgramme != null)
+                      Text(
+                        config.currentProgramme!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const Text(
+                '上下换台 · 确定全屏 · 右键频道列表 · 菜单设置',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildLockButton() {
     return AnimatedOpacity(
       opacity: _displayToggles ? 1.0 : 0.0,
@@ -1134,7 +1400,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         child: Theme(
           data: ThemeData(brightness: Brightness.dark),
           child: Container(
-            width: 220,
+            width: widget.tvLiveConfig != null ? 300 : 220,
             color: Colors.black.withValues(alpha: 0.9),
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Column(
@@ -1170,6 +1436,14 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                             ? '画面比例'
                             : _showInfoSubMenu
                             ? '播放信息'
+                            : _liveSubMenu == 'source'
+                            ? '直播源'
+                            : _liveSubMenu == 'line'
+                            ? '线路'
+                            : _liveSubMenu == 'kernel'
+                            ? '播放器内核'
+                            : widget.tvLiveConfig != null
+                            ? '直播设置'
                             : '播放设置',
                         style: const TextStyle(
                           color: Colors.white,
@@ -1191,6 +1465,10 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                           video: _videoPlayerController!,
                           detailed: true,
                         )
+                      : _liveSubMenu != null && widget.tvLiveConfig != null
+                      ? _buildLiveSubMenuList()
+                      : widget.tvLiveConfig != null
+                      ? _buildLiveSettingsList()
                       : _buildMainSettingsList(),
                 ),
               ],
@@ -1198,6 +1476,167 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
           ),
         ),
       ),
+    );
+  }
+
+  /// TV live menu (menu key): source, line, guide, favourite,
+  /// aspect, mirror, kernel — everything live needs, remote-first.
+  Widget _buildLiveSettingsList() {
+    final config = _liveConfig!;
+    final display = widget.displaySettings;
+    var first = true;
+    Widget item({
+      required String title,
+      String? subtitle,
+      Widget? trailing,
+      VoidCallback? onTap,
+    }) {
+      final node = first ? _settingsEntryFocus : null;
+      first = false;
+      return _buildSettingItem(
+        title: title,
+        subtitle: subtitle,
+        trailing: trailing,
+        onTap: onTap,
+        focusNode: node,
+      );
+    }
+
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: [
+        if (config.sourceNames.isNotEmpty)
+          item(
+            title: '直播源',
+            subtitle:
+                config.sourceNames[config.sourceIndex.clamp(
+                  0,
+                  config.sourceNames.length - 1,
+                )],
+            trailing: const Icon(
+              LucideIcons.chevronRight,
+              color: Colors.white38,
+              size: 12,
+            ),
+            onTap: () => _openSubMenu(() => _liveSubMenu = 'source'),
+          ),
+        item(
+          title: '线路',
+          subtitle: config.lineCount > 1
+              ? '线路${config.lineIndex + 1} / 共${config.lineCount}条'
+              : '单线路',
+          trailing: config.lineCount > 1
+              ? const Icon(
+                  LucideIcons.chevronRight,
+                  color: Colors.white38,
+                  size: 12,
+                )
+              : null,
+          onTap: config.lineCount > 1
+              ? () => _openSubMenu(() => _liveSubMenu = 'line')
+              : null,
+        ),
+        if (config.onShowGuide != null)
+          item(
+            title: '节目单',
+            onTap: () {
+              _closeSettingsLayer();
+              config.onShowGuide!(context);
+            },
+          ),
+        if (config.onToggleFavorite != null)
+          item(
+            title: config.currentFavorite ? '取消收藏当前频道' : '收藏当前频道',
+            trailing: Icon(
+              config.currentFavorite ? Icons.favorite : Icons.favorite_border,
+              size: 16,
+              color: config.currentFavorite ? Colors.redAccent : Colors.white54,
+            ),
+            onTap: () {
+              config.onToggleFavorite!();
+              setState(() {});
+            },
+          ),
+        if (display != null) ...[
+          item(
+            title: '画面比例',
+            subtitle: display.aspectMode.label,
+            onTap: () => _openSubMenu(() => _showAspectSubMenu = true),
+          ),
+          item(
+            title: '画面反转',
+            subtitle: display.mirror ? '已反转' : '正常',
+            trailing: Transform.scale(
+              scale: 0.7,
+              child: ZenSwitch(
+                value: display.mirror,
+                onChanged: (value) => setState(() => display.setMirror(value)),
+              ),
+            ),
+            onTap: () => setState(() => display.setMirror(!display.mirror)),
+          ),
+        ],
+        if (config.kernelLabels.isNotEmpty)
+          item(
+            title: '播放器内核',
+            subtitle:
+                config.kernelLabels[config.kernelIndex.clamp(
+                  0,
+                  config.kernelLabels.length - 1,
+                )],
+            trailing: const Icon(
+              LucideIcons.chevronRight,
+              color: Colors.white38,
+              size: 12,
+            ),
+            onTap: () => _openSubMenu(() => _liveSubMenu = 'kernel'),
+          ),
+        item(
+          title: '播放信息',
+          onTap: () => setState(() => _showInfoSubMenu = true),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLiveSubMenuList() {
+    final config = _liveConfig!;
+    final (labels, selected, onSelected) = switch (_liveSubMenu) {
+      'source' => (
+        config.sourceNames,
+        config.sourceIndex,
+        config.onSourceSelected,
+      ),
+      'line' => (
+        [for (var i = 0; i < config.lineCount; i++) '线路${i + 1}'],
+        config.lineIndex,
+        config.onLineSelected,
+      ),
+      _ => (config.kernelLabels, config.kernelIndex, config.onKernelSelected),
+    };
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: [
+        for (final (index, label) in labels.indexed)
+          _buildSettingItem(
+            focusNode: index == 0 ? _submenuEntryFocus : null,
+            title: label,
+            trailing: index == selected
+                ? const Icon(
+                    Icons.check,
+                    size: 18,
+                    color: Colors.lightBlueAccent,
+                  )
+                : null,
+            onTap: () {
+              onSelected?.call(index);
+              setState(() => _liveSubMenu = null);
+              _afterFrame(() {
+                if (_showSettings) _settingsEntryFocus.requestFocus();
+              });
+            },
+          ),
+      ],
     );
   }
 
@@ -1604,26 +2043,32 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     return TvFocusBorder(
       borderRadius: 0,
       child: ListTile(
-      focusNode: focusNode,
-      // TV: blue outline only, no fill. Non-TV keeps the soft fill.
-      focusColor: _isTv ? Colors.transparent : Colors.white24,
-      title: Text(
-        title,
-        style: TextStyle(color: textColor ?? Colors.white, fontSize: 12),
-      ),
-      subtitle: subtitle != null
-          ? Text(
-              subtitle,
-              style: const TextStyle(color: Colors.white38, fontSize: 9),
-            )
-          : null,
-      trailing: trailing == null
-          ? null
-          : ExcludeFocus(excluding: onTap != null && _isTv, child: trailing),
-      onTap: onTap,
-      dense: true,
-      visualDensity: VisualDensity.compact,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        focusNode: focusNode,
+        // TV: blue outline only, no fill. Non-TV keeps the soft fill.
+        focusColor: _isTv ? Colors.transparent : Colors.white24,
+        title: Text(
+          title,
+          style: TextStyle(
+            color: textColor ?? Colors.white,
+            fontSize: widget.tvLiveConfig != null ? 16 : 12,
+          ),
+        ),
+        subtitle: subtitle != null
+            ? Text(
+                subtitle,
+                style: TextStyle(
+                  color: Colors.white54,
+                  fontSize: widget.tvLiveConfig != null ? 12 : 9,
+                ),
+              )
+            : null,
+        trailing: trailing == null
+            ? null
+            : ExcludeFocus(excluding: onTap != null && _isTv, child: trailing),
+        onTap: onTap,
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
       ),
     );
   }
@@ -2017,8 +2462,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
         if (_isLocked) return;
         _dragStartOffset = details.localPosition;
         _dragStartVolume = _useSystemVolume
-        ? (_tvVolume?.effectiveVolume ?? 1.0)
-        : (_videoPlayerController?.value.volume ?? 0.0);
+            ? (_tvVolume?.effectiveVolume ?? 1.0)
+            : (_videoPlayerController?.value.volume ?? 0.0);
         _dragStartBrightness =
             widget.enhancedSettings?.brightness ?? _brightness;
       },
