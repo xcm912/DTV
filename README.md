@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.76-blue" alt="Version 1.1.76">
+  <img src="https://img.shields.io/badge/version-1.1.77-blue" alt="Version 1.1.77">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -65,7 +65,7 @@ DTV 基于 [EchoTV](https://github.com/hoowhoami/EchoTV) 发展，延续其 Zen-
 | 继续观看 | 首页观看记录，断点续播；TV 遥控可达删除与清空 |
 | 收藏 | 左侧分类栏「直播」下方（手机底部导航同位置）新增「收藏」入口；采集详情、WebDAV 剧集文件夹、TVBox/猫爪/海阔/网页源、Emby、iDuanJu 均可点心形收藏，收藏页海报墙点开即播（WebDAV 整文件夹队列、Emby 整季队列、其他源全部剧集），长按/菜单取消收藏 |
 | FM 电台（手机/平板） | 手机首页顶部「FM」字标、平板/iPad 侧栏「收藏」下方入口；右上角 + 添加 JSON（name/logo/url）或 m3u 电台订阅，可切换/刷新/删除；图标+台名列表、分组、搜索，点播底部播放条（上一台/下一台），离开页面继续播放，与 WebDAV 音乐互斥；TV/Windows 无此入口 |
-| Bili音乐（Win/平板/iPad/手机） | Windows、平板、iPad 左侧分类「收藏」下方分栏，手机首页 FM 小 logo 旁 bili 小 logo 入口（TV 暂时无入口）；打开即内容首页：私人 FM、每日推荐大卡、QQ音乐/网易云/Bilibili 热歌榜三榜单、关键词搜索资源，免登录可浏览点播（QQ/网易云歌曲自动匹配 B站视频）；登录只为我的收藏夹，支持扫码与 App 登录（手机拉起哔哩哔哩本机确认），凭据只存本机、界面掩码；底部播放条点开展开播放页（大封面/歌词/控制），离开页面后台续播，与 FM/WebDAV 音乐互斥。只用账号有权访问的音频流，不绕大会员。形态与接口用法参考 AprDeci/bili-music（MIT，见开源鸣谢） |
+| Bili音乐（Win/平板/iPad/手机） | Windows、平板、iPad 左侧分类「收藏」下方分栏，手机首页 FM 小 logo 旁 bili 小 logo 入口（TV 暂时无入口）；打开即内容首页：私人 FM、每日推荐大卡、QQ音乐/网易云/Bilibili 热歌榜三榜单、关键词搜索资源，免登录可浏览点播（QQ/网易云歌曲自动匹配 B站视频）；登录只为我的收藏夹，支持扫码与 App 登录（手机拉起哔哩哔哩本机确认），凭据只存本机、界面掩码；底部播放条点开展开播放页（大封面/歌词高亮滚动/多P选集/收藏），歌曲行与播放页可收藏（登录到 B站收藏夹可新建，未登录本地收藏夹），离开页面后台续播，与 FM/WebDAV 音乐互斥；候选线路测速排序保流畅。只用账号有权访问的音频流，不绕大会员。形态与接口用法参考 AprDeci/bili-music（MIT，见开源鸣谢） |
 | 青少年模式 | 自定义关键字过滤，命中关键字的资源被过滤（设置 → 青少年模式） |
 
 ### 资源源（均需用户自行添加）
@@ -274,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.76**：Bili音乐播放修复——播放前先取 buvid（无 buvid 时 B站接口 -412）、风控自动刷新重试、音频走本地中转带 Referer（CDN 无 Referer 返回 403）、备用线路逐条切换、iOS 纯音频走 MPV 兼容内核；真实接口验证三首不同来源音频可拉取。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.77**：Bili音乐全面修复补全——候选线路并发测速排序（慢线沉底）、播放快速通道与详情缓存提速起播、切歌切P不断播、App 登录多候选跳转、多P选集（合集总时长/分P列表/自动下一P）、心形收藏（登录收藏到 B站收藏夹可新建，未登录本地收藏夹）、歌词字幕+LRCLIB 兜底高亮滚动；真实接口验证合集 100P 与各P音频可拉取。
 
 ---
 
