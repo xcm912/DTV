@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import '../models/site.dart';
 import '../services/ad_block_service.dart';
+import '../services/episode_label.dart';
 import '../services/hdr_format.dart';
 import '../services/ios_video_backend.dart';
 import '../services/playback_tuning.dart';
@@ -1322,9 +1323,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
-                              titles[index].trim().isEmpty
-                                  ? '第 ${index + 1} 集'
-                                  : titles[index],
+                              episodeLabel(titles[index], index),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
