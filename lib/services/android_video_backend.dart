@@ -117,7 +117,10 @@ class AndroidVideoBackend extends VideoPlayerPlatform {
     final id = _nextMpvId--;
     _mpvIds[id] = player;
     final mpv = mpvPlayer(id)?.platform;
-    if (mpv is NativePlayer) {
+    if (mpv is NativePlayer &&
+        isBiliAudioRelayUrl(Uri.tryParse(uri?.queryParameters['url'] ?? ''))) {
+      await applyMpvAudioProperties(mpv.setProperty);
+    } else if (mpv is NativePlayer) {
       await applyMpvPlaybackProperties(
         mpv.setProperty,
         // Live streams wrapped by the TV live page carry live=1;
