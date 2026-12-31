@@ -6,6 +6,7 @@ import '../models/live.dart';
 import '../widgets/zen_ui.dart';
 import '../widgets/edit_dialog.dart';
 import '../widgets/qr_input_panel.dart';
+import '../services/live_service.dart';
 import '../services/qr_input_service.dart';
 
 class LiveManagePage extends ConsumerStatefulWidget {
@@ -39,6 +40,7 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
     String? checkUrl(String? input, {bool required = false}) {
       final value = input?.trim() ?? '';
       if (value.isEmpty) return required ? '请输入链接' : null;
+      if (isBuiltinLiveUrl(value)) return null;
       final uri = Uri.tryParse(value);
       return uri != null &&
               (uri.scheme == 'http' || uri.scheme == 'https') &&
@@ -101,7 +103,11 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
                   title: '扫码添加直播源',
                   fields: const [
                     QrFormField(key: 'name', label: '源名称'),
-                    QrFormField(key: 'url', label: '直播链接（M3U / TXT）', required: true),
+                    QrFormField(
+                      key: 'url',
+                      label: '直播链接（M3U / TXT）',
+                      required: true,
+                    ),
                     QrFormField(key: 'ua', label: 'User-Agent（可选）'),
                     QrFormField(key: 'referer', label: 'Referer（可选）'),
                     QrFormField(key: 'epg', label: 'EPG 地址（可选）'),
@@ -112,18 +118,32 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
                     ua = values['ua'] ?? ua;
                     referer = values['referer'] ?? referer;
                     epg = values['epg'] ?? epg;
-                    if (checkUrl(url, required: true) == null && checkUrl(epg) == null) {
-                      Navigator.pop(context, LiveSource(
-                        key: source?.key ?? DateTime.now().millisecondsSinceEpoch.toString(),
-                        name: name.trim().isEmpty ? '新直播源' : name.trim(),
-                        url: url.trim(),
-                        ua: ua.trim().isEmpty ? null : ua.trim(),
-                        referer: referer.trim().isEmpty ? null : referer.trim(),
-                        epg: epg.trim().isEmpty ? null : epg.trim(),
-                        from: source?.from ?? 'custom',
-                        disabled: source?.disabled ?? false,
-                        subscriptionId: source?.subscriptionId,
-                      ));
+                    if (checkUrl(url, required: true) == null &&
+                        checkUrl(epg) == null) {
+                      Navigator.pop(
+                        context,
+                        LiveSource(
+                          key:
+                              source?.key ??
+                              DateTime.now().millisecondsSinceEpoch.toString(),
+                          name: name.trim().isEmpty ? '新直播源' : name.trim(),
+                          url: isBuiltinLiveUrl(url)
+                              ? builtinLiveUrl
+                              : url.trim(),
+                          ua: ua.trim().isEmpty ? null : ua.trim(),
+                          referer: referer.trim().isEmpty
+                              ? null
+                              : referer.trim(),
+                          epg: epg.trim().isNotEmpty
+                              ? epg.trim()
+                              : isBuiltinLiveUrl(url)
+                              ? builtinLiveEpg
+                              : null,
+                          from: source?.from ?? 'custom',
+                          disabled: source?.disabled ?? false,
+                          subscriptionId: source?.subscriptionId,
+                        ),
+                      );
                     }
                   },
                 ),
@@ -183,10 +203,14 @@ class _LiveManagePageState extends ConsumerState<LiveManagePage> {
                         source?.key ??
                         DateTime.now().millisecondsSinceEpoch.toString(),
                     name: name.trim().isEmpty ? '新直播源' : name.trim(),
-                    url: url.trim(),
+                    url: isBuiltinLiveUrl(url) ? builtinLiveUrl : url.trim(),
                     ua: ua.trim().isEmpty ? null : ua.trim(),
                     referer: referer.trim().isEmpty ? null : referer.trim(),
-                    epg: epg.trim().isEmpty ? null : epg.trim(),
+                    epg: epg.trim().isNotEmpty
+                        ? epg.trim()
+                        : isBuiltinLiveUrl(url)
+                        ? builtinLiveEpg
+                        : null,
                     from: source?.from ?? 'custom',
                     disabled: source?.disabled ?? false,
                     subscriptionId: source?.subscriptionId,

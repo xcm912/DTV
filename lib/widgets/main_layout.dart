@@ -12,6 +12,7 @@ import '../services/media_server_service.dart';
 import 'remote_action.dart';
 import 'dtv_brandmark.dart';
 import 'fm_audio_player.dart';
+import '../pages/live.dart';
 
 class MainLayout extends ConsumerStatefulWidget {
   final Widget child;
@@ -101,15 +102,16 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     }
     // Sort by visual position: enhanced-source entries join the map
     // only once sources exist, so insertion order is not screen order.
-    final items = _navItems.values
-        .where(
-          (item) =>
-              item.context != null &&
-              item.canRequestFocus &&
-              item.context!.findRenderObject()?.attached == true,
-        )
-        .toList()
-      ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
+    final items =
+        _navItems.values
+            .where(
+              (item) =>
+                  item.context != null &&
+                  item.canRequestFocus &&
+                  item.context!.findRenderObject()?.attached == true,
+            )
+            .toList()
+          ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
     final index = items.indexWhere((item) => item.hasFocus);
     final target = index + (key == LogicalKeyboardKey.arrowDown ? 1 : -1);
     if (index < 0) {
@@ -118,6 +120,23 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       FocusTraversalPolicy.defaultTraversalRequestFocusCallback(items[target]);
     }
     return KeyEventResult.handled;
+  }
+
+  /// TV live is immersive (Jason 1.1.69): tapping 直播 pushes the
+  /// live picture on the root navigator, no sidebar categories;
+  /// back returns here and focus lands back on the 直播 item.
+  Future<void> _openTvLive() async {
+    await Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push(MaterialPageRoute<void>(builder: (_) => const LivePage()));
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final node = _navItems['/live'];
+      if (mounted && node?.context != null && node!.canRequestFocus) {
+        node.requestFocus();
+      }
+    });
   }
 
   bool _enterSidebar() {
@@ -346,78 +365,197 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
 
         return TvFocusTraversalGroup(
           child: PopScope(
-          // Layered back (tab -> home -> double-press exit) is TV remote
-          // behaviour. Windows/iOS/phone keep the platform default pop.
-          canPop: !isTv,
-          onPopInvokedWithResult: (didPop, result) {
-            if (!didPop && isTv) _handleShellBack();
-          },
-          child: Scaffold(
-          backgroundColor: theme.scaffoldBackgroundColor,
-          body: Row(
-            children: [
-              if (isPC)
-                FocusScope(
-                  key: const ValueKey('pc_sidebar'),
-                  node: _sidebar,
-                  onKeyEvent: _navigateSidebar,
-                  child: Container(
-                    width: isTv && constraints.maxWidth < 800 ? 165 : 220,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.surface,
-                      border: Border(
-                        right: BorderSide(
-                          color: theme.dividerColor,
-                          width: 0.5,
+            // Layered back (tab -> home -> double-press exit) is TV remote
+            // behaviour. Windows/iOS/phone keep the platform default pop.
+            canPop: !isTv,
+            onPopInvokedWithResult: (didPop, result) {
+              if (!didPop && isTv) _handleShellBack();
+            },
+            child: Scaffold(
+              backgroundColor: theme.scaffoldBackgroundColor,
+              body: Row(
+                children: [
+                  if (isPC)
+                    FocusScope(
+                      key: const ValueKey('pc_sidebar'),
+                      node: _sidebar,
+                      onKeyEvent: _navigateSidebar,
+                      child: Container(
+                        width: isTv && constraints.maxWidth < 800 ? 165 : 220,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface,
+                          border: Border(
+                            right: BorderSide(
+                              color: theme.dividerColor,
+                              width: 0.5,
+                            ),
+                          ),
+                        ),
+                        child: SafeArea(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (!isTv || constraints.maxHeight >= 530)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    24,
+                                    24,
+                                    20,
+                                    22,
+                                  ),
+                                  child: DtvBrandmark(
+                                    height: isTv && constraints.maxWidth < 800
+                                        ? 30
+                                        : 36,
+                                  ),
+                                ),
+
+                              Expanded(
+                                child: ScrollConfiguration(
+                                  behavior: ScrollConfiguration.of(
+                                    context,
+                                  ).copyWith(scrollbars: false), // 隐藏滚动条
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                    ),
+                                    physics:
+                                        const BouncingScrollPhysics(), // 恢复滚动并增加弹性
+                                    child: Column(
+                                      children: pcNavItems.map((item) {
+                                        final isActive =
+                                            currentPath == item['path'];
+                                        return Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 4,
+                                          ),
+                                          child: _SidebarItem(
+                                            icon: item['icon'] as IconData,
+                                            label: item['label'] as String,
+                                            isActive: isActive,
+                                            focusNode: _navItem(
+                                              item['path'] as String,
+                                            ),
+                                            autofocus: isActive,
+                                            onTap: () =>
+                                                isTv && item['path'] == '/live'
+                                                ? _openTvLive()
+                                                : context.go(
+                                                    item['path'] as String,
+                                                  ),
+                                          ),
+                                        );
+                                      }).toList(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                              // 底部设置区域
+                              Padding(
+                                padding: const EdgeInsets.all(16.0),
+                                child: _SidebarItem(
+                                  icon: LucideIcons.settings,
+                                  label: '系统设置',
+                                  isActive: currentPath == '/settings',
+                                  focusNode: _navItem('/settings'),
+                                  autofocus: currentPath == '/settings',
+                                  onTap: () => context.go('/settings'),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                    child: SafeArea(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (!isTv || constraints.maxHeight >= 530)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                24,
-                                24,
-                                20,
-                                22,
-                              ),
-                              child: DtvBrandmark(
-                                height: isTv && constraints.maxWidth < 800
-                                    ? 30
-                                    : 36,
+
+                  Expanded(
+                    key: const ValueKey('main_content_area'),
+                    child: FocusScope(
+                      node: _content,
+                      onKeyEvent: isPC ? _focusSidebar : null,
+                      onFocusChange: isPC ? _restoreSidebarFocus : null,
+                      child: widget.child,
+                    ),
+                  ),
+                ],
+              ),
+
+              bottomNavigationBar:
+                  (!isTv &&
+                      (theme.platform == TargetPlatform.iOS ||
+                          theme.platform == TargetPlatform.android))
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const FmAudioPlayerBar(),
+                        if (!isPC)
+                          Container(
+                            key: const ValueKey('mobile_bottom_nav'),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.surface,
+                              border: Border(
+                                top: BorderSide(
+                                  color: theme.dividerColor,
+                                  width: 0.5,
+                                ),
                               ),
                             ),
-
-                          Expanded(
-                            child: ScrollConfiguration(
-                              behavior: ScrollConfiguration.of(
-                                context,
-                              ).copyWith(scrollbars: false), // 隐藏滚动条
-                              child: SingleChildScrollView(
+                            child: SafeArea(
+                              child: Padding(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
+                                  vertical: 8,
+                                  horizontal: 12,
                                 ),
-                                physics:
-                                    const BouncingScrollPhysics(), // 恢复滚动并增加弹性
-                                child: Column(
-                                  children: pcNavItems.map((item) {
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceAround,
+                                  children: coreNavItems.map((item) {
                                     final isActive =
                                         currentPath == item['path'];
-                                    return Padding(
-                                      padding: const EdgeInsets.only(bottom: 4),
-                                      child: _SidebarItem(
-                                        icon: item['icon'] as IconData,
-                                        label: item['label'] as String,
-                                        isActive: isActive,
-                                        focusNode: _navItem(
-                                          item['path'] as String,
+                                    void activate() =>
+                                        context.go(item['path'] as String);
+                                    return RemoteAction(
+                                      onActivate: activate,
+                                      autofocus:
+                                          isActive &&
+                                          theme.platform ==
+                                              TargetPlatform.android,
+                                      child: GestureDetector(
+                                        onTap: activate,
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              item['icon'] as IconData,
+                                              size: 22,
+                                              color: isActive
+                                                  ? theme.colorScheme.primary
+                                                  : theme.colorScheme.secondary
+                                                        .withValues(alpha: 0.5),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              item['label'] as String,
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: isActive
+                                                    ? FontWeight.bold
+                                                    : FontWeight.normal,
+                                                color: isActive
+                                                    ? theme.colorScheme.primary
+                                                    : theme
+                                                          .colorScheme
+                                                          .secondary
+                                                          .withValues(
+                                                            alpha: 0.5,
+                                                          ),
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        autofocus: isActive,
-                                        onTap: () =>
-                                            context.go(item['path'] as String),
                                       ),
                                     );
                                   }).toList(),
@@ -425,112 +563,10 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                               ),
                             ),
                           ),
-
-                          // 底部设置区域
-                          Padding(
-                            padding: const EdgeInsets.all(16.0),
-                            child: _SidebarItem(
-                              icon: LucideIcons.settings,
-                              label: '系统设置',
-                              isActive: currentPath == '/settings',
-                              focusNode: _navItem('/settings'),
-                              autofocus: currentPath == '/settings',
-                              onTap: () => context.go('/settings'),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-
-              Expanded(
-                key: const ValueKey('main_content_area'),
-                child: FocusScope(
-                  node: _content,
-                  onKeyEvent: isPC ? _focusSidebar : null,
-                  onFocusChange: isPC ? _restoreSidebarFocus : null,
-                  child: widget.child,
-                ),
-              ),
-            ],
-          ),
-
-          bottomNavigationBar:
-              (!isTv &&
-                  (theme.platform == TargetPlatform.iOS ||
-                      theme.platform == TargetPlatform.android))
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const FmAudioPlayerBar(),
-                    if (!isPC)
-                      Container(
-                  key: const ValueKey('mobile_bottom_nav'),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    border: Border(
-                      top: BorderSide(color: theme.dividerColor, width: 0.5),
-                    ),
-                  ),
-                  child: SafeArea(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 8,
-                        horizontal: 12,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: coreNavItems.map((item) {
-                          final isActive = currentPath == item['path'];
-                          void activate() => context.go(item['path'] as String);
-                          return RemoteAction(
-                            onActivate: activate,
-                            autofocus:
-                                isActive &&
-                                theme.platform == TargetPlatform.android,
-                            child: GestureDetector(
-                              onTap: activate,
-                              behavior: HitTestBehavior.opaque,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    item['icon'] as IconData,
-                                    size: 22,
-                                    color: isActive
-                                        ? theme.colorScheme.primary
-                                        : theme.colorScheme.secondary
-                                              .withValues(alpha: 0.5),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    item['label'] as String,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: isActive
-                                          ? FontWeight.bold
-                                          : FontWeight.normal,
-                                      color: isActive
-                                          ? theme.colorScheme.primary
-                                          : theme.colorScheme.secondary
-                                                .withValues(alpha: 0.5),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ),
-                      ),
-                  ],
-                )
-              : null,
-          ),
+                      ],
+                    )
+                  : null,
+            ),
           ),
         );
       },
