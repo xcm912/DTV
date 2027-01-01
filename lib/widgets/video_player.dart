@@ -984,7 +984,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     final controller = ResilientVideoController.networkUrl(
       uri,
       httpHeaders: headers,
-      formatHint: useHlsHint ? VideoFormat.hls : null,
+      formatHint: useHlsHint
+          ? VideoFormat.hls
+          : uri.path.toLowerCase().endsWith('.mpd')
+          ? VideoFormat.dash
+          : null,
       videoPlayerOptions: widget.enhancedSettings == null
           ? null
           : VideoPlayerOptions(allowBackgroundPlayback: true),
@@ -1239,10 +1243,21 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   /// play button / media key), so fullscreen no longer requires
   /// remote focus to be inside the player. Returns false while the
   /// player is still initializing (no Chewie controller yet).
+  /// Whether the fullscreen route itself is on screen (the Chewie
+  /// flag alone can be set before its host widget mounted, in
+  /// which case no route was ever pushed).
+  bool get isFullscreenRouteActive => _fullScreenRoute != null;
+
   bool enterFullscreen() {
     final chewie = _chewieController;
     if (_isDisposed || _leavingPage || chewie == null) return false;
-    if (chewie.isFullScreen) return true;
+    if (chewie.isFullScreen) {
+      if (_fullScreenRoute != null) return true;
+      // Flag set while the Chewie host was not mounted yet: the
+      // listener that pushes the route never fired. Reset so the
+      // enter below notifies again now that it may be mounted.
+      chewie.exitFullScreen();
+    }
     final video = _videoController;
     if (video != null && video.value.isInitialized && !video.value.isPlaying) {
       unawaited(video.play().catchError((Object _) {}));
