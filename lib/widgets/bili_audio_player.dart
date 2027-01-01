@@ -98,36 +98,47 @@ class BiliAudioPlayerController extends ChangeNotifier {
       _tracks = List.of(_tracks)..[index] = resolved.detail.track;
       notifyListeners();
       Object? lastError;
-      // Relay-first on EVERY platform (root cause 1.1.78):
-      // the CDN 567s Range-less requests and ExoPlayer's
-      // first progressive request has no Range, so the old
-      // direct-first attempt fed it an HTML error page —
-      // 点击无反应 on phone, stall on iPad. The relay always
-      // sends Range + Referer/Cookie and fails dead lines
-      // fast. Attempts are capped (best lines only, 8s each)
-      // so a failure surfaces in seconds, never minutes of
-      // silent retries.
-      var attemptsLeft = 4;
+      // Upstream bili-music alignment (1.1.79): media_kit/MPV
+      // DIRECT to the CDN with UA/Referer/Cookie headers, mpv
+      // defaults — exactly what upstream does on every
+      // platform, and it plays smoothly on Jason's network.
+      // DTV 1.1.78 instead routed every platform through the
+      // loopback relay (Android on ExoPlayer, iPad/Win on MPV
+      // with custom cache properties) and speed-probed lines;
+      // result: 播几秒就停 on phone and iPad. The relay stays
+      // only as the fallback attempt per line (it guarantees
+      // Range+headers for ExoPlayer, whose first progressive
+      // request has no Range and gets the CDN's 567 page).
+      var attemptsLeft = 6;
       for (final upstream in resolved.urls.take(3)) {
         if (generation != _generation || attemptsLeft <= 0) return;
         final relay = await BiliAudioRelay.open(upstream, resolved.headers);
         final attempts = <({Uri url, Map<String, String>? headers})>[];
         if (defaultTargetPlatform == TargetPlatform.iOS) {
-          attempts.add((
-            url: IosVideoBackend.isInstalled
-                ? IosVideoBackend.compatibilityUrl(relay)
-                : relay,
-            headers: null,
-          ));
-        } else {
-          attempts.add((url: relay, headers: null));
-          if (defaultTargetPlatform == TargetPlatform.android &&
-              AndroidVideoBackend.isInstalled) {
+          if (IosVideoBackend.isInstalled) {
             attempts.add((
-              url: AndroidVideoBackend.mpvUrl(relay),
+              url: IosVideoBackend.compatibilityUrl(upstream),
+              headers: resolved.headers,
+            ));
+            attempts.add((
+              url: IosVideoBackend.compatibilityUrl(relay),
               headers: null,
             ));
+          } else {
+            attempts.add((url: relay, headers: null));
           }
+        } else if (defaultTargetPlatform == TargetPlatform.android) {
+          if (AndroidVideoBackend.isInstalled) {
+            attempts.add((
+              url: AndroidVideoBackend.mpvUrl(upstream),
+              headers: resolved.headers,
+            ));
+          }
+          attempts.add((url: relay, headers: null));
+        } else {
+          // Windows/desktop: media_kit MPV direct, relay fallback.
+          attempts.add((url: upstream, headers: resolved.headers));
+          attempts.add((url: relay, headers: null));
         }
         for (final attempt in attempts) {
           if (generation != _generation || attemptsLeft-- <= 0) return;
@@ -248,7 +259,7 @@ class BiliAudioPlayerController extends ChangeNotifier {
     }
     // Auto-next at track end (queue wraps when loop is on).
     if (!_endedHandled &&
-        value.duration > Duration.zero &&
+        value.duration > const Duration(seconds: 10) &&
         value.position >= value.duration - const Duration(milliseconds: 400) &&
         !value.isPlaying &&
         !_loading) {
