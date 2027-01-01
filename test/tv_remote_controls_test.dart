@@ -255,6 +255,44 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
+    testWidgets('player settings offer kernel switch, remote reachable', (
+      tester,
+    ) async {
+      await showFullscreenPlayer(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+      expect(find.text('播放设置'), findsOneWidget);
+      expect(find.text('切换播放器'), findsOneWidget);
+      // Down the settings list to 切换播放器 (after 画面比例 /
+      // 播放信息 / 显示信息栏), open its submenu by remote.
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(find.text('ExoPlayer'), findsWidgets);
+      expect(find.text('MPV'), findsOneWidget);
+      // Back returns to the main settings layer, not fullscreen exit.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('播放设置'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('ordinary video settings also offer kernel switch', (
+      tester,
+    ) async {
+      // Jason: every video playback scene gets 切换播放器 in the
+      // player settings, not only WebDAV.
+      await showFullscreenPlayer(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+      expect(find.text('播放设置'), findsOneWidget);
+      expect(find.text('切换播放器'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('fullscreen live up/down and channel keys change channel', (
       tester,
     ) async {
