@@ -27,7 +27,7 @@ DTV_EXPORT char *dtv_hiker_eval(const char *source, size_t length) {
     if (!source || length > 64 * 1024 * 1024) return NULL;
     JSRuntime *runtime = JS_NewRuntime();
     if (!runtime) return NULL;
-    uint64_t deadline = monotonic_ms() + (length > 1024 * 1024 ? 3000 : 900);
+    uint64_t deadline = monotonic_ms() + (length > 256 * 1024 ? 3000 : 1500);
     JS_SetMemoryLimit(runtime, (length > 4 * 1024 * 1024 ? 256 : 64) * 1024 * 1024);
     JS_SetMaxStackSize(runtime, 384 * 1024);
     JS_SetCanBlock(runtime, false);
