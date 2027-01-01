@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.80-blue" alt="Version 1.1.80">
+  <img src="https://img.shields.io/badge/version-1.1.81-blue" alt="Version 1.1.81">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -274,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.80**：Bili音乐点播无声与未登录不能播修复——起播验证位置真推进才算成功（无声自动暂停/播放踢一脚再换线，加载中不假装播放中），buvid/session/WBI 并发共享且失败可重试，未登录链路真实验证可播；采集路径冻结未动；TV 进入 WebDAV 后遥控右键可到扫码搜索。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.81**：闪退紧急修复——海阔原生评估串行化、原生库常驻不卸载（详情聚合搜索并发跑海阔源曾闪退），采集起播提速（自动选源窗口 1.2s→600ms、测速并发 4→2）。
 
 ---
 
