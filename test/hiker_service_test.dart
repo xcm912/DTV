@@ -36,6 +36,30 @@ bool _hasNode() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('native evaluations serialise and survive failures (1.1.81 crash)', () async {
+    // Detail aggregated search fires every mini-program at once;
+    // concurrent native evaluations crashed the app on TV boxes.
+    var running = 0;
+    var peak = 0;
+    Future<String> task(String name, {bool fail = false}) async {
+      running++;
+      peak = running > peak ? running : peak;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      running--;
+      if (fail) throw const FormatException('boom');
+      return name;
+    }
+
+    final results = await Future.wait([
+      HikerRuntime.serializeNative(() => task('a')),
+      HikerRuntime.serializeNative(() => task('b', fail: true))
+          .then((_) => 'no-throw', onError: (Object _) => 'caught'),
+      HikerRuntime.serializeNative(() => task('c')),
+    ]);
+    expect(results, ['a', 'caught', 'c']);
+    expect(peak, 1);
+  });
+
   test('Java Base64 and gzip roundtrip UTF-8 bytes for drama rules', () async {
     final result = await HikerRuntime(evaluate: _evaluate).run(rule: const {},state:const {},
       url:'hiker://empty',action:'lazy',code: '''

@@ -29,7 +29,10 @@ DTV_EXPORT char *dtv_hiker_eval(const char *source, size_t length) {
     if (!runtime) return NULL;
     uint64_t deadline = monotonic_ms() + (length > 256 * 1024 ? 3000 : 1500);
     JS_SetMemoryLimit(runtime, (length > 4 * 1024 * 1024 ? 256 : 64) * 1024 * 1024);
-    JS_SetMaxStackSize(runtime, 384 * 1024);
+    /* Keep well under the small thread stacks on TV boxes:
+       exceeding the native stack segfaults instead of throwing
+       a catchable JS stack-overflow. */
+    JS_SetMaxStackSize(runtime, 192 * 1024);
     JS_SetCanBlock(runtime, false);
     JS_SetInterruptHandler(runtime, expired, &deadline);
     JSContext *context = JS_NewContext(runtime);

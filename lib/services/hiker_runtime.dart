@@ -285,9 +285,26 @@ class HikerRuntime {
   static Future<String> _loadWebRunner() =>
       _webRunner ??= rootBundle.loadString('assets/hiker_evaluator.html');
 
+  /// Native QuickJS evaluations run one at a time. Detail-page
+  /// aggregated search fires every enabled mini-program at once;
+  /// concurrent native evaluations (each dlclosing the shared
+  /// library while another thread still executed inside it)
+  /// segfaulted the whole app on TV boxes — entering a title
+  /// from home and opening a mini-program both crashed (Jason
+  /// 1.1.80). Serialising also caps native memory on low-RAM
+  /// boxes. The queue survives individual failures.
+  static Future<String> serializeNative(Future<String> Function() task) {
+    final evaluation = _nativeQueue.then((_) => task());
+    _nativeQueue = evaluation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return evaluation;
+  }
+
   static Future<String> evaluateQuickJs(String source) => Platform.isWindows
       ? _runWorker(source)
-      : Isolate.run(() => _runNative(source));
+      : serializeNative(() => Isolate.run(() => _runNative(source)));
 
   static Future<String> _evaluateNative(String source) async {
     // Module rules (pages) used to be forced into a detached
@@ -300,17 +317,14 @@ class HikerRuntime {
     if (Platform.isWindows) return _windows(source);
     if (Platform.isAndroid) {
       try {
-        return await Isolate.run(() => _runNative(source));
+        return await serializeNative(
+          () => Isolate.run(() => _runNative(source)),
+        );
       } catch (_) {
         return _runAndroidWebView(source);
       }
     }
-    final evaluation = _nativeQueue.then((_) => _runIos(source));
-    _nativeQueue = evaluation.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    return evaluation;
+    return serializeNative(() => _runIos(source));
   }
 
   static Future<String> _runAndroidWebView(String source) async {
@@ -528,7 +542,10 @@ class HikerRuntime {
       }
     } finally {
       malloc.free(input);
-      if (Platform.isAndroid) library.close();
+      // Never dlclose: another isolate may still be executing
+      // inside this library, and unloading it under a running
+      // thread segfaults the process (Jason 1.1.80 闪退). The
+      // library stays resident for the app's lifetime.
     }
   }
 }
