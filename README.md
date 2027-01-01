@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.83-blue" alt="Version 1.1.83">
+  <img src="https://img.shields.io/badge/version-1.1.84-blue" alt="Version 1.1.84">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -274,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.83**：TV 三处回归修复——139 转码 HLS 先 probe 再命名 playlist.m3u8（此前顺序错误致 ExoPlayer 拒绝播放列表）、海阔隔离进程评估线程 8MB 栈+进程死亡自动重试一次、TV 侧栏按声明顺序导航。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.84**：TV WebDAV 网盘掉帧卡顿修复——安卓 MPV 卸掉 deband/sigmoid/抖动等 VO 额外遍、预读上限 20 秒、中转分段并发 12→6（电视盒 CPU 不再与渲染抢），播放信息统计口径修正（0.0Mbps/启动丢帧外推）；OK影视三种播放器调研结论见 CHANGELOG。
 
 ---
 

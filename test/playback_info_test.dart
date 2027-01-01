@@ -115,6 +115,20 @@ void main() {
     final t0 = DateTime(2026, 12, 30);
     expect(dropRatePerMinute([(t0, 0), (t0.add(const Duration(seconds: 30)), 30),
         (t0.add(const Duration(seconds: 60)), 60)]), closeTo(60, 0.01));
+    // 10 s startup burst must not extrapolate to 458/min
+    // (Jason 1.1.84 screenshot at 00:10).
+    expect(dropRatePerMinute([(t0, 0), (t0.add(const Duration(seconds: 5)), 40),
+        (t0.add(const Duration(seconds: 10)), 76)]), isNull);
+    // Near-zero packet bitrate estimator hides instead of
+    // printing 0.0Mbps beside a healthy cushion.
+    const warming = PlaybackInfo({
+      'hwdec-current': 'mediacodec-copy', 'video-format': 'h264',
+      'height': '1596', 'container-fps': '24',
+      'packet-video-bitrate': '1200',
+      'demuxer-cache-duration': '36',
+    });
+    expect(warming.summary, contains('缓冲36s'));
+    expect(warming.summary, isNot(contains('0.0Mbps')));
   });
 
   test('software fallback and unavailable metadata never claim hardware or zero bitrate', () async {

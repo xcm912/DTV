@@ -55,7 +55,12 @@ class PlaybackInfo {
       // the detail row still says it).
       if (hdr.isHdr) hdr.tag,
       if (fps != null && fps > 0) '${fps.toStringAsFixed(fps % 1 < .005 ? 0 : 2)}FPS',
-      if (bitrate != null && bitrate > 0) '${(bitrate / 1000000).toStringAsFixed(1)}Mbps',
+      // packet-video-bitrate reads ~0 for the first seconds;
+      // printing 0.0Mbps next to a 36 s cushion reads as
+      // supply failure when it is just an unfilled estimator
+      // (Jason 1.1.84 screenshot).
+      if (bitrate != null && bitrate >= 100000)
+        '${(bitrate / 1000000).toStringAsFixed(1)}Mbps',
       // Buffer cushion is the fastest tell for 4K stutter:
       // near zero = supply starved, healthy + drops = decode.
       if (_number('demuxer-cache-duration') case final double cache
@@ -338,7 +343,11 @@ double? dropRatePerMinute(List<(DateTime, double)> samples) {
   final first = samples.first;
   final last = samples.last;
   final seconds = last.$1.difference(first.$1).inMilliseconds / 1000;
-  if (seconds < 10) return null;
+  // 20 s minimum: a 10 s window extrapolates startup/seek
+  // drop bursts to hundreds per minute (Jason 1.1.84:
+  // 00:10 显示丢帧458/分钟), convicting a stream that may
+  // already have settled. Cumulative total still shows.
+  if (seconds < 20) return null;
   final rate = (last.$2 - first.$2) / seconds * 60;
   return rate < 0 ? null : rate;
 }

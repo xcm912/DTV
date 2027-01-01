@@ -182,10 +182,25 @@ Map<String, String> mpvPlaybackProperties({
       'correct-downscaling': 'no',
       'linear-downscaling': 'no',
     } else ...{
-      // iOS: efficient scalers, battery over marginal sharpness.
+      // iOS/Android: efficient scalers, battery over marginal
+      // sharpness. Android TV boxes render MPV through the
+      // Flutter texture at source size (setSize is a no-op
+      // there) with mediacodec copy-back, unlike OK影视/FongMi
+      // whose Exo/IJK/MPV cores draw to a native SurfaceView
+      // overlay — so every extra VO pass (deband, sigmoid,
+      // correct/linear downscaling, dither) is frame budget
+      // the box does not have (Jason 1.1.84: 缓冲36s 仍丢帧
+      // 458/分钟, 1596P). Windows already shed these (1.1.61);
+      // Android/iOS now match.
       'scale': 'bilinear',
       'cscale': 'bilinear',
       'dscale': 'bilinear',
+      'deband': 'no',
+      'correct-downscaling': 'no',
+      'sigmoid-upscaling': 'no',
+      'linear-downscaling': 'no',
+      'dither-depth': 'no',
+      'temporal-dither': 'no',
     },
     if (!isLive) ...{
       // Forward/back packet cache: the main defence against network-source
@@ -205,8 +220,23 @@ Map<String, String> mpvPlaybackProperties({
           : cacheUhd
           ? '3'
           : '1',
-      'cache-secs': cacheUhd ? '120' : '60',
-      'demuxer-readahead-secs': cacheUhd ? '60' : '30',
+      // Android TV: cap readahead at 20 s. A 60 s readahead
+      // keeps the Dart relay (12-way segment downloads +
+      // cache copies) churning against the same weak CPU/GPU
+      // that must composite every frame, so the cushion was
+      // full (36 s) while VO frames dropped (Jason 1.1.84).
+      // 45 s cache / 20 s readahead still rides out drive
+      // hiccups; Windows/iOS keep the deep cushion.
+      'cache-secs': platform == MpvPlatform.android
+          ? '45'
+          : cacheUhd
+          ? '120'
+          : '60',
+      'demuxer-readahead-secs': platform == MpvPlatform.android
+          ? '20'
+          : cacheUhd
+          ? '60'
+          : '30',
       // A deeper audio queue rides out network jitter without
       // the audio/video drift a starved 0.2s default produces.
       'audio-buffer': '0.5',
