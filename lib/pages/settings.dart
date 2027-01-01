@@ -200,11 +200,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     onTap: _showCrashLog,
                   ),
                   _buildNavigationItem(
-                    icon: LucideIcons.heartHandshake,
-                    title: '开源鸣谢',
-                    onTap: _showAcknowledgements,
-                  ),
-                  _buildNavigationItem(
                     icon: LucideIcons.info,
                     title: '关于 DTV',
                     trailing: Row(
@@ -875,29 +870,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           constraints: const BoxConstraints(maxHeight: 420),
           child: SingleChildScrollView(
             child: SelectableText(text, style: const TextStyle(fontSize: 11)),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showAcknowledgements() {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('开源鸣谢'),
-        content: const SingleChildScrollView(
-          child: Text(
-            'Bili音乐的页面形态与 Bilibili 公开 Web 接口用法参考了开源项目 '
-            'AprDeci/bili-music（MIT License，Copyright (c) 2026 AprDec）。'
-            'DTV 未使用其品牌素材。\n\n'
-            'MIT License 全文见 https://github.com/AprDeci/bili-music',
           ),
         ),
         actions: [
