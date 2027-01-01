@@ -1969,4 +1969,22 @@ void main() {
     expect(naturalCompare('a02', 'a2'), 0);
     expect(naturalCompare('Movie 2024', 'Movie 99'), greaterThan(0));
   });
+  test('openContent hosts an in-memory DASH manifest for the player', () async {
+    const mpd = '<?xml version="1.0"?><MPD><Period/></MPD>';
+    final url = await MediaServerProxy.openContent(
+      utf8.encode(mpd),
+      name: 'manifest.mpd',
+      contentType: 'application/dash+xml',
+    );
+    expect(url.path, endsWith('/manifest.mpd'));
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    final response = await (await client.getUrl(url)).close();
+    expect(response.statusCode, 200);
+    expect(response.headers.contentType?.mimeType, 'application/dash+xml');
+    expect(await response.transform(utf8.decoder).join(), mpd);
+    final head = await (await client.headUrl(url)).close();
+    await head.drain<void>();
+    expect(head.contentLength, utf8.encode(mpd).length);
+  });
 }
