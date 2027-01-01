@@ -743,7 +743,7 @@ void main() {
     });
 
     test(
-      'resolve page 2 uses its cid, fastest line first, flac last',
+      'resolve page 2 uses its cid, baseUrl first, flac last',
       () async {
         final resolved = await service.resolveAudio(track, pageIndex: 1);
         expect(resolved.pageIndex, 1);
@@ -752,7 +752,7 @@ void main() {
           (r) => r.url.contains('/x/player/wbi/playurl'),
         );
         expect(playurl.query['cid'], 102);
-        expect(resolved.urls.first.host, 'fast.example');
+        expect(resolved.urls.first.host, 'slow.example'); // baseUrl first, upstream order, no probe reorder
         expect(resolved.urls.last.host, 'flac.example');
       },
     );
