@@ -484,27 +484,35 @@ class BiliMusicService {
 
   BiliSession _session = const BiliSession();
   bool _loaded = false;
+  Future<BiliSession>? _loadFuture;
   Future<void> _queue = Future.value();
   DateTime? _lastRequestAt;
 
   BiliSession get session => _session;
   bool get isLoggedIn => _session.isLoggedIn;
 
-  Future<BiliSession> loadSession() async {
-    if (_loaded) return _session;
-    _loaded = true;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_sessionKey);
-      if (raw != null && raw.isNotEmpty) {
-        _session = BiliSession.fromJson(
-          jsonDecode(raw) as Map<String, dynamic>,
-        );
+  /// Concurrent callers share one load. The old version set
+  /// _loaded before reading prefs, so a parallel caller (home
+  /// page firing charts+search+detail at once) saw an empty
+  /// session — no buvid, no auth cookie — and its requests went
+  /// out anonymous (Jason 1.1.79: 不登入不能播放).
+  Future<BiliSession> loadSession() {
+    if (_loaded) return Future.value(_session);
+    return _loadFuture ??= () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(_sessionKey);
+        if (raw != null && raw.isNotEmpty) {
+          _session = BiliSession.fromJson(
+            jsonDecode(raw) as Map<String, dynamic>,
+          );
+        }
+      } catch (_) {
+        _session = const BiliSession();
       }
-    } catch (_) {
-      _session = const BiliSession();
-    }
-    return _session;
+      _loaded = true;
+      return _session;
+    }();
   }
 
   Future<void> _saveSession(BiliSession session) async {
@@ -769,12 +777,22 @@ class BiliMusicService {
     return session;
   }
 
-  Future<void> _ensureWbiKeys() async {
-    if (_session.hasWbiKeys) return;
-    await refreshProfile();
-    if (!_session.hasWbiKeys) {
-      throw const BiliException('获取 WBI 签名密钥失败，请稍后重试。');
-    }
+  Future<void>? _wbiFuture;
+
+  Future<void> _ensureWbiKeys() {
+    if (_session.hasWbiKeys) return Future.value();
+    // Share one in-flight refresh; a failed refresh clears the
+    // future so the next tap retries instead of reusing the error.
+    return _wbiFuture ??= () async {
+      try {
+        await refreshProfile();
+        if (!_session.hasWbiKeys) {
+          throw const BiliException('获取 WBI 签名密钥失败，请稍后重试。');
+        }
+      } finally {
+        _wbiFuture = null;
+      }
+    }();
   }
 
   // ---- Favorite folders ----
@@ -1033,33 +1051,44 @@ class BiliMusicService {
 
   // ---- Home content: charts, daily, search (phase 2) ----
 
-  bool _buvidReady = false;
+  Future<void>? _buvidFuture;
 
-  /// Anonymous buvid cookies: ranking/search answer -352 without
-  /// them from many networks. Best-effort, never blocks content.
-  Future<void> _ensureBuvid({bool force = false}) async {
-    if (!force && (_buvidReady || _session.cookie.contains('buvid3='))) {
-      _buvidReady = true;
-      return;
+  /// Anonymous buvid cookies: view/search answer -412/-352
+  /// without them from many networks, so signed-out playback
+  /// depends on this succeeding. Concurrent callers share one
+  /// fetch and WAIT for it; the old version marked itself ready
+  /// before fetching, so parallel callers (and every later call
+  /// after one spi failure) proceeded with no buvid at all —
+  /// signed-out taps then failed while signed-in worked
+  /// (Jason 1.1.79: 不登入不能播放). A failed fetch is retried
+  /// on the next call, never latched.
+  Future<void> _ensureBuvid({bool force = false}) {
+    if (!force && _session.cookie.contains('buvid3=')) {
+      return Future.value();
     }
-    _buvidReady = true;
-    try {
-      final json = await _getJson('$_api/x/frontend/finger/spi');
-      final data = _asMap(json['data']);
-      final b3 = data['b_3'] as String? ?? '';
-      final b4 = data['b_4'] as String? ?? '';
-      if (b3.isEmpty) return;
-      final merged = <String, String>{
-        ...parseSetCookies(
-          _session.cookie.isEmpty ? const [] : _session.cookie.split('; '),
-        ),
-        'buvid3': b3,
-        if (b4.isNotEmpty) 'buvid4': b4,
-      };
-      await _saveSession(_session.copyWith(cookie: buildCookieHeader(merged)));
-    } catch (_) {
-      // Content still loads without buvid on most networks.
-    }
+    return _buvidFuture ??= () async {
+      try {
+        final json = await _getJson('$_api/x/frontend/finger/spi', fast: true);
+        final data = _asMap(json['data']);
+        final b3 = data['b_3'] as String? ?? '';
+        final b4 = data['b_4'] as String? ?? '';
+        if (b3.isEmpty) return;
+        final merged = <String, String>{
+          ...parseSetCookies(
+            _session.cookie.isEmpty ? const [] : _session.cookie.split('; '),
+          ),
+          'buvid3': b3,
+          if (b4.isNotEmpty) 'buvid4': b4,
+        };
+        await _saveSession(
+          _session.copyWith(cookie: buildCookieHeader(merged)),
+        );
+      } catch (_) {
+        // Best-effort per call; the next call retries.
+      } finally {
+        _buvidFuture = null;
+      }
+    }();
   }
 
   BiliTrack? _mapVideoItem(Map<String, dynamic> json) {
