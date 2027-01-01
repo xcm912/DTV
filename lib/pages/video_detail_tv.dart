@@ -118,7 +118,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
     return [
       [_backFocus],
       // One action row like the reference layout: play first
-      // (initial focus), then 简介 / 收藏 / 换源.
+      // (initial focus), then 演职人员 / 收藏 / 换源.
       [_tvPlayFocus, _tvDescBtnFocus, _tvFavoriteFocus, _tvSourcesBtnFocus],
       [
         if (source != null && source.playGroups.length > 1)
@@ -134,7 +134,12 @@ extension _TvDetailLayout on _VideoDetailPageState {
           for (final i in _tvEpisodeOrder()) _episodeNode(i),
         ],
       ],
-      [_tvDescFocus],
+      [
+        if ((_tmdbDetails?.cast ?? const []).isEmpty)
+          _tvDescFocus
+        else
+          for (var i = 0; i < _tmdbDetails!.cast.length; i++) _tvCastNode(i),
+      ],
     ];
   }
 
@@ -346,7 +351,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
                     const SizedBox(height: 16),
                     _buildTvEpisodeRow(theme),
                     const SizedBox(height: 16),
-                    _buildTvDescription(theme),
+                    _buildTvCast(theme),
                   ],
                 ),
               ),
@@ -440,7 +445,7 @@ extension _TvDetailLayout on _VideoDetailPageState {
           ),
         ],
         const SizedBox(height: 18),
-        // One clean action row: play (initial focus) + 简介/收藏/换源.
+        // One clean action row: play (initial focus) + 演职人员/收藏/换源.
         Wrap(
           spacing: 14,
           runSpacing: 12,
@@ -450,8 +455,8 @@ extension _TvDetailLayout on _VideoDetailPageState {
             _buildTvSecondaryButton(
               theme,
               focusNode: _tvDescBtnFocus,
-              icon: LucideIcons.fileText,
-              label: '简介',
+              icon: LucideIcons.users,
+              label: '演职人员',
               onActivate: () => _tvFocusZone(4),
             ),
             _buildTvSecondaryButton(
@@ -942,17 +947,26 @@ extension _TvDetailLayout on _VideoDetailPageState {
     );
   }
 
-  Widget _buildTvDescription(ThemeData theme) {
-    final description = _tvDescription;
+  FocusNode _tvCastNode(int index) => _tvCastFocus.putIfAbsent(
+    index,
+    () => FocusNode(debugLabel: 'tv-detail-cast-$index'),
+  );
+
+  /// 演职人员 (TMDB cast): replaces the old duplicated 剧情简介
+  /// block — the synopsis already sits in the info column above
+  /// (Jason). Remote-reachable row, one strong focus frame;
+  /// a TMDB miss shows 暂无演职人员 quietly.
+  Widget _buildTvCast(ThemeData theme) {
+    final cast = _tmdbDetails?.cast ?? const <TmdbCastMember>[];
     return Column(
+      key: const ValueKey('tv-detail-cast'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildTvRowHeading('剧情简介'),
-        RemoteAction(
-          focusNode: _tvDescFocus,
-          onActivate: () => _refresh(() => _tvDescExpanded = !_tvDescExpanded),
-          child: GestureDetector(
-            onTap: () => _refresh(() => _tvDescExpanded = !_tvDescExpanded),
+        _buildTvRowHeading('演职人员'),
+        if (cast.isEmpty)
+          RemoteAction(
+            focusNode: _tvDescFocus,
+            onActivate: () {},
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -961,47 +975,77 @@ extension _TvDetailLayout on _VideoDetailPageState {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    description.isEmpty ? '暂无详情介绍' : description,
-                    maxLines: _tvDescExpanded ? null : 2,
-                    overflow: _tvDescExpanded
-                        ? TextOverflow.visible
-                        : TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      height: 1.6,
-                      color: Color(0xFFE5E5EA),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _tvDescExpanded
-                            ? LucideIcons.chevronUp
-                            : LucideIcons.chevronDown,
-                        size: 20,
-                        color: Colors.white,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        _tvDescExpanded ? '收起简介' : '展开简介',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+              child: const Text(
+                '暂无演职人员',
+                style: TextStyle(fontSize: 17, color: Color(0xFFD1D1D6)),
               ),
             ),
+          )
+        else
+          SizedBox(
+            height: 148,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: cast.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 14),
+              itemBuilder: (context, index) {
+                final member = cast[index];
+                return RemoteAction(
+                  focusNode: _tvCastNode(index),
+                  onActivate: () {},
+                  child: SizedBox(
+                    width: 92,
+                    child: Column(
+                      children: [
+                        ClipOval(
+                          child: SizedBox(
+                            width: 72,
+                            height: 72,
+                            child: member.profileUrl == null
+                                ? ColoredBox(
+                                    color: Colors.white.withValues(alpha: 0.1),
+                                    child: const Icon(
+                                      LucideIcons.user,
+                                      color: Colors.white38,
+                                      size: 30,
+                                    ),
+                                  )
+                                : CoverImage(
+                                    imageUrl: member.profileUrl!,
+                                    aspectRatio: 1,
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          member.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (member.character.isNotEmpty)
+                          Text(
+                            member.character,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Color(0xFFC7CBD4),
+                              fontSize: 13,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
-        ),
       ],
     );
   }
