@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.78-blue" alt="Version 1.1.78">
+  <img src="https://img.shields.io/badge/version-1.1.79-blue" alt="Version 1.1.79">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -274,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.78**：Bili音乐卡顿根因修复——CDN 无 Range 返回 567 错误页是点击无反应/出声就卡的根因，全平台改中转优先（永远带 Range+Referer/Cookie、死线快速失败、首字节慢自动换连接）、尝试有上限失败秒提示、登录带 Cookie、音频专用 MPV 参数、卡死自恢复原位续播、点击立即反馈；真实验证三首完整拉取与搜索/榜单/FM 入口链路。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.79**：Bili音乐播几秒就停修复——逐项对照开源 bili-music 后全面对齐上游播放链路（MPV 直连 CDN 带 UA/Referer/Cookie、baseUrl 优先不测速重排、MPV 默认参数），中转降为兜底；采集起播逐项核查未被近期改动伤到，采集路径冻结。
 
 ---
 
