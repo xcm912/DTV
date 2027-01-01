@@ -1300,6 +1300,18 @@ class _ErrorRetry extends StatelessWidget {
 
 // -------------------------------------------------------------------- Emby
 
+/// Open an Emby item from global search (Jason: Emby has no
+/// in-page search box; the front-end search covers Emby).
+Future<void> openEmbyItem(
+  BuildContext context,
+  MediaServer server,
+  EmbyItem item,
+) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => _EmbyBrowsePage(server: server, item: item),
+  ),
+);
+
 class _EmbyBrowsePage extends StatefulWidget {
   const _EmbyBrowsePage({required this.server, this.item, this.client});
   final MediaServer server;
@@ -1312,7 +1324,6 @@ class _EmbyBrowsePage extends StatefulWidget {
 class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
   late final _client = widget.client ?? EmbyClient(widget.server);
   late Future<List<EmbyItem>> _future = _load();
-  final _searchController = TextEditingController();
 
   Future<List<EmbyItem>> _load() {
     final item = widget.item;
@@ -1387,45 +1398,14 @@ class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
     );
   }
 
-  void _search() {
-    final term = _searchController.text.trim();
-    if (term.isEmpty) return;
-    setState(() => _future = _client.search(term));
-  }
-
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
     return SourcePageShell(
       title: item?.name ?? widget.server.name,
       palette: SourcePalette.emby,
-      actions: [
-        // Favorite the series/season being browsed (1.1.63).
-        if (item != null && const {'Series', 'Season'}.contains(item.type))
-          FavoriteButton(favorite: embyItemFavorite(widget.server, item)),
-      ],
       body: Column(
         children: [
-          if (widget.item == null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _searchController,
-                      decoration: const InputDecoration(
-                        hintText: '搜索 Emby 影音库',
-                        prefixIcon: Icon(LucideIcons.search),
-                      ),
-                      onSubmitted: (_) => _search(),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(onPressed: _search, child: const Text('搜索')),
-                ],
-              ),
-            ),
           Expanded(
             child: FutureBuilder<List<EmbyItem>>(
               future: _future,
@@ -1479,35 +1459,6 @@ class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
                                           ),
                                   ),
                                 ),
-                                // Favorite without opening (movies
-                                // play on tap, so the heart is
-                                // their only entry; 1.1.63).
-                                if (const {
-                                  'Movie',
-                                  'Series',
-                                  'Season',
-                                  'Episode',
-                                  'Video',
-                                }.contains(item.type))
-                                  Positioned(
-                                    top: 2,
-                                    right: 2,
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.35,
-                                        ),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: FavoriteButton(
-                                        favorite: embyItemFavorite(
-                                          widget.server,
-                                          item,
-                                        ),
-                                        iconSize: 18,
-                                      ),
-                                    ),
-                                  ),
                               ],
                             ),
                           ),
