@@ -32,6 +32,11 @@ void main() {
     final page = WebSourceService.prepare(source.content, sdk, 'fixture', storage);
     expect(page, contains(r'{"chapter":"\u003c/script>"}'));
     expect(page.indexOf('window.fm'), lessThan(page.indexOf('<body>')));
+    // fm.play forwards fullscreen/episodes/index so a web source's
+    // fullscreen button can open the native player truly fullscreen.
+    expect(sdk, contains('fullscreen: options.fullscreen === true'));
+    expect(sdk, contains('episodes: options.episodes, index: options.index'));
+    expect(sdk, contains('position: options.position'));
     await service.remove(source);
     expect(await service.sources(), isEmpty);
     expect(await service.storage(source), isEmpty);
