@@ -66,7 +66,12 @@
         return response;
       } catch (error) { return { ok: false, status: 0, error: error.message, body: '' }; }
     },
-    play: (url, title, options = {}) => call('play', { url, title, headers: options.headers }),
+    play: (url, title, options = {}) => call('play', {
+      url, title, headers: options.headers,
+      fullscreen: options.fullscreen === true,
+      position: options.position,
+      episodes: options.episodes, index: options.index,
+    }),
     cache: {
       get: async (key, namespace = '') => local.getItem(namespace + ':' + key),
       set: (key, value, namespace = '') => updateStorage(namespace + ':' + key, String(value)),
