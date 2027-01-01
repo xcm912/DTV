@@ -92,6 +92,7 @@ class EchoVideoPlayer extends ConsumerStatefulWidget {
   /// choice wins). Null keeps the global kernel choice; VOD never
   /// sets this.
   final PlayerKernel? kernelOverride;
+
   final Function(Duration position, Duration duration, {bool isFinal})?
   onProgress;
   final VoidCallback? onEnded;
@@ -220,6 +221,11 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
   // one (iOS WebDAV mp4 dimming to sleep, 1.1.51).
   final _wakelock = PlaybackWakelockLease();
   IosPlaybackEngine _playbackEngine = IosPlaybackEngine.automatic;
+  // Kernel picked in-player (切换播放器); null keeps
+  // the widget override / global choice.
+  PlayerKernel? _kernelOverride;
+  PlayerKernel get _effectiveKernel =>
+      _kernelOverride ?? widget.kernelOverride ?? PlayerKernelStore.current;
   // HDR/DV format detected from title + file name before
   // opening (the only evidence on the system kernel), and
   // the one-shot downgrade hint when DV ends up on MPV.
@@ -505,7 +511,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         }
         // Android per-surface kernel override (TV live): route
         // this stream only, global choice untouched.
-        final override = widget.kernelOverride;
+        final override = _kernelOverride ?? widget.kernelOverride;
         if (defaultTargetPlatform == TargetPlatform.android &&
             override != null &&
             override != PlayerKernelStore.current) {
@@ -663,7 +669,7 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           ? (usingCompatibility ? HdrKernel.mpv : HdrKernel.iosSystem)
           : isWindows
           ? HdrKernel.mpv
-          : (widget.kernelOverride ?? PlayerKernelStore.current) ==
+          : _effectiveKernel ==
                 PlayerKernel.mpv
           ? HdrKernel.mpv
           : HdrKernel.exoplayer;
@@ -812,6 +818,27 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
           onTvMediaPlayKey: widget.onTvMediaPlayKey,
           tvPreview: widget.tvPreview,
           tvLiveConfig: widget.tvLiveConfig,
+          kernelLabels:
+              playerKernelsFor(defaultTargetPlatform).length > 1 &&
+                  (defaultTargetPlatform != TargetPlatform.iOS ||
+                      canUseCompatibility)
+              ? [
+                  for (final k in playerKernelsFor(defaultTargetPlatform))
+                    k.label,
+                ]
+              : const [],
+          kernelIndex: playerKernelsFor(
+            defaultTargetPlatform,
+          ).indexOf(_effectiveKernel).clamp(
+            0,
+            playerKernelsFor(defaultTargetPlatform).length - 1,
+          ),
+          onKernelSelected: (index) {
+            final kernels = playerKernelsFor(defaultTargetPlatform);
+            if (index >= 0 && index < kernels.length) {
+              unawaited(_switchKernel(kernels[index]));
+            }
+          },
         ),
         materialProgressColors: ChewieProgressColors(
           playedColor: widget.isLive ? Colors.white : const Color(0xFF0A84FF),
@@ -1074,6 +1101,60 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
     }
     if (controller.value.hasError) {
       throw StateError(controller.value.errorDescription!);
+    }
+  }
+
+  /// 切换播放器: reopen the same file on the picked
+  /// kernel at the current position (same keep-old-decoder
+  /// safety as the iOS engine switch).
+  Future<void> _switchKernel(PlayerKernel kernel) async {
+    final controller = _videoController;
+    if (_isDisposed ||
+        _isInitializing ||
+        controller == null ||
+        _effectiveKernel == kernel) {
+      return;
+    }
+    final state = controller.value;
+    final previous = _kernelOverride;
+    final previousEngine = _playbackEngine;
+    _kernelOverride = kernel;
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      _playbackEngine = switch (kernel) {
+        PlayerKernel.mpv => IosPlaybackEngine.compatibility,
+        PlayerKernel.system => IosPlaybackEngine.system,
+        _ => IosPlaybackEngine.automatic,
+      };
+    }
+    // Same persistence as the TV live kernel menu: the pick
+    // becomes the manual choice for later playback too.
+    unawaited(PlayerKernelStore.save(kernel));
+    final requestId = _requestId + 1;
+    await _initializePlayer(
+      direct: _playingOrigin,
+      sameRoute: true,
+      resumeAt: state.position,
+      restoreState: state,
+    );
+    if (!_isDisposed &&
+        _requestId == requestId &&
+        _videoController == null &&
+        _chewieController?.videoPlayerController == controller) {
+      _videoController = controller;
+      _kernelOverride = previous;
+      _playbackEngine = previousEngine;
+      controller.addListener(_videoListener);
+      setState(() => _errorMessage = null);
+      if (state.isPlaying) {
+        try {
+          await controller.play();
+        } catch (_) {}
+      }
+      if (mounted && _requestId == requestId) {
+        ScaffoldMessenger.maybeOf(
+          _fullScreenRoute?.subtreeContext ?? context,
+        )?.showSnackBar(const SnackBar(content: Text('切换失败，已返回原播放器')));
+      }
     }
   }
 
@@ -1687,6 +1768,12 @@ class EchoVideoPlayerState extends ConsumerState<EchoVideoPlayer>
         !seeking &&
         value.position > _playbackStart + const Duration(milliseconds: 250)) {
       _startupAdvanced = true;
+      // Position is advancing: any failure overlay left over
+      // from a slow open (Emby initialize timeout while frames
+      // were already playing, Jason TV) must come down.
+      if (_errorMessage != null && mounted) {
+        setState(() => _errorMessage = null);
+      }
       _retryDirectOnError = false;
       _retryIosCompatibilityOnError = false;
       _canSwitchStartupLine = false;
