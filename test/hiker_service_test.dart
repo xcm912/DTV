@@ -6,6 +6,7 @@ import 'package:echotv/services/cms_service.dart';
 import 'package:echotv/services/hiker_http.dart';
 import 'package:echotv/services/hiker_runtime.dart';
 import 'package:echotv/services/hiker_service.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -58,6 +59,54 @@ void main() {
     ]);
     expect(results, ['a', 'caught', 'c']);
     expect(peak, 1);
+  });
+
+  test('android isolated evaluator round-trips via files and surfaces process death (1.1.82 crash)', () async {
+    // 1.1.81 serialisation did not stop the TV-box segfault, so
+    // Android rule evaluation moved to a separate :hiker
+    // process. A native crash there must surface as a readable
+    // FormatException, never take the app down.
+    final directory = await Directory.systemTemp.createTemp('dtv-hiker-test');
+    addTearDown(() => directory.delete(recursive: true));
+    const channel = MethodChannel('dtv/hiker_eval_test');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      final source = await File(args['input'] as String).readAsString();
+      await File(args['output'] as String)
+          .writeAsString('{"echo":${jsonEncode(source)}}');
+      return true;
+    });
+    final ok = await HikerRuntime.runAndroidIsolatedForTest(
+      'rule-code',
+      channel: channel,
+      tempDirectory: () async => directory,
+    );
+    expect(jsonDecode(ok), {'echo': 'rule-code'});
+
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(
+        code: 'hiker_eval_crashed',
+        message: '海阔规则运行组件异常退出，已隔离重启，请重试',
+      );
+    });
+    await expectLater(
+      HikerRuntime.runAndroidIsolatedForTest(
+        'rule-code',
+        channel: channel,
+        tempDirectory: () async => directory,
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          contains('异常退出'),
+        ),
+      ),
+    );
   });
 
   test('Java Base64 and gzip roundtrip UTF-8 bytes for drama rules', () async {
