@@ -82,6 +82,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         CatPawNode.register(flutterEngine.dartExecutor.binaryMessenger)
+        HikerEvalClient.register(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dtv/iduanju_cookies")
             .setMethodCallHandler { call, result ->
                 val urls = call.argument<List<String>>("urls") ?: emptyList()

@@ -7,9 +7,11 @@ import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter/webview_flutter.dart' as mobile;
 import 'package:webview_windows/webview_windows.dart';
 
+import 'crash_log.dart';
 import 'hiker_codec.dart';
 import 'hiker_dom.dart';
 import 'hiker_http.dart';
@@ -304,6 +306,8 @@ class HikerRuntime {
 
   static Future<String> evaluateQuickJs(String source) => Platform.isWindows
       ? _runWorker(source)
+      : Platform.isAndroid
+      ? serializeNative(() => _runAndroidIsolated(source))
       : serializeNative(() => Isolate.run(() => _runNative(source)));
 
   static Future<String> _evaluateNative(String source) async {
@@ -316,16 +320,82 @@ class HikerRuntime {
     // and the WebView is only a fallback.
     if (Platform.isWindows) return _windows(source);
     if (Platform.isAndroid) {
+      // Process-isolated evaluation (see _runAndroidIsolated):
+      // never fall back to in-process native code, and only use
+      // the WebView when the isolated component is missing
+      // entirely — a crashed rule must not hang the TV box in a
+      // detached WebView for ten seconds either.
       try {
-        return await serializeNative(
-          () => Isolate.run(() => _runNative(source)),
-        );
-      } catch (_) {
+        return await serializeNative(() => _runAndroidIsolated(source));
+      } on MissingPluginException {
         return _runAndroidWebView(source);
       }
     }
     return serializeNative(() => _runIos(source));
   }
+
+  static const _androidEvalChannel = MethodChannel('dtv/hiker_eval');
+  static var _androidEvalCounter = 0;
+
+  /// Android evaluation in the `:hiker` process.
+  ///
+  /// 1.1.80 moved module rules from the detached WebView to the
+  /// in-process native QuickJS component and Jason's TV box
+  /// started segfaulting to the launcher — entering a title
+  /// (detail aggregated search runs every enabled mini-program)
+  /// and opening a mini-program both crashed. 1.1.81 serialised
+  /// evaluations and stopped dlclosing the library; it still
+  /// crashed, so the fault is inside a single native evaluation
+  /// on that box, not concurrency. Untrusted rule code now runs
+  /// in a separate process (HikerEvalService): a native crash
+  /// kills only that process, this call fails with a readable
+  /// message, and the next evaluation rebinds a fresh process.
+  /// Scripts/results go through cache files (Binder caps near
+  /// 1 MB, scripts run to several MB). Breadcrumbs bracket the
+  /// call so the crash log shows the last step either way.
+  static Future<String> _runAndroidIsolated(
+    String source, {
+    MethodChannel channel = _androidEvalChannel,
+    Future<Directory> Function() tempDirectory = getTemporaryDirectory,
+  }) async {
+    final directory = await tempDirectory();
+    final stamp = '${DateTime.now().microsecondsSinceEpoch}-${_androidEvalCounter++}';
+    final input = File('${directory.path}/dtv-hiker-$stamp.in.js');
+    final output = File('${directory.path}/dtv-hiker-$stamp.out.json');
+    CrashLog.recordSync('hiker eval start bytes=${source.length}');
+    try {
+      await input.writeAsString(source, flush: true);
+      await channel
+          .invokeMethod<bool>('evaluate', {
+            'input': input.path,
+            'output': output.path,
+          })
+          .timeout(const Duration(seconds: 15));
+      final result = await output.readAsString();
+      CrashLog.recordSync('hiker eval ok bytes=${result.length}');
+      return result;
+    } on PlatformException catch (error) {
+      CrashLog.recordSync('hiker eval failed ${error.code}');
+      throw FormatException(error.message ?? '海阔规则运行失败');
+    } on TimeoutException {
+      CrashLog.recordSync('hiker eval timeout');
+      throw const FormatException('海阔规则运行组件响应超时，请重试');
+    } finally {
+      unawaited(input.delete().catchError((Object _) => input));
+      unawaited(output.delete().catchError((Object _) => output));
+    }
+  }
+
+  /// Test seam for the isolated Android evaluator.
+  static Future<String> runAndroidIsolatedForTest(
+    String source, {
+    required MethodChannel channel,
+    required Future<Directory> Function() tempDirectory,
+  }) => _runAndroidIsolated(
+    source,
+    channel: channel,
+    tempDirectory: tempDirectory,
+  );
 
   static Future<String> _runAndroidWebView(String source) async {
     final loaded = Completer<void>();

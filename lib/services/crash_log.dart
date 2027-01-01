@@ -48,6 +48,22 @@ class CrashLog {
     unawaited(_queue);
   }
 
+  /// Synchronous breadcrumb for the last step before a risky
+  /// native call: if the process dies inside it, this line is
+  /// already on disk for the next launch's screenshot. Only
+  /// works once the log file is resolved; never throws.
+  static void recordSync(String message) {
+    try {
+      final file = _file;
+      if (file == null) return;
+      file.writeAsStringSync(
+        '${DateTime.now().toIso8601String()} $message\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {}
+  }
+
   static Future<String> read() async {
     await _queue;
     try {
@@ -73,5 +89,8 @@ class CrashLog {
       return true;
     };
     record('app start');
+    // Resolve the file early so recordSync breadcrumbs work
+    // before the first async record lands.
+    unawaited(_logFile());
   }
 }

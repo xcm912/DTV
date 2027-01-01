@@ -45,6 +45,14 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Hiker (海阔) rule evaluation in its own process: untrusted
+             rule code segfaulted the whole app on TV boxes when the
+             native QuickJS component ran in-process (1.1.80/1.1.81).
+             A crash here only kills this service. -->
+        <service
+            android:name=".HikerEvalService"
+            android:exported="false"
+            android:process=":hiker" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
