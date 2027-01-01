@@ -357,6 +357,7 @@ class HikerRuntime {
     String source, {
     MethodChannel channel = _androidEvalChannel,
     Future<Directory> Function() tempDirectory = getTemporaryDirectory,
+    bool retried = false,
   }) async {
     final directory = await tempDirectory();
     final stamp = '${DateTime.now().microsecondsSinceEpoch}-${_androidEvalCounter++}';
@@ -376,6 +377,21 @@ class HikerRuntime {
       return result;
     } on PlatformException catch (error) {
       CrashLog.recordSync('hiker eval failed ${error.code}');
+      // One automatic retry on a fresh isolated process: a
+      // process killed while idle (low-memory killer on TV
+      // boxes) or a one-off native fault must not surface as
+      // 异常退出请重试 for the user to tap through (Jason
+      // 1.1.82: tapping a title always showed it). A rule that
+      // deterministically crashes still fails, with the same
+      // readable message, after the second attempt.
+      if (error.code == 'hiker_eval_crashed' && !retried) {
+        return _runAndroidIsolated(
+          source,
+          channel: channel,
+          tempDirectory: tempDirectory,
+          retried: true,
+        );
+      }
       throw FormatException(error.message ?? '海阔规则运行失败');
     } on TimeoutException {
       CrashLog.recordSync('hiker eval timeout');

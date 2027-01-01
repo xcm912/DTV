@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.82-blue" alt="Version 1.1.82">
+  <img src="https://img.shields.io/badge/version-1.1.83-blue" alt="Version 1.1.83">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -274,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.82**：闪退深挖——安卓海阔规则评估进程隔离（独立 :hiker 进程，规则原生崩溃只杀该进程、主程序出可读提示不闪退），评估面包屑落崩溃日志。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.83**：TV 三处回归修复——139 转码 HLS 先 probe 再命名 playlist.m3u8（此前顺序错误致 ExoPlayer 拒绝播放列表）、海阔隔离进程评估线程 8MB 栈+进程死亡自动重试一次、TV 侧栏按声明顺序导航。
 
 ---
 

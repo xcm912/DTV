@@ -377,6 +377,33 @@ class MediaServerProxy {
     }
   }
 
+  /// Open + probe + name the relay URL for the player, in that
+  /// order. The probe is what proves a 139 upstream is a
+  /// transcoded HLS master playlist; checking [isHls] before
+  /// probing (the old call-site order) always saw false, so the
+  /// player got the original file name (movie.mkv) serving a
+  /// playlist, ExoPlayer's progressive extractor rejected it
+  /// after one request and never asked for the variant
+  /// (Jason's 1.1.82 a139 diagnostic: 列表200/4346, 打开0秒,
+  /// 中转请求1次). Returns the player URL (renamed to
+  /// playlist.m3u8 for HLS) and the probe diagnostic, if any.
+  static Future<({Uri url, String? diagnostic})> openProbed(
+    Uri upstream,
+    Map<String, String> headers, {
+    int? knownLength,
+  }) async {
+    final url = await open(upstream, headers, knownLength: knownLength);
+    final diagnostic = await probe(url);
+    return (
+      url: isHls(url)
+          ? url.replace(
+              pathSegments: [...url.pathSegments.take(1), 'playlist.m3u8'],
+            )
+          : url,
+      diagnostic: diagnostic,
+    );
+  }
+
   /// True once a probe/relay answer proved this session's
   /// upstream is an HLS playlist (139 transcoding). Callers
   /// rename the relay URL to .m3u8 so players pick their HLS
@@ -1371,7 +1398,14 @@ class _Session {
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
     response.headers.removeAll(HttpHeaders.contentRangeHeader);
     response.contentLength = bytes.length;
-    if (request.method != 'HEAD') response.add(bytes);
+    if (request.method != 'HEAD') {
+      response.add(bytes);
+      // Count playlist bytes as supplied: the failure page
+      // showed 已供0.0MB for a master playlist that had in
+      // fact been served, hiding which hop the player died on.
+      MediaServerProxy.bytesRelayed += bytes.length;
+      MediaServerProxy._noteActivity(bytes.length);
+    }
   }
 
   /// Rewrite every URI in a playlist (variant/audio rendition

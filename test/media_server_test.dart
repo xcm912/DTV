@@ -1732,6 +1732,86 @@ void main() {
       expect(MediaServerProxy.lastHlsVariant, contains('共 3 档'));
     });
 
+    test('openProbed names 139 HLS playlist.m3u8 and supplies segments',
+        () async {
+      // Jason 1.1.82 a139 diagnostic: playlist 200/4346
+      // text/plain, player opened 0s, one relay request, 0MB
+      // supplied. The call sites checked isHls before probing,
+      // so the player got movie.mkv serving a playlist and
+      // ExoPlayer rejected it without asking for the variant.
+      // openProbed must probe first, rename, and the whole
+      // master -> variant -> segment chain must supply bytes.
+      final segment = List<int>.generate(4096, (i) => i % 251);
+      for (var i = 0; i < segment.length; i += 188) {
+        segment[i] = 0x47;
+      }
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      cdn.listen((request) async {
+        final path = request.uri.path;
+        if (path.endsWith('master.m3u8') || path.endsWith('video.m3u8')) {
+          final body = path.endsWith('master.m3u8')
+              ? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,'
+                    'RESOLUTION=1920x1080\nvideo.m3u8?sign=v1\n'
+              : '#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\n'
+                    'seg0.ts?sign=s1\n#EXT-X-ENDLIST\n';
+          request.response.headers.contentType = ContentType.text;
+          request.response.contentLength = body.length;
+          request.response.write(body);
+        } else {
+          request.response.headers.contentType =
+              ContentType('video', 'mp2t');
+          request.response.contentLength = segment.length;
+          request.response.add(segment);
+        }
+        await request.response.close();
+      });
+      addTearDown(() => cdn.close(force: true));
+      final dav = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dav.listen((request) async {
+        request.response.statusCode = 302;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://127.0.0.1:${cdn.port}/signed/master.m3u8?sign=m1',
+        );
+        await request.response.close();
+      });
+      addTearDown(() => dav.close(force: true));
+      final probed = await MediaServerProxy.openProbed(
+        Uri.parse('http://127.0.0.1:${dav.port}/a139/movie.mkv'),
+        const {},
+        knownLength: 236949636,
+      );
+      expect(probed.diagnostic, isNull);
+      expect(probed.url.path, endsWith('/playlist.m3u8'));
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      Future<String> getText(Uri url) async {
+        final response = await (await client.getUrl(url)).close();
+        expect(response.statusCode, 200);
+        return response.transform(utf8.decoder).join();
+      }
+
+      final master = await getText(probed.url);
+      expect(master, contains('/hls/'));
+      // Playlist bytes count as supplied (diagnostic honesty).
+      expect(MediaServerProxy.bytesRelayed, greaterThan(0));
+      final variantLine = master
+          .split('\n')
+          .firstWhere((l) => l.endsWith('video.m3u8'));
+      final variant = await getText(probed.url.resolve(variantLine));
+      final segLine = variant
+          .split('\n')
+          .firstWhere((l) => l.endsWith('seg0.ts'));
+      final segResponse =
+          await (await client.getUrl(probed.url.resolve(segLine))).close();
+      final segBytes = await segResponse.fold<List<int>>(
+        [],
+        (all, c) => all..addAll(c),
+      );
+      expect(segResponse.statusCode, 200);
+      expect(segBytes, segment);
+    });
+
     test('139 segment 200 octet-stream gets a playable shape', () async {
       // Jason's 1.1.53 diagnostic: player asked bytes=0-, 139
       // answered 200, no Content-Range, 595396 octet-stream

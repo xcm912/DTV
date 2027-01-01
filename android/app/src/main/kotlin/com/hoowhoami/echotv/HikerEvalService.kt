@@ -4,7 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
-import android.os.HandlerThread
+import android.os.Looper
 import android.os.IBinder
 import android.os.Message
 import android.os.Messenger
@@ -24,23 +24,39 @@ import java.io.File
 /// because Binder transactions cap out near 1 MB while rule
 /// scripts with network responses run to several MB.
 class HikerEvalService : Service() {
-    private lateinit var thread: HandlerThread
+    private lateinit var thread: Thread
+    private lateinit var looper: Looper
     private lateinit var messenger: Messenger
 
     override fun onCreate() {
         super.onCreate()
         System.loadLibrary("dtv_hiker_js")
-        thread = HandlerThread("dtv-hiker-eval").apply { start() }
-        messenger = Messenger(Handler(thread.looper) { message ->
-            if (message.what == MSG_EVAL) evaluate(message)
-            true
-        })
+        // Explicit 8 MB stack: HandlerThread's default stack is
+        // small, and deep rule evaluation (detail pages parse
+        // whole HTML/JSON payloads in C) overflowed it and
+        // segfaulted this process on Jason's TV box — home
+        // listed fine, tapping a title always died with
+        // 异常退出 (1.1.82). QuickJS's own stack limit only
+        // guards JS frames, not C recursion in its parsers.
+        val ready = java.util.concurrent.CountDownLatch(1)
+        thread = Thread(null, {
+            Looper.prepare()
+            looper = Looper.myLooper()!!
+            messenger = Messenger(Handler(looper) { message ->
+                if (message.what == MSG_EVAL) evaluate(message)
+                true
+            })
+            ready.countDown()
+            Looper.loop()
+        }, "dtv-hiker-eval", 8L * 1024 * 1024)
+        thread.start()
+        ready.await()
     }
 
     override fun onBind(intent: Intent?): IBinder = messenger.binder
 
     override fun onDestroy() {
-        thread.quitSafely()
+        looper.quitSafely()
         super.onDestroy()
     }
 

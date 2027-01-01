@@ -133,35 +133,30 @@ Future<void> playWebDavFavoriteFolder(
   if (videos.isEmpty) {
     throw const FavoriteUnavailable('这个文件夹里没有可播放的视频了');
   }
+  String? lastDiagnostic;
   Future<({Uri url, Map<String, String> headers})> resolveVideo(
     int index,
   ) async {
     final entry = videos[index];
-    Uri url;
-    Map<String, String> headers;
     try {
-      url = await MediaServerProxy.open(
+      // openProbed probes before naming: a 139 transcoded HLS
+      // playlist must reach the player as playlist.m3u8, and
+      // only the probe proves it is HLS (1.1.83).
+      final probed = await MediaServerProxy.openProbed(
         Uri.parse(entry.href),
         client.authHeaders,
         knownLength: entry.size,
       );
-      headers = const {};
+      lastDiagnostic = probed.diagnostic;
+      return (url: probed.url, headers: const <String, String>{});
     } catch (_) {
-      url = Uri.parse(entry.href);
-      headers = client.authHeaders;
+      return (url: Uri.parse(entry.href), headers: client.authHeaders);
     }
-    // 139 transcoded HLS rename, same as the browse page.
-    if (MediaServerProxy.isHls(url)) {
-      url = url.replace(
-        pathSegments: [...url.pathSegments.take(1), 'playlist.m3u8'],
-      );
-    }
-    return (url: url, headers: headers);
   }
 
   await DavAudioPlayerController.instance.stop();
   final first = await resolveVideo(0);
-  final diagnostic = await MediaServerProxy.probe(first.url);
+  final diagnostic = lastDiagnostic;
   if (!context.mounted) return;
   if (diagnostic != null) {
     ScaffoldMessenger.of(
@@ -855,30 +850,37 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
     // 视频播完不会自动下一集 — the queue was never passed).
     final videos = entries.where((e) => e.kind == DavKind.video).toList();
     final initial = videos.indexWhere((e) => e.href == entry.href);
+    String? lastDiagnostic;
     Future<({Uri url, Map<String, String> headers})> resolveVideo(
       int index,
     ) async {
-      final relayed = await _relay(videos[index]);
-      // 139 returns a transcoded HLS master playlist for some
-      // files (1.1.53): rename the relay URL to .m3u8 so the
-      // player picks its HLS pipeline. The relay routes by
-      // token, so the name is free to change.
-      final url = MediaServerProxy.isHls(relayed.url)
-          ? relayed.url.replace(
-              pathSegments: [
-                ...relayed.url.pathSegments.take(1),
-                'playlist.m3u8',
-              ],
-            )
-          : relayed.url;
-      return (url: url, headers: relayed.headers);
+      // openProbed probes before naming: 139 returns a
+      // transcoded HLS master playlist for some files, and
+      // only the probe proves it, so the .m3u8 rename must
+      // come after probing (1.1.83; checking isHls first
+      // always saw false and ExoPlayer rejected the playlist
+      // served under the original file name).
+      try {
+        final probed = await MediaServerProxy.openProbed(
+          Uri.parse(videos[index].href),
+          _client.authHeaders,
+          knownLength: videos[index].size,
+        );
+        lastDiagnostic = probed.diagnostic;
+        return (url: probed.url, headers: const <String, String>{});
+      } catch (_) {
+        return (
+          url: Uri.parse(videos[index].href),
+          headers: _client.authHeaders,
+        );
+      }
     }
 
     final first = await resolveVideo(initial < 0 ? 0 : initial);
     final relay = (url: first.url, headers: first.headers);
     // Surface an upstream refusal (139-style) as a readable
     // message instead of only a player timeout.
-    final diagnostic = await MediaServerProxy.probe(relay.url);
+    final diagnostic = lastDiagnostic;
     if (!mounted) return;
     final playUrl = relay.url;
     if (diagnostic != null) {
