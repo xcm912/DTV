@@ -324,9 +324,9 @@ class BiliVideoDetail {
       pages.fold(0, (sum, p) => sum + (p.durationSeconds ?? 0));
 }
 
-/// Playable audio for one part: candidate CDN lines in the order
-/// they should be tried (fastest measured first, see
-/// [BiliMusicService.rankAudioLines]).
+/// Playable audio for one part: candidate CDN lines in upstream
+/// order (chosen quality baseUrl, backups, lower qualities,
+/// FLAC last).
 class BiliResolvedAudio {
   const BiliResolvedAudio({
     required this.detail,
@@ -1652,17 +1652,16 @@ class BiliMusicService {
       if (a.flac != b.flac) return a.flac ? 1 : -1;
       return b.bandwidth.compareTo(a.bandwidth);
     });
+    // Upstream bili-music order (1.1.79 alignment): the chosen
+    // quality's baseUrl first, its backups next, then lower
+    // qualities, FLAC last. The 1.1.77 speed probe reordered
+    // lines by a 64KB burst — a backup line can burst fast and
+    // then throttle/stop seconds in (Jason: 播几秒就停), and
+    // probing also delayed every start. Upstream never probes
+    // and plays smoothly on the same network, so neither do we.
     final ordered = <Uri>[];
-    for (var i = 0; i < candidates.length; i++) {
-      // Probe only the chosen quality's lines and DROP lines
-      // that are dead or slower than the stream needs
-      // (verified: backup lines 403, some pull 20KB/s): trying
-      // them in the player cost a 12s timeout each and read
-      // as 点击无反应. Lower qualities stay as fallbacks.
-      final urls = i == 0
-          ? await rankAudioLines(candidates[i].urls, dropDead: true)
-          : candidates[i].urls;
-      for (final uri in urls) {
+    for (final candidate in candidates) {
+      for (final uri in candidate.urls) {
         if (!ordered.contains(uri)) ordered.add(uri);
       }
     }

@@ -224,28 +224,28 @@ Map<String, String> mpvPlaybackProperties({
   };
 }
 
-/// Bili音乐 audio runs through the loopback relay
-/// (127.0.0.1/.../x.m4s). It must NOT get the VOD video
-/// tuning: cache-pause + cache-pause-wait=3s on a 216kbps
-/// audio stream reads as 出声就卡 (Jason 1.1.78, iPad).
-/// Upstream bili-music runs mpv defaults; these are the
-/// audio-appropriate equivalents.
-bool isBiliAudioRelayUrl(Uri? uri) =>
-    uri != null &&
-    uri.host == '127.0.0.1' &&
-    uri.path.toLowerCase().endsWith('.m4s');
+/// Bili音乐 audio (relay URL, or the direct bilivideo CDN
+/// .m4s upstream bili-music plays). It must NOT get the VOD
+/// video tuning, and it must not get custom audio tuning
+/// either: upstream runs a plain media_kit Player() on mpv
+/// defaults and plays smoothly, while DTV's custom cache set
+/// is one of the variables in 播几秒就停 (Jason 1.1.78,
+/// phone + iPad). Detection is bili-specific (loopback relay
+/// or bilivideo/akamaized .m4s) so collection/WebDAV/live
+/// URLs never match — the collection path is frozen.
+bool isBiliAudioRelayUrl(Uri? uri) {
+  if (uri == null) return false;
+  final path = uri.path.toLowerCase();
+  if (!path.endsWith('.m4s')) return false;
+  final host = uri.host.toLowerCase();
+  return host == '127.0.0.1' ||
+      host.endsWith('.bilivideo.com') ||
+      host.endsWith('.akamaized.net');
+}
 
-Map<String, String> mpvAudioProperties() => const {
-  'cache': 'yes',
-  'cache-pause': 'no',
-  'cache-secs': '60',
-  'demuxer-max-bytes': '${64 * 1024 * 1024}',
-  'demuxer-max-back-bytes': '${16 * 1024 * 1024}',
-  'demuxer-readahead-secs': '30',
-  'audio-buffer': '1.0',
-  'network-timeout': '15',
-  'video-sync': 'audio',
-};
+/// Upstream defaults: intentionally empty. Kept as a named
+/// hook so backends branch away from VOD tuning for audio.
+Map<String, String> mpvAudioProperties() => const {};
 
 Future<void> applyMpvAudioProperties(
   Future<void> Function(String, String) setProperty,

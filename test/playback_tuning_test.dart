@@ -133,4 +133,41 @@ void main() {
     );
     expect(highBitrate['cache-pause-wait'], '5');
   });
+
+  test('bili audio detection matches relay and CDN m4s only', () {
+    // Relay + direct CDN (upstream alignment 1.1.79).
+    expect(
+      isBiliAudioRelayUrl(Uri.parse('http://127.0.0.1:9/tok/a-30280.m4s')),
+      isTrue,
+    );
+    expect(
+      isBiliAudioRelayUrl(
+        Uri.parse('https://upos-sz-mirrorcosov.bilivideo.com/x/a.m4s?e=1'),
+      ),
+      isTrue,
+    );
+    expect(
+      isBiliAudioRelayUrl(
+        Uri.parse('https://upos-hz-mirrorakam.akamaized.net/x/a.m4s'),
+      ),
+      isTrue,
+    );
+    // Collection / WebDAV / live URLs must never match: the
+    // collection path is frozen and keeps VOD tuning.
+    expect(
+      isBiliAudioRelayUrl(Uri.parse('https://cdn.example.com/movie/index.m3u8')),
+      isFalse,
+    );
+    expect(
+      isBiliAudioRelayUrl(Uri.parse('http://127.0.0.1:9/dav/movie.mp4')),
+      isFalse,
+    );
+    expect(
+      isBiliAudioRelayUrl(Uri.parse('https://example.com/a.m4s')),
+      isFalse,
+    );
+    expect(isBiliAudioRelayUrl(null), isFalse);
+    // Upstream runs mpv defaults for audio: no custom set.
+    expect(mpvAudioProperties(), isEmpty);
+  });
 }
