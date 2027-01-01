@@ -544,8 +544,15 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     final enoughMeasured =
         measured.length >= 3 ||
         measured.any((quality) => quality.speedKBps >= 500);
+    // 600ms, not 1.2s (Jason 1.1.81: 采集起播一直转圈): the
+    // collection search itself takes ~1s+ on real CMS APIs
+    // (measured 非凡 search 1.1–1.3s), so by the time the first
+    // playable source lands the ranking window has usually
+    // already elapsed; a longer floor only added spinner time
+    // when results arrived fast. Playback first, probes keep
+    // ranking the rest in the background.
     final windowLeft =
-        const Duration(milliseconds: 1200) -
+        const Duration(milliseconds: 600) -
         DateTime.now().difference(_pageEnteredAt);
     if ((_isSearching || _isOptimizing) &&
         !enoughMeasured &&
@@ -652,7 +659,12 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     // about to open. While playing, strictly one at a time: 1.1.38
     // ran 3 concurrent probes over every line of every source and
     // collection (CMS) playback broke under the extra CDN load.
-    final concurrency = _currentSource == null ? 4 : 1;
+    // Two, not four, before playback (Jason 1.1.81 起播转圈):
+    // each probe downloads a playlist plus up to 256KB of
+    // segment from the same collection CDNs the player is about
+    // to open; four at once starved the first frame on TV-box
+    // networks. Ranking still completes in the background.
+    final concurrency = _currentSource == null ? 2 : 1;
     while (_probes.length < concurrency && _probeQueue.isNotEmpty) {
       final index = _probeQueue.indexWhere(
         (source) =>
