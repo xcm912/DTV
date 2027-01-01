@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:echotv/pages/media_servers.dart';
 import 'package:echotv/pages/tvbox.dart';
 import 'package:echotv/providers/android_tv_provider.dart';
 import 'package:echotv/services/douban_service.dart';
@@ -52,9 +53,7 @@ void main() {
     expect(rings, findsWidgets);
   });
 
-  testWidgets('enhanced sources page claims first focus on TV', (
-    tester,
-  ) async {
+  testWidgets('enhanced sources page claims first focus on TV', (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -96,6 +95,53 @@ void main() {
     expect(find.text('手机扫码输入'), findsNothing);
   });
 
+  testWidgets('WebDAV folder search: TV right reaches QR, left returns', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      tvApp(
+        Scaffold(
+          body: DavFolderSearchBar(
+            controller: controller,
+            query: '',
+            onChanged: (_) {},
+            onClear: () {},
+            onQrKeyword: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('扫码搜索'), findsOneWidget);
+    // Focus the search field, then D-pad right: cursor-at-end
+    // must exit to the QR button instead of trapping in text.
+    await tester.tap(find.byKey(const Key('webdav-folder-search')));
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'webdav folder search',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'webdav qr search button',
+      reason: 'QR button must be reachable by remote (Jason 1.1.79)',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'webdav folder search',
+    );
+  });
+
   group('update service', () {
     test('version comparison', () {
       expect(UpdateService.hasNewVersion('1.1.29', 'v1.1.30'), isTrue);
@@ -105,8 +151,10 @@ void main() {
     });
 
     test('direct github urls, private-repo error and asset picking', () {
-      expect(UpdateService.apiUrl,
-          'https://api.github.com/repos/xcm912/DTV/releases/latest');
+      expect(
+        UpdateService.apiUrl,
+        'https://api.github.com/repos/xcm912/DTV/releases/latest',
+      );
       expect(UpdateService.errorMessageForStatus(404), contains('私有'));
       expect(UpdateService.errorMessageForStatus(403), contains('私有'));
       expect(UpdateService.errorMessageForStatus(500), isNot(contains('私有')));
@@ -116,15 +164,24 @@ void main() {
         {'name': 'DTV-iOS.ipa', 'browser_download_url': 'i'},
       ];
       expect(
-        UpdateService.pickAsset(assets, platform: TargetPlatform.android)?['browser_download_url'],
+        UpdateService.pickAsset(
+          assets,
+          platform: TargetPlatform.android,
+        )?['browser_download_url'],
         'a',
       );
       expect(
-        UpdateService.pickAsset(assets, platform: TargetPlatform.windows)?['browser_download_url'],
+        UpdateService.pickAsset(
+          assets,
+          platform: TargetPlatform.windows,
+        )?['browser_download_url'],
         'w',
       );
       expect(
-        UpdateService.pickAsset(assets, platform: TargetPlatform.iOS)?['browser_download_url'],
+        UpdateService.pickAsset(
+          assets,
+          platform: TargetPlatform.iOS,
+        )?['browser_download_url'],
         'i',
       );
     });
