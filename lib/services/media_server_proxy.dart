@@ -80,7 +80,13 @@ class MediaServerProxy {
   // Transient concurrency refusals now recover through the
   // strategy cycle + extra segment resumes below instead of
   // killing the stream. 139 stays single-connection.
-  static int segmentConcurrency = 12;
+  // Android TV boxes run this relay in the same process/CPU
+  // that composites every frame through the Flutter texture;
+  // 12 parallel TLS segment downloads + cache copies starved
+  // the render thread (Jason 1.1.84: 缓冲36s 仍丢帧458/分钟,
+  // 全网盘卡顿). 6 connections still aggregate well past a
+  // 1596P/4K bitrate on per-connection-throttled drives.
+  static int segmentConcurrency = Platform.isAndroid ? 6 : 12;
 
   /// Completed-segment cache budget per session (1.1.57,
   /// halved 1.1.59). Players re-request the same windows
