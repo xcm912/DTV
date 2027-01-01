@@ -10,8 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Bili音乐 (Jason 1.1.73, tablet landscape only), phase 1.
 ///
 /// Form and public Web-API usage follow AprDeci/bili-music
-/// (MIT License, Copyright (c) 2026 AprDec; see 开源鸣谢 in
-/// settings and README). No brand assets are reused.
+/// (MIT License, Copyright (c) 2026 AprDec; see the
+/// repository license notes and README). No brand assets are reused.
 ///
 /// The login credential (SESSDATA/bili_jct) is stored only in
 /// on-device SharedPreferences, never logged, and only ever shown
