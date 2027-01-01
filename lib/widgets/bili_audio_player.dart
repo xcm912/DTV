@@ -12,6 +12,12 @@ import '../services/bili_audio_relay.dart';
 import '../services/resilient_video_controller.dart';
 import 'audio_exclusion.dart';
 
+/// Audible-start test: position advanced at least 400ms past
+/// where playback was asked to start. initialize() alone does
+/// not prove sound (Jason 1.1.79: icon playing, silent, stuck).
+bool biliStartAdvanced(Duration position, Duration from) =>
+    position >= from + const Duration(milliseconds: 400);
+
 /// Bili音乐 playback (Jason 1.1.73): one shared controller like
 /// the FM/WebDAV bars — leaving the page keeps the music playing
 /// in the shell bottom bar, starting Bili stops FM/WebDAV music
@@ -109,7 +115,7 @@ class BiliAudioPlayerController extends ChangeNotifier {
       // only as the fallback attempt per line (it guarantees
       // Range+headers for ExoPlayer, whose first progressive
       // request has no Range and gets the CDN's 567 page).
-      var attemptsLeft = 6;
+      var attemptsLeft = 4;
       for (final upstream in resolved.urls.take(3)) {
         if (generation != _generation || attemptsLeft <= 0) return;
         final relay = await BiliAudioRelay.open(upstream, resolved.headers);
@@ -142,23 +148,44 @@ class BiliAudioPlayerController extends ChangeNotifier {
         }
         for (final attempt in attempts) {
           if (generation != _generation || attemptsLeft-- <= 0) return;
+          ResilientVideoController? opened;
           try {
             final player = await _openPlayer(attempt, generation);
             if (player == null) return; // superseded
+            opened = player;
+            await player.play();
+            if (resumeAt != null && resumeAt > Duration.zero) {
+              await player.seekTo(resumeAt);
+            }
+            // initialize() completing is NOT sound: the media_kit
+            // adapter opens paused and reports initialized on
+            // duration+tracks while mpv may still be waiting on
+            // the CDN's first bytes — icon showed playing, no
+            // sound, stuck until pause/play (Jason 1.1.79 search
+            // tap). Only adopt the player once its position
+            // actually advances; _loading stays true meanwhile,
+            // so the bar shows 连接中, never a false pause icon.
+            // A silent start kicks pause→play once (what Jason
+            // did by hand), then falls through to the relay /
+            // next line instead of sitting silent.
+            await _verifyStart(player, generation, resumeAt ?? Duration.zero);
+            if (generation != _generation) {
+              unawaited(player.dispose());
+              return;
+            }
             final old = _player;
             _player = player;
             progress.value = player.value;
             player.addListener(() => _onValue(generation, player));
             if (old != null) unawaited(old.dispose());
-            await player.play();
-            if (resumeAt != null && resumeAt > Duration.zero) {
-              await player.seekTo(resumeAt);
-            }
             _startStallWatchdog(generation);
             _prefetchNext();
             return;
           } catch (error) {
             lastError = error;
+            if (opened != null && !identical(opened, _player)) {
+              unawaited(opened.dispose());
+            }
           }
         }
       }
@@ -210,6 +237,40 @@ class BiliAudioPlayerController extends ChangeNotifier {
       unawaited(player.dispose());
       rethrow;
     }
+  }
+
+  /// Position must advance past [from] within the window or
+  /// this attempt is a silent start and the caller falls
+  /// through to the next attempt (relay / next line). One
+  /// pause→play kick halfway: Jason's manual workaround,
+  /// automated.
+  Future<void> _verifyStart(
+    ResilientVideoController player,
+    int generation,
+    Duration from,
+  ) async {
+    const window = Duration(seconds: 4);
+    const kickAt = Duration(milliseconds: 1600);
+    final watch = Stopwatch()..start();
+    var kicked = false;
+    while (watch.elapsed < window) {
+      if (generation != _generation) return;
+      final value = player.value;
+      if (value.hasError) {
+        throw BiliException(
+          '这条线路起播失败（${describePlaybackError(value.errorDescription)}）',
+        );
+      }
+      if (biliStartAdvanced(value.position, from)) return;
+      if (!kicked && watch.elapsed >= kickAt) {
+        kicked = true;
+        await player.pause();
+        await player.play();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    if (biliStartAdvanced(player.value.position, from)) return;
+    throw const BiliException('这条线路起播无声，已自动换线重试。');
   }
 
   /// 出声就卡自恢复 (Jason 1.1.78): if the position freezes
