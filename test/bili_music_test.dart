@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:echotv/services/bili_audio_relay.dart';
 import 'package:echotv/services/bili_music_service.dart';
+import 'package:echotv/widgets/bili_audio_player.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -742,20 +743,20 @@ void main() {
       expect(requests.length, before);
     });
 
-    test(
-      'resolve page 2 uses its cid, baseUrl first, flac last',
-      () async {
-        final resolved = await service.resolveAudio(track, pageIndex: 1);
-        expect(resolved.pageIndex, 1);
-        expect(resolved.page.part, contains('晴天'));
-        final playurl = requests.lastWhere(
-          (r) => r.url.contains('/x/player/wbi/playurl'),
-        );
-        expect(playurl.query['cid'], 102);
-        expect(resolved.urls.first.host, 'slow.example'); // baseUrl first, upstream order, no probe reorder
-        expect(resolved.urls.last.host, 'flac.example');
-      },
-    );
+    test('resolve page 2 uses its cid, baseUrl first, flac last', () async {
+      final resolved = await service.resolveAudio(track, pageIndex: 1);
+      expect(resolved.pageIndex, 1);
+      expect(resolved.page.part, contains('晴天'));
+      final playurl = requests.lastWhere(
+        (r) => r.url.contains('/x/player/wbi/playurl'),
+      );
+      expect(playurl.query['cid'], 102);
+      expect(
+        resolved.urls.first.host,
+        'slow.example',
+      ); // baseUrl first, upstream order, no probe reorder
+      expect(resolved.urls.last.host, 'flac.example');
+    });
 
     test('lyrics fall back to LRCLIB when no subtitles', () async {
       byPath['/x/player/wbi/v2'] = ok({
@@ -900,10 +901,7 @@ void main() {
             } else {
               request.response.statusCode = 206;
               request.response.headers.set('content-type', 'audio/mp4');
-              request.response.headers.set(
-                'content-range',
-                'bytes 0-3/4',
-              );
+              request.response.headers.set('content-range', 'bytes 0-3/4');
               request.response.add([1, 2, 3, 4]);
             }
             await request.response.close();
@@ -961,10 +959,7 @@ void main() {
 
     test('playback headers carry cookie only when signed in', () {
       expect(biliPlaybackHeaders().containsKey('Cookie'), isFalse);
-      expect(
-        biliPlaybackHeaders(cookie: 'SESSDATA=x')['Cookie'],
-        'SESSDATA=x',
-      );
+      expect(biliPlaybackHeaders(cookie: 'SESSDATA=x')['Cookie'], 'SESSDATA=x');
     });
 
     test('app login candidates: scheme then https app-link', () {
@@ -974,6 +969,120 @@ void main() {
       expect(candidates.first.scheme, 'bilibili');
       expect(candidates.last.scheme, 'https');
       expect(candidates.last.host, 'passport.bilibili.com');
+    });
+  });
+
+  group('signed-out start (Jason 1.1.79)', () {
+    BiliHttpResponse ok(Map<String, dynamic> data) =>
+        BiliHttpResponse(statusCode: 200, data: {'code': 0, 'data': data});
+
+    test('concurrent searches share one buvid fetch and wait for it', () async {
+      SharedPreferences.setMockInitialValues({});
+      var spiCalls = 0;
+      final searchCookies = <String?>[];
+      final service = BiliMusicService(
+        minInterval: Duration.zero,
+        transport: (request) async {
+          final path = Uri.parse(request.url).path;
+          switch (path) {
+            case '/x/frontend/finger/spi':
+              spiCalls++;
+              await Future<void>.delayed(const Duration(milliseconds: 50));
+              return ok({'b_3': 'buvid3v', 'b_4': 'buvid4v'});
+            case '/x/web-interface/nav':
+              return ok({
+                'isLogin': false,
+                'wbi_img': {
+                  'img_url':
+                      'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+                  'sub_url':
+                      'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+                },
+              });
+            case '/x/web-interface/wbi/search/type':
+              searchCookies.add(request.headers['Cookie']);
+              return ok({'page': 1, 'numPages': 1, 'result': []});
+            default:
+              return const BiliHttpResponse(
+                statusCode: 404,
+                data: {'code': -404, 'message': 'not found'},
+              );
+          }
+        },
+      );
+      await Future.wait([
+        service.searchVideos('周杰伦'),
+        service.searchVideos('周杰伦'),
+        service.searchVideos('周杰伦'),
+      ]);
+      expect(spiCalls, 1, reason: 'one shared buvid fetch');
+      expect(searchCookies, hasLength(3));
+      for (final cookie in searchCookies) {
+        expect(
+          cookie,
+          contains('buvid3=buvid3v'),
+          reason: 'no search may go out before buvid lands',
+        );
+      }
+    });
+
+    test('a failed buvid fetch is retried, not latched', () async {
+      SharedPreferences.setMockInitialValues({});
+      var spiCalls = 0;
+      final service = BiliMusicService(
+        minInterval: Duration.zero,
+        transport: (request) async {
+          final path = Uri.parse(request.url).path;
+          switch (path) {
+            case '/x/frontend/finger/spi':
+              spiCalls++;
+              if (spiCalls == 1) throw Exception('network down');
+              return ok({'b_3': 'buvid3v', 'b_4': 'buvid4v'});
+            case '/x/web-interface/nav':
+              return ok({
+                'isLogin': false,
+                'wbi_img': {
+                  'img_url':
+                      'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+                  'sub_url':
+                      'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+                },
+              });
+            case '/x/web-interface/wbi/search/type':
+              return ok({'page': 1, 'numPages': 1, 'result': []});
+            default:
+              return const BiliHttpResponse(
+                statusCode: 404,
+                data: {'code': -404, 'message': 'not found'},
+              );
+          }
+        },
+      );
+      await service.searchVideos('周杰伦');
+      expect(service.session.cookie, isNot(contains('buvid3=')));
+      await service.searchVideos('周杰伦');
+      expect(spiCalls, 2, reason: 'second tap retries spi');
+      expect(service.session.cookie, contains('buvid3=buvid3v'));
+    });
+
+    test('audible start needs position to actually advance', () {
+      expect(biliStartAdvanced(Duration.zero, Duration.zero), isFalse);
+      expect(
+        biliStartAdvanced(const Duration(milliseconds: 399), Duration.zero),
+        isFalse,
+      );
+      expect(
+        biliStartAdvanced(const Duration(milliseconds: 400), Duration.zero),
+        isTrue,
+      );
+      expect(
+        biliStartAdvanced(
+          const Duration(seconds: 30),
+          const Duration(seconds: 30),
+        ),
+        isFalse,
+        reason: 'resume point itself is not advancement',
+      );
     });
   });
 }
