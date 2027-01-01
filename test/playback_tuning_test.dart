@@ -134,6 +134,43 @@ void main() {
     expect(highBitrate['cache-pause-wait'], '5');
   });
 
+  test('android TV MPV sheds VO passes and readahead churn (1.1.84)', () {
+    final android = mpvPlaybackProperties(
+      isLive: false, platform: MpvPlatform.android,
+      width: 2848, height: 1596, fps: 24,
+    );
+    // Texture-rendered on a weak TV GPU: no deband/sigmoid/
+    // correct-downscaling/dither passes, bilinear only.
+    expect(android['scale'], 'bilinear');
+    expect(android['deband'], 'no');
+    expect(android['correct-downscaling'], 'no');
+    expect(android['sigmoid-upscaling'], 'no');
+    expect(android['linear-downscaling'], 'no');
+    expect(android['temporal-dither'], 'no');
+    // Relay readahead capped so segment downloads stop
+    // competing with frame compositing; cushion stays deep.
+    expect(android['cache-secs'], '45');
+    expect(android['demuxer-readahead-secs'], '20');
+    // Windows/iOS keep the deep cushion unchanged.
+    final ios = mpvPlaybackProperties(
+      isLive: false, platform: MpvPlatform.ios,
+      width: 3840, height: 2160,
+    );
+    expect(ios['cache-secs'], '120');
+    expect(ios['demuxer-readahead-secs'], '60');
+    final win = mpvPlaybackProperties(
+      isLive: false, platform: MpvPlatform.windows,
+      width: 3840, height: 2160,
+    );
+    expect(win['cache-secs'], '120');
+    // Live Android unchanged.
+    final live = mpvPlaybackProperties(
+      isLive: true, platform: MpvPlatform.android,
+    );
+    expect(live['cache-secs'], '10');
+    expect(live['demuxer-readahead-secs'], '5');
+  });
+
   test('bili audio detection matches relay and CDN m4s only', () {
     // Relay + direct CDN (upstream alignment 1.1.79).
     expect(
