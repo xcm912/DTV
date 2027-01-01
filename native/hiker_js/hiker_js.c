@@ -68,3 +68,32 @@ DTV_EXPORT char *dtv_hiker_eval(const char *source, size_t length) {
 }
 
 DTV_EXPORT void dtv_hiker_free(char *value) { free(value); }
+
+#if defined(__ANDROID__)
+#include <jni.h>
+
+/* JNI bridge for HikerEvalService, which runs in its own
+   :hiker process so a native crash while evaluating untrusted
+   rule code cannot take the main app down with it. */
+JNIEXPORT jbyteArray JNICALL
+Java_com_hoowhoami_echotv_HikerEvalService_nativeEval(
+        JNIEnv *env, jobject thiz, jbyteArray source) {
+    (void)thiz;
+    if (!source) return NULL;
+    jsize length = (*env)->GetArrayLength(env, source);
+    if (length < 0 || length > 64 * 1024 * 1024) return NULL;
+    jbyte *bytes = (*env)->GetByteArrayElements(env, source, NULL);
+    if (!bytes) return NULL;
+    char *output = dtv_hiker_eval((const char *)bytes, (size_t)length);
+    (*env)->ReleaseByteArrayElements(env, source, bytes, JNI_ABORT);
+    if (!output) return NULL;
+    size_t size = strlen(output);
+    jbyteArray result = (*env)->NewByteArray(env, (jsize)size);
+    if (result) {
+        (*env)->SetByteArrayRegion(env, result, 0, (jsize)size,
+                                   (const jbyte *)output);
+    }
+    free(output);
+    return result;
+}
+#endif
