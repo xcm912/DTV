@@ -29,6 +29,10 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
   final _sidebar = FocusScopeNode(debugLabel: 'TV navigation');
   final _content = FocusScopeNode(debugLabel: 'TV content');
   final _navItems = <String, FocusNode>{};
+
+  /// Sidebar paths in declared (screen) order, refreshed each
+  /// build; directional sidebar movement walks this list.
+  List<String> _navOrder = const [];
   bool _sidebarFocusInitialized = false;
   DateTime? _lastBackAtHome;
 
@@ -101,19 +105,20 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
         key != LogicalKeyboardKey.arrowUp) {
       return KeyEventResult.ignored;
     }
-    // Sort by visual position: enhanced-source entries join the map
-    // only once sources exist, so insertion order is not screen order.
-    final items =
-        _navItems.values
-            .where(
-              (item) =>
-                  item.context != null &&
-                  item.canRequestFocus &&
-                  item.context!.findRenderObject()?.attached == true,
-            )
-            .toList()
-          ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
-    final index = items.indexWhere((item) => item.hasFocus);
+    // Walk the declared sidebar order, not rect positions:
+    // after returning from Emby playback the sidebar is scrolled
+    // to its tail and rect-based sorting/filtering left focus
+    // stuck at WebDAV with up doing nothing (Jason 1.1.82).
+    // Declared order is screen order by construction, and a
+    // node whose item is currently built can always be focused
+    // even when scrolled offscreen.
+    final items = [
+      for (final path in _navOrder)
+        if (_navItems[path] case final item?
+            when item.context != null && item.canRequestFocus)
+          item,
+    ];
+    final index = items.indexWhere((item) => item.hasPrimaryFocus);
     final target = index + (key == LogicalKeyboardKey.arrowDown ? 1 : -1);
     if (index < 0) {
       _enterSidebar();
@@ -369,6 +374,10 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
             _navItem(item['path'] as String);
           }
           _navItem('/settings');
+          _navOrder = [
+            for (final item in pcNavItems) item['path'] as String,
+            '/settings',
+          ];
         }
 
         return TvFocusTraversalGroup(
@@ -438,6 +447,9 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                                             bottom: 4,
                                           ),
                                           child: _SidebarItem(
+                                            key: ValueKey(
+                                              'sidebar-${item['path']}',
+                                            ),
                                             icon: item['icon'] as IconData,
                                             label: item['label'] as String,
                                             isActive: isActive,
@@ -463,6 +475,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
                               Padding(
                                 padding: const EdgeInsets.all(16.0),
                                 child: _SidebarItem(
+                                  key: const ValueKey('sidebar-/settings'),
                                   icon: LucideIcons.settings,
                                   label: '系统设置',
                                   isActive: currentPath == '/settings',
@@ -595,6 +608,7 @@ class _SidebarItem extends StatefulWidget {
   final bool autofocus;
 
   const _SidebarItem({
+    super.key,
     required this.icon,
     required this.label,
     required this.isActive,
