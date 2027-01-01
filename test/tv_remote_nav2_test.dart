@@ -303,7 +303,8 @@ void main() {
     expect(_focused(tester, find.text('播放信息')), isTrue);
     await _press(tester, LogicalKeyboardKey.arrowUp);
     expect(_focused(tester, find.text('画面比例')), isTrue);
-    for (var i = 0; i < 3; i++) {
+    // 画面比例 -> 播放信息 -> 显示信息栏 -> 切换播放器 -> 播放倍速
+    for (var i = 0; i < 4; i++) {
       await _press(tester, LogicalKeyboardKey.arrowDown);
     }
     expect(_focused(tester, find.text('播放倍速')), isTrue);
