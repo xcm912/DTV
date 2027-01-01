@@ -76,6 +76,13 @@ class ZenVideoControls extends ConsumerStatefulWidget {
   /// VOD/phone/desktop controls keep their exact behaviour.
   final TvLiveConfig? Function()? tvLiveConfig;
 
+  /// Kernel switch inside the player settings for every video
+  /// playback scene (Jason), same shape as the TV live kernel
+  /// submenu. Empty labels hide it (single-kernel platforms).
+  final List<String> kernelLabels;
+  final int kernelIndex;
+  final ValueChanged<int>? onKernelSelected;
+
   const ZenVideoControls({
     super.key,
     this.isAdBlockingEnabled = true,
@@ -106,6 +113,9 @@ class ZenVideoControls extends ConsumerStatefulWidget {
     this.onTvMediaPlayKey,
     this.tvPreview = false,
     this.tvLiveConfig,
+    this.kernelLabels = const [],
+    this.kernelIndex = 0,
+    this.onKernelSelected,
   });
 
   @override
@@ -132,6 +142,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
   bool _showSpeedSubMenu = false;
   bool _showAspectSubMenu = false;
   bool _showInfoSubMenu = false;
+  bool _showKernelSubMenu = false;
 
   // TV live channel overlay + live settings submenus.
   bool _showChannelList = false;
@@ -415,6 +426,7 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
       _showSpeedSubMenu = false;
       _showAspectSubMenu = false;
       _showInfoSubMenu = false;
+      _showKernelSubMenu = false;
       _liveSubMenu = null;
       _showChannelList = false;
       _displayToggles = true;
@@ -451,11 +463,13 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     if (_showSpeedSubMenu ||
         _showAspectSubMenu ||
         _showInfoSubMenu ||
+        _showKernelSubMenu ||
         _liveSubMenu != null) {
       setState(() {
         _showSpeedSubMenu = false;
         _showAspectSubMenu = false;
         _showInfoSubMenu = false;
+        _showKernelSubMenu = false;
         _liveSubMenu = null;
       });
       _afterFrame(() {
@@ -1580,6 +1594,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                             ? '画面比例'
                             : _showInfoSubMenu
                             ? '播放信息'
+                            : _showKernelSubMenu
+                            ? '切换播放器'
                             : _liveSubMenu == 'source'
                             ? '直播源'
                             : _liveSubMenu == 'line'
@@ -1604,6 +1620,8 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
                       ? _buildSpeedList()
                       : _showAspectSubMenu
                       ? _buildAspectList()
+                      : _showKernelSubMenu
+                      ? _buildKernelList()
                       : _showInfoSubMenu && _videoPlayerController != null
                       ? PlaybackInfoView(
                           video: _videoPlayerController!,
@@ -1803,6 +1821,36 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
     );
   }
 
+  /// Kernel switch: same list shape as the TV live
+  /// kernel submenu — check marks the current kernel quietly,
+  /// the strong focus frame stays unique.
+  Widget _buildKernelList() {
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: [
+        for (final (index, label) in widget.kernelLabels.indexed)
+          _buildSettingItem(
+            focusNode: index == 0 ? _submenuEntryFocus : null,
+            title: label,
+            trailing: index == widget.kernelIndex
+                ? const Icon(
+                    Icons.check,
+                    size: 18,
+                    color: Colors.lightBlueAccent,
+                  )
+                : null,
+            onTap: () {
+              widget.onKernelSelected?.call(index);
+              setState(() => _showKernelSubMenu = false);
+              _afterFrame(() {
+                if (_showSettings) _settingsEntryFocus.requestFocus();
+              });
+            },
+          ),
+      ],
+    );
+  }
+
   Widget _buildMainSettingsList() {
     var first = true;
     Widget item({
@@ -1849,11 +1897,27 @@ class _ZenVideoControlsState extends ConsumerState<ZenVideoControls> {
             ),
           ),
         ],
-        if (widget.onPlaybackEngineChanged != null)
+        if (widget.onPlaybackEngineChanged != null &&
+            widget.kernelLabels.isEmpty)
           item(
             title: '播放内核',
             subtitle: widget.playbackEngineLabel,
             onTap: _pickPlaybackEngine,
+          ),
+        if (widget.kernelLabels.isNotEmpty)
+          item(
+            title: '切换播放器',
+            subtitle:
+                widget.kernelLabels[widget.kernelIndex.clamp(
+                  0,
+                  widget.kernelLabels.length - 1,
+                )],
+            trailing: const Icon(
+              LucideIcons.chevronRight,
+              color: Colors.white38,
+              size: 12,
+            ),
+            onTap: () => _openSubMenu(() => _showKernelSubMenu = true),
           ),
         if (widget.enhancedSettings case final settings?) ...[
           if (_videoPlayerController case final video?

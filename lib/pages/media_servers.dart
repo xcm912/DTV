@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import '../models/site.dart';
+import '../providers/android_tv_provider.dart';
 import '../services/media_server_proxy.dart';
 import '../services/media_server_service.dart';
 import '../services/qr_input_service.dart';
@@ -227,7 +228,11 @@ Future<void> playEmbyFavorite(
     if (episodes.isNotEmpty) {
       firstItem = episodes[initial];
     } else if (type == 'Movie' || type == 'Video' || type == 'Episode') {
-      firstItem = EmbyItem(id: favorite.itemId, name: favorite.title, type: type);
+      firstItem = EmbyItem(
+        id: favorite.itemId,
+        name: favorite.title,
+        type: type,
+      );
     } else {
       throw const FavoriteUnavailable('这个收藏在服务器上没有可播放的内容了');
     }
@@ -629,6 +634,134 @@ class EmbySourcesPage extends ConsumerWidget {
 
 // ------------------------------------------------------------------ WebDAV
 
+/// Folder search row: text field + 手机扫码搜索 + optional
+/// favorite. On TV the QR button sits right of the text field,
+/// where D-pad right is trapped moving the text cursor — the
+/// button was unreachable by remote (Jason 1.1.79). Right at
+/// end-of-text now moves focus to the QR button, left on the
+/// QR button returns to the field. TV only (isTvMode gate);
+/// touch/mouse platforms keep plain cursor behaviour. The QR
+/// button is an OutlinedButton with the theme's own focused
+/// border, so the single strong highlight stays unique.
+class DavFolderSearchBar extends ConsumerStatefulWidget {
+  const DavFolderSearchBar({
+    super.key,
+    required this.controller,
+    required this.query,
+    required this.onChanged,
+    required this.onClear,
+    required this.onQrKeyword,
+    this.trailing,
+  });
+
+  final TextEditingController controller;
+  final String query;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+  final ValueChanged<String> onQrKeyword;
+  final Widget? trailing;
+
+  @override
+  ConsumerState<DavFolderSearchBar> createState() => _DavFolderSearchBarState();
+}
+
+class _DavFolderSearchBarState extends ConsumerState<DavFolderSearchBar> {
+  final _searchFocus = FocusNode(debugLabel: 'webdav folder search');
+  final _qrFocus = FocusNode(debugLabel: 'webdav qr search button');
+
+  bool get _isTv =>
+      isTvMode(context, ref.read(androidTvProvider).value ?? false);
+
+  @override
+  void initState() {
+    super.initState();
+    _searchFocus.onKeyEvent = (node, event) {
+      if (event is! KeyDownEvent || !_isTv) {
+        return KeyEventResult.ignored;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+        final selection = widget.controller.selection;
+        final atEnd =
+            !selection.isValid ||
+            selection.baseOffset >= widget.controller.text.length;
+        if (atEnd) {
+          _qrFocus.requestFocus();
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    };
+  }
+
+  @override
+  void dispose() {
+    _searchFocus.dispose();
+    _qrFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(androidTvProvider);
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            key: const Key('webdav-folder-search'),
+            controller: widget.controller,
+            focusNode: _searchFocus,
+            // Never autofocus: on TV the remote must land
+            // on a movable control, confirm opens editing.
+            decoration: InputDecoration(
+              hintText: '搜索本文件夹',
+              prefixIcon: const Icon(LucideIcons.search),
+              suffixIcon: widget.query.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(LucideIcons.x),
+                      tooltip: '清空搜索',
+                      onPressed: widget.onClear,
+                    ),
+            ),
+            onChanged: widget.onChanged,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: (node, event) {
+            if (event is KeyDownEvent &&
+                event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+                _isTv) {
+              _searchFocus.requestFocus();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: QrInputButton(
+            focusNode: _qrFocus,
+            title: '扫码搜索本文件夹',
+            label: '扫码搜索',
+            fields: [
+              QrFormField(
+                key: 'keyword',
+                label: '搜索关键词',
+                initialValue: widget.query,
+              ),
+            ],
+            onValues: (values) => widget.onQrKeyword(values['keyword'] ?? ''),
+          ),
+        ),
+        if (widget.trailing != null) ...[
+          const SizedBox(width: 4),
+          widget.trailing!,
+        ],
+      ],
+    );
+  }
+}
+
 class _WebDavBrowsePage extends StatefulWidget {
   const _WebDavBrowsePage({required this.server, this.url, this.title});
   final MediaServer server;
@@ -828,60 +961,28 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      key: const Key('webdav-folder-search'),
-                      controller: _searchController,
-                      // Never autofocus: on TV the remote must land
-                      // on a movable control, confirm opens editing.
-                      decoration: InputDecoration(
-                        hintText: '搜索本文件夹',
-                        prefixIcon: const Icon(LucideIcons.search),
-                        suffixIcon: _query.isEmpty
-                            ? null
-                            : IconButton(
-                                icon: const Icon(LucideIcons.x),
-                                tooltip: '清空搜索',
-                                onPressed: _clearSearch,
-                              ),
+              child: DavFolderSearchBar(
+                controller: _searchController,
+                query: _query,
+                onChanged: _setQuery,
+                onClear: _clearSearch,
+                onQrKeyword: (keyword) {
+                  _searchController.text = keyword;
+                  _setQuery(keyword);
+                },
+                // Favorite this series folder (Jason 1.1.63):
+                // home tap plays all its videos as a queue.
+                // The server root is not a series folder.
+                trailing: widget.url == null
+                    ? null
+                    : FavoriteButton(
+                        favorite: webDavFolderFavorite(
+                          widget.server,
+                          widget.url!,
+                          widget.title ?? widget.server.name,
+                          entries: _entries,
+                        ),
                       ),
-                      onChanged: _setQuery,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  QrInputButton(
-                    title: '扫码搜索本文件夹',
-                    label: '扫码搜索',
-                    fields: [
-                      QrFormField(
-                        key: 'keyword',
-                        label: '搜索关键词',
-                        initialValue: _query,
-                      ),
-                    ],
-                    onValues: (values) {
-                      final keyword = values['keyword'] ?? '';
-                      _searchController.text = keyword;
-                      _setQuery(keyword);
-                    },
-                  ),
-                  // Favorite this series folder (Jason 1.1.63):
-                  // home tap plays all its videos as a queue.
-                  // The server root is not a series folder.
-                  if (widget.url != null) ...[
-                    const SizedBox(width: 4),
-                    FavoriteButton(
-                      favorite: webDavFolderFavorite(
-                        widget.server,
-                        widget.url!,
-                        widget.title ?? widget.server.name,
-                        entries: _entries,
-                      ),
-                    ),
-                  ],
-                ],
               ),
             ),
             Expanded(
@@ -973,12 +1074,11 @@ class _WebDavBrowsePageState extends State<_WebDavBrowsePage> {
                                               // Favorite the folder
                                               // without entering it.
                                               FavoriteButton(
-                                                favorite:
-                                                    webDavFolderFavorite(
-                                                      widget.server,
-                                                      entry.href,
-                                                      entry.name,
-                                                    ),
+                                                favorite: webDavFolderFavorite(
+                                                  widget.server,
+                                                  entry.href,
+                                                  entry.name,
+                                                ),
                                                 iconSize: 20,
                                               ),
                                               const Icon(
@@ -1200,6 +1300,18 @@ class _ErrorRetry extends StatelessWidget {
 
 // -------------------------------------------------------------------- Emby
 
+/// Open an Emby item from global search (Jason: Emby has no
+/// in-page search box; the front-end search covers Emby).
+Future<void> openEmbyItem(
+  BuildContext context,
+  MediaServer server,
+  EmbyItem item,
+) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => _EmbyBrowsePage(server: server, item: item),
+  ),
+);
+
 class _EmbyBrowsePage extends StatefulWidget {
   const _EmbyBrowsePage({required this.server, this.item, this.client});
   final MediaServer server;
@@ -1212,7 +1324,6 @@ class _EmbyBrowsePage extends StatefulWidget {
 class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
   late final _client = widget.client ?? EmbyClient(widget.server);
   late Future<List<EmbyItem>> _future = _load();
-  final _searchController = TextEditingController();
 
   Future<List<EmbyItem>> _load() {
     final item = widget.item;
@@ -1236,20 +1347,16 @@ class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
         // Same-season episodes form the queue so finishing one
         // auto-plays the next; movies/search results stay
         // single (unrelated titles must not chain).
-        final episodes =
-            widget.item?.type == 'Season'
-                ? (items.where((e) => e.type == 'Episode').toList()
-                    ..sort((a, b) {
-                      final bySeason = (a.parentIndexNumber ?? 0).compareTo(
-                        b.parentIndexNumber ?? 0,
-                      );
-                      return bySeason != 0
-                          ? bySeason
-                          : (a.indexNumber ?? 0).compareTo(
-                              b.indexNumber ?? 0,
-                            );
-                    }))
-                : const <EmbyItem>[];
+        final episodes = widget.item?.type == 'Season'
+            ? (items.where((e) => e.type == 'Episode').toList()..sort((a, b) {
+                final bySeason = (a.parentIndexNumber ?? 0).compareTo(
+                  b.parentIndexNumber ?? 0,
+                );
+                return bySeason != 0
+                    ? bySeason
+                    : (a.indexNumber ?? 0).compareTo(b.indexNumber ?? 0);
+              }))
+            : const <EmbyItem>[];
         final initial = episodes.indexWhere((e) => e.id == item.id);
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
@@ -1291,46 +1398,14 @@ class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
     );
   }
 
-  void _search() {
-    final term = _searchController.text.trim();
-    if (term.isEmpty) return;
-    setState(() => _future = _client.search(term));
-  }
-
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
     return SourcePageShell(
       title: item?.name ?? widget.server.name,
       palette: SourcePalette.emby,
-      actions: [
-        // Favorite the series/season being browsed (1.1.63).
-        if (item != null &&
-            const {'Series', 'Season'}.contains(item.type))
-          FavoriteButton(favorite: embyItemFavorite(widget.server, item)),
-      ],
       body: Column(
         children: [
-          if (widget.item == null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _searchController,
-                      decoration: const InputDecoration(
-                        hintText: '搜索 Emby 影音库',
-                        prefixIcon: Icon(LucideIcons.search),
-                      ),
-                      onSubmitted: (_) => _search(),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(onPressed: _search, child: const Text('搜索')),
-                ],
-              ),
-            ),
           Expanded(
             child: FutureBuilder<List<EmbyItem>>(
               future: _future,
@@ -1384,35 +1459,6 @@ class _EmbyBrowsePageState extends State<_EmbyBrowsePage> {
                                           ),
                                   ),
                                 ),
-                                // Favorite without opening (movies
-                                // play on tap, so the heart is
-                                // their only entry; 1.1.63).
-                                if (const {
-                                  'Movie',
-                                  'Series',
-                                  'Season',
-                                  'Episode',
-                                  'Video',
-                                }.contains(item.type))
-                                  Positioned(
-                                    top: 2,
-                                    right: 2,
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.35,
-                                        ),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: FavoriteButton(
-                                        favorite: embyItemFavorite(
-                                          widget.server,
-                                          item,
-                                        ),
-                                        iconSize: 18,
-                                      ),
-                                    ),
-                                  ),
                               ],
                             ),
                           ),

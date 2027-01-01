@@ -289,10 +289,22 @@ class HikerRuntime {
       ? _runWorker(source)
       : Isolate.run(() => _runNative(source));
 
-  static Future<String> _evaluateNative(String source) {
-    final hasModules = source.contains('"pages":[{');
-    if (Platform.isWindows) return _windows(source, preferWebView: hasModules);
-    if (Platform.isAndroid) return hasModules ? _runAndroidWebView(source) : Isolate.run(() => _runNative(source));
+  static Future<String> _evaluateNative(String source) async {
+    // Module rules (pages) used to be forced into a detached
+    // WebView on Android/Windows; on TV boxes that WebView never
+    // finishes loading or never delivers the JS channel message,
+    // so every such mini-program died with 运行组件响应超时
+    // (Jason, 独播库/七味影视). The native QuickJS component runs
+    // the same rules in milliseconds, so it goes first everywhere
+    // and the WebView is only a fallback.
+    if (Platform.isWindows) return _windows(source);
+    if (Platform.isAndroid) {
+      try {
+        return await Isolate.run(() => _runNative(source));
+      } catch (_) {
+        return _runAndroidWebView(source);
+      }
+    }
     final evaluation = _nativeQueue.then((_) => _runIos(source));
     _nativeQueue = evaluation.then<void>(
       (_) {},

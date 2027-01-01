@@ -11,6 +11,7 @@ import '../services/config_service.dart';
 import '../services/hiker_service.dart';
 import '../services/catpaw_service.dart';
 import '../services/tvbox_service.dart';
+import '../services/media_server_service.dart';
 import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
 import '../models/site.dart';
@@ -24,6 +25,7 @@ import '../widgets/hiker_cover.dart';
 import '../providers/settings_provider.dart';
 import 'video_detail.dart';
 import 'hiker.dart';
+import 'media_servers.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -180,12 +182,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final hikerService = ref.read(hikerServiceProvider);
     final webService = ref.read(webSourceServiceProvider);
     final catPawService = ref.read(catPawServiceProvider);
-    final (sites, stations, miniPrograms, web, cats) = await (
+    final (sites, stations, miniPrograms, web, cats, embyServers) = await (
       configService.getSites().catchError((Object _) => <SiteConfig>[]),
       tvBoxService.sources().catchError((Object _) => <TvBoxSource>[]),
       HikerService.supported ? hikerService.sources().catchError((Object _) => <HikerSource>[]) : Future.value(<HikerSource>[]),
       webService.sources().catchError((Object _) => <WebSource>[]),
       catPawService.sources().catchError((Object _) => <CatPawSource>[]),
+      ref.read(embyStoreProvider).servers().catchError((Object _) => <MediaServer>[]),
     ).wait;
     if (!mounted || request != _searchRequest) return;
     final activeSites = sites.where((s) => !s.disabled).toList();
@@ -194,7 +197,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     final websites = web.where((source) => source.enabled);
     final catSources = cats.where((source) => source.enabled);
-    if (activeSites.isEmpty && tvBoxSources.isEmpty && hikerSources.isEmpty && websites.isEmpty && catSources.isEmpty) {
+    final emby = embyServers.where((server) => server.enabled).toList();
+    if (activeSites.isEmpty && tvBoxSources.isEmpty && hikerSources.isEmpty && websites.isEmpty && catSources.isEmpty && emby.isEmpty) {
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -209,6 +213,23 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       publishTogether: true,
       extraSources: [
         for (final source in tvBoxSources) () => tvBoxService.search(source, searchText),
+        // Emby has no in-page search (Jason); front-end search
+        // covers every enabled Emby server.
+        for (final server in emby)
+          () async => [
+            for (final item in await EmbyClient(server).search(searchText))
+              VideoDetail(
+                id: item.id,
+                title: item.name,
+                poster: item.imageUrl ?? '',
+                playGroups: const [],
+                source: 'emby:${server.id}',
+                sourceName: 'Emby·${server.name}',
+                year: item.productionYear?.toString(),
+                desc: item.overview,
+                typeName: item.type,
+              ),
+          ],
       ],
       catPawSources: [
         for (final source in catSources) () => catPawService.search(source, searchText),
@@ -723,7 +744,31 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Future<void> _openResult(VideoDetail item, List<VideoDetail>? group) async {
-    if (item.isHiker && (group == null || group.length == 1)) {
+    if (item.source.startsWith('emby:')) {
+      final servers = await ref.read(embyStoreProvider).servers();
+      if (!mounted) return;
+      final server = servers
+          .where((s) => s.id == item.source.substring(5) && s.enabled)
+          .firstOrNull;
+      if (server == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('此 Emby 服务器已停用或删除')),
+        );
+        return;
+      }
+      await openEmbyItem(
+        context,
+        server,
+        EmbyItem(
+          id: item.id,
+          name: item.title,
+          type: item.typeName ?? 'Movie',
+          overview: item.desc,
+          productionYear: int.tryParse(item.year ?? ''),
+          imageUrl: item.poster.isEmpty ? null : item.poster,
+        ),
+      );
+    } else if (item.isHiker && (group == null || group.length == 1)) {
       final sources = await ref.read(hikerServiceProvider).sources();
       if (!mounted) return;
       final source = sources.where((source) => source.id == item.source && source.enabled).firstOrNull;

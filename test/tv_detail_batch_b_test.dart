@@ -127,7 +127,8 @@ void main() {
     expect(find.textContaining('⭐ 8.8'), findsOneWidget);
     expect(find.byKey(const ValueKey('tv-detail-poster')), findsNothing,
         reason: '左长方形海报已去掉');
-    expect(find.text('简介'), findsWidgets);
+    expect(find.text('演职人员'), findsWidgets);
+    expect(find.text('剧情简介'), findsNothing, reason: '下方重复简介已去掉');
     expect(find.textContaining('站源：源站1'), findsOneWidget);
     expect(find.text('选集'), findsWidgets);
     expect(find.text('换源'), findsOneWidget);
@@ -153,14 +154,14 @@ void main() {
     expect(epDeco.color!.a, lessThan(0.3), reason: '选集 chip 浅色半透明');
     expect(find.textContaining('源站2  12 集'), findsOneWidget);
 
-    // Action row right reaches 简介; down lands on the source row,
+    // Action row right reaches 演职人员; down lands on the source row,
     // down again on episodes; right to episode 2, confirm goes
     // fullscreen playing episode 2.
     await _press(tester, LogicalKeyboardKey.arrowRight);
     expect(
       FocusManager.instance.primaryFocus?.debugLabel,
       'tv-detail-desc-btn',
-      reason: '操作排右键到简介',
+      reason: '操作排右键到演职人员',
     );
     await _press(tester, LogicalKeyboardKey.arrowLeft);
     await _press(tester, LogicalKeyboardKey.arrowDown); // sources
@@ -218,12 +219,12 @@ void main() {
     }
 
     for (final key in [
-      LogicalKeyboardKey.arrowRight, // 简介 in action row
+      LogicalKeyboardKey.arrowRight, // 演职人员 in action row
       LogicalKeyboardKey.arrowDown, // sources
       LogicalKeyboardKey.arrowRight,
       LogicalKeyboardKey.arrowDown, // episodes
       LogicalKeyboardKey.arrowRight,
-      LogicalKeyboardKey.arrowDown, // description
+      LogicalKeyboardKey.arrowDown, // cast
       LogicalKeyboardKey.arrowUp, // episodes
       LogicalKeyboardKey.arrowUp, // sources
       LogicalKeyboardKey.arrowUp, // action row
@@ -241,9 +242,9 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('TV favorite toggles and description expands', (tester) async {
+  testWidgets('TV favorite toggles and cast zone reachable', (tester) async {
     await pumpDetail(tester);
-    await _press(tester, LogicalKeyboardKey.arrowRight); // 简介
+    await _press(tester, LogicalKeyboardKey.arrowRight); // 演职人员
     await _press(tester, LogicalKeyboardKey.arrowRight); // 收藏
     await _press(tester, LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
@@ -251,15 +252,17 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getStringList('favorites'), isNotEmpty);
 
-    // Down through sources/episodes to the description zone.
+    // Down through sources/episodes to the cast zone (TMDB miss
+    // in tests shows the quiet empty row, still remote-reachable).
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
-    expect(find.text('展开简介'), findsOneWidget);
-    await _press(tester, LogicalKeyboardKey.select);
-    await tester.pumpAndSettle();
-    expect(find.text('收起简介'), findsOneWidget);
-    // Left from description goes straight home.
+    expect(find.text('暂无演职人员'), findsOneWidget);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'tv-detail-cast-empty',
+    );
+    // Left from cast goes straight home.
     await _press(tester, LogicalKeyboardKey.arrowLeft);
     expect(_playFocused(), isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
