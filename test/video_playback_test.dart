@@ -13,6 +13,7 @@ import 'package:echotv/services/ad_block_service.dart';
 import 'package:echotv/services/config_service.dart';
 import 'package:echotv/services/ios_video_backend.dart';
 import 'package:echotv/services/playback_tuning.dart';
+import 'package:echotv/services/player_kernel.dart';
 import 'package:echotv/widgets/video_controls.dart';
 import 'package:echotv/services/live_service.dart';
 import 'package:echotv/services/live_playback_service.dart';
@@ -38,6 +39,7 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    PlayerKernelStore.resetForTest();
     final previous = VideoPlayerPlatform.instance;
     video = _VideoPlatform();
     VideoPlayerPlatform.instance = video;
@@ -726,10 +728,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(LucideIcons.settings));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('播放内核'));
+    await tester.tap(find.text('切换播放器'));
     await tester.pumpAndSettle();
-    expect(find.byType(SimpleDialog), findsOneWidget);
-    await tester.tap(find.text('高兼容播放器'));
+    await tester.tap(find.text('MPV'));
     await tester.pump();
     expect(compatibility.sources, hasLength(1));
     compatibility.ready(0);
