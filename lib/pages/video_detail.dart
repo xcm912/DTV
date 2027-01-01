@@ -168,11 +168,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   final _tvFavoriteFocus = FocusNode(debugLabel: 'tv-detail-favorite');
   final _tvAutoplayFocus = FocusNode(debugLabel: 'tv-detail-autoplay');
   final _tvSortFocus = FocusNode(debugLabel: 'tv-detail-sort');
-  final _tvDescFocus = FocusNode(debugLabel: 'tv-detail-description');
+  final _tvDescFocus = FocusNode(debugLabel: 'tv-detail-cast-empty');
+  final _tvCastFocus = <int, FocusNode>{};
   final _tvLineFocus = <int, FocusNode>{};
   final _tvVersionFocus = <VideoDetail, FocusNode>{};
   final _tvZoneMemory = <int, FocusNode>{};
-  bool _tvDescExpanded = false;
   bool _isFavorite = false;
   // TMDB backdrop art for the TV detail background; null keeps the
   // blurred poster backdrop (no match / offline / TMDB disabled).
@@ -1282,6 +1282,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     _tvAutoplayFocus.dispose();
     _tvSortFocus.dispose();
     _tvDescFocus.dispose();
+    for (final node in _tvCastFocus.values) {
+      node.dispose();
+    }
     for (final node in _tvLineFocus.values) {
       node.dispose();
     }
@@ -1458,9 +1461,9 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
   bool get _isTv =>
       isTvMode(context, ref.read(androidTvProvider).value ?? false);
 
-  /// TV-only: match this title on TMDB and use its backdrop art as
-  /// the detail background. Any miss/failure leaves the poster
-  /// backdrop in place, silently.
+  /// TV-only: match this title on TMDB for backdrop art plus the
+  /// 演职人员 row. Any miss/failure leaves the poster backdrop
+  /// and an empty cast row, silently.
   Future<void> _loadTmdbBackdrop() async {
     try {
       final settings = await ref.read(configServiceProvider).getTmdbSettings();
@@ -1476,16 +1479,21 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
               (m, group) => group.urls.length > m ? group.urls.length : m,
             ),
           );
-      final url = await ref
+      final details = await ref
           .read(tmdbServiceProvider)
-          .findBackdropUrl(
+          .findDetails(
             settings: settings,
             title: widget.subject.title,
             year: widget.subject.year,
             isTvHint: episodeHint > 1,
           );
-      if (mounted && url != null && url != _tmdbBackdropUrl) {
-        setState(() => _tmdbBackdropUrl = url);
+      if (mounted && details != null) {
+        setState(() {
+          _tmdbDetails = details;
+          if (details.backdropUrl != null) {
+            _tmdbBackdropUrl = details.backdropUrl;
+          }
+        });
       }
     } catch (_) {}
   }
