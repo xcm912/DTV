@@ -12,6 +12,7 @@ import 'package:webview_flutter/webview_flutter.dart' as mobile;
 import 'package:webview_windows/webview_windows.dart' as desktop;
 
 import '../services/hiker_http.dart';
+import '../services/media_server_proxy.dart';
 import '../services/web_source_discovery.dart';
 import '../services/web_source_service.dart';
 import '../models/site.dart';
@@ -358,6 +359,44 @@ class _WebSourceViewPageState extends State<WebSourceViewPage> {
     }
   }
 
+  /// A playable HTTP(S) URI for a fm.play address. Some web
+  /// sources push a data: DASH MPD / HLS playlist instead of a
+  /// URL (bili-1k4.pages.dev builds the MPD in-page); host that
+  /// manifest on the loopback relay so the native player can
+  /// open it. blob:/other data: cannot leave the page.
+  Future<Uri?> _playableUri(Object? value) async {
+    final http = HikerHttp.url(value, widget.source.address);
+    if (http != null) return http;
+    if (value is! String || value.length > 3 * 1024 * 1024) return null;
+    final match = RegExp(
+      r'^data:(application/dash\+xml|application/vnd\.apple\.mpegurl|application/x-mpegurl)(;charset=[^;,]+)?(;base64)?,(.*)$',
+      caseSensitive: false,
+      dotAll: true,
+    ).firstMatch(value.trim());
+    if (match == null) return null;
+    final isDash = match.group(1)!.toLowerCase().contains('dash');
+    final List<int> bytes;
+    try {
+      bytes = match.group(3) != null
+          ? base64Decode(match.group(4)!.replaceAll(RegExp(r'\s'), ''))
+          : utf8.encode(Uri.decodeComponent(match.group(4)!));
+    } on FormatException {
+      return null;
+    }
+    if (bytes.isEmpty || bytes.length > 2 * 1024 * 1024) return null;
+    final text = utf8.decode(bytes, allowMalformed: true);
+    if (isDash ? !text.contains('<MPD') : !text.contains('#EXTM3U')) {
+      return null;
+    }
+    return MediaServerProxy.openContent(
+      bytes,
+      name: isDash ? 'manifest.mpd' : 'playlist.m3u8',
+      contentType: isDash
+          ? 'application/dash+xml'
+          : 'application/vnd.apple.mpegurl',
+    );
+  }
+
   Future<void> _receive(Object? message) async {
     if (message is! String || message.length > 256 * 1024 || !mounted) return;
     final Object? decoded;
@@ -386,8 +425,16 @@ class _WebSourceViewPageState extends State<WebSourceViewPage> {
             _storageWrites = job.then<void>((_) {}, onError: (Object _, StackTrace _) {});
             await job;
           case 'play':
-            final uri = HikerHttp.url(args['url'], widget.source.address);
-            if (uri == null) throw const FormatException('网页未返回可播放的 HTTP(S) 地址');
+            final uri = await _playableUri(args['url']);
+            if (uri == null) {
+              final raw = args['url'];
+              final scheme = raw is String
+                  ? Uri.tryParse(raw.trim())?.scheme ?? ''
+                  : '';
+              throw FormatException(scheme.isEmpty || scheme == 'http' || scheme == 'https'
+                  ? '网页未返回可播放的 HTTP(S) 地址'
+                  : '网页推给播放器的是 $scheme: 地址，软件播放器无法直接打开（需 HTTP 直链或 DASH/HLS 清单）');
+            }
             if (!mounted) return;
             final title = args['title'];
             // Optional episode list from the page script:
@@ -399,7 +446,7 @@ class _WebSourceViewPageState extends State<WebSourceViewPage> {
             if (rawEpisodes is List) {
               for (final raw in rawEpisodes.take(2000)) {
                 if (raw is! Map) continue;
-                final episodeUrl = HikerHttp.url(raw['url'], widget.source.address);
+                final episodeUrl = await _playableUri(raw['url']);
                 if (episodeUrl == null) continue;
                 final episodeTitle = raw['title'];
                 episodes.add((
@@ -417,12 +464,18 @@ class _WebSourceViewPageState extends State<WebSourceViewPage> {
               initial = episodes.indexWhere((e) => e.url == uri);
               if (initial < 0) initial = 0;
             }
+            if (!mounted) return;
             unawaited(Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => PlayPage(
               videoUrl: uri.toString(),
               title: title is String && title.isNotEmpty ? title : widget.source.title,
               isLive: false, httpHeaders: HikerHttp.headers(args['headers']),
               episodeTitles: episodes.map((e) => e.title).toList(),
               initialEpisode: initial,
+              autoFullscreen: args['fullscreen'] == true,
+              initialPosition: args['position'] is num &&
+                      (args['position'] as num) > 0
+                  ? (args['position'] as num).toDouble()
+                  : null,
               resolveEpisode: episodes.length > 1
                   ? (index) async => (url: episodes[index].url, headers: episodes[index].headers)
                   : null,

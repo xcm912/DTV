@@ -4,6 +4,7 @@ import 'package:chewie/chewie.dart';
 import 'package:echotv/pages/play.dart';
 import 'package:echotv/services/tvbox_service.dart' show TvBoxPlayback;
 import 'package:echotv/widgets/video_player.dart';
+import 'package:echotv/widgets/windows_fullscreen.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,65 @@ void main() {
     VideoPlayerPlatform.instance = video;
     addTearDown(() => VideoPlayerPlatform.instance = previous);
   });
+
+for (final auto in [true, false]) {
+    testWidgets('PlayPage autoFullscreen=$auto ${auto ? 'enters real Windows fullscreen by itself' : 'stays embedded by default'}', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMessageHandler(
+        'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+        (_) async => const StandardMessageCodec().encodeMessage([null]),
+      );
+      var windowFullscreen = false;
+      messenger.setMockMethodCallHandler(const MethodChannel('window_manager'), (call) async {
+        if (call.method == 'isFullScreen') return windowFullscreen;
+        if (call.method == 'setFullScreen') {
+          windowFullscreen = call.arguments['isFullScreen'] as bool;
+        }
+        return null;
+      });
+      await tester.pumpWidget(ProviderScope(child: MaterialApp(
+        home: PlayPage(title: '网页源全屏', videoUrl: 'https://fixture.test/0.mp4',
+          isLive: false, autoFullscreen: auto, initialPosition: 42),
+      )));
+      await tester.pump();
+      video.ready(0);
+      // The 300ms retry timer drives enterFullscreen once ready;
+      // pumpAndSettle alone would stop before its next tick.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      await tester.pumpAndSettle();
+      // Window fullscreen applies through an async pending chain.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+      final chewie = tester
+          .widgetList<ChewieControllerProvider>(find.byType(ChewieControllerProvider, skipOffstage: false))
+          .first
+          .controller;
+      expect(chewie.isFullScreen, auto);
+      if (auto) {
+        expect(video.seeks, contains(const Duration(seconds: 42)),
+            reason: 'fm.play position resumes where the web player left off');
+      }
+      expect(find.byType(WindowsFullscreenVideo, skipOffstage: false),
+          auto ? findsOneWidget : findsNothing);
+      expect(windowFullscreen, auto,
+          reason: 'Windows window fullscreen (taskbar hidden) only when autoFullscreen');
+      if (auto) {
+        chewie.exitFullScreen();
+        await tester.pumpAndSettle();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pumpAndSettle();
+        expect(windowFullscreen, isFalse);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.windows]) {
     testWidgets('fullscreen next, automatic advance and failed resolution keep one route on $platform', (tester) async {

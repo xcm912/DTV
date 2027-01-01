@@ -31,6 +31,15 @@ class PlayPage extends ConsumerStatefulWidget {
   final double? playbackSpeed;
   final ValueChanged<double>? onPlaybackSpeedChanged;
 
+  /// Enter true fullscreen as soon as the player is ready (web
+  /// sources pass fm.play {fullscreen:true} from their fullscreen
+  /// button; without it the player stays embedded in the shell).
+  final bool autoFullscreen;
+
+  /// Resume offset (seconds) for the first episode only, e.g. a web
+  /// source handing over mid-playback via fm.play {position}.
+  final double? initialPosition;
+
   /// Label for the episode/playlist picker (music uses 播放列表).
   final String playlistLabel;
 
@@ -57,6 +66,8 @@ class PlayPage extends ConsumerStatefulWidget {
     this.episodeFormat,
     this.playbackSpeed,
     this.onPlaybackSpeedChanged,
+    this.autoFullscreen = false,
+    this.initialPosition,
     this.playlistLabel = '选集',
     this.loopPlaylist = false,
   });
@@ -77,12 +88,59 @@ class _PlayPageState extends ConsumerState<PlayPage> {
   String? _reloadError;
   int? _requestedEpisode;
   Timer? _sleepTimer;
+  Timer? _fullscreenTimer;
   int _sleepMinutes = 0;
   late final IduanJuVideoSettings? _enhanced = switch (widget.enhancedPreferences) {
     final prefs? => IduanJuVideoSettings(prefs),
     null => null,
   };
   late double? _speed = widget.playbackSpeed;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoFullscreen) {
+      // The Chewie controller only exists once the stream opens,
+      // so keep asking until fullscreen is entered, playback
+      // fails, or a bounded wait runs out. Entering fullscreen
+      // uses the same route as the player's own fullscreen
+      // button, so Windows also gets real window fullscreen
+      // (taskbar/title bar hidden) via WindowsFullscreenVideo.
+      var attempts = 0;
+      var lastEnterAttempt = -100;
+      bool tryEnter() {
+        attempts++;
+        final player = _playerKey.currentState;
+        if (!mounted || attempts > 100 ||
+            player?.hasPlaybackError == true) {
+          return true;
+        }
+        if (player?.isFullscreenRouteActive == true) return true;
+        // After a successful enter call the route push is in
+        // flight; calling again too soon would stack a second
+        // fullscreen route. Only re-ask after ~1s, which also
+        // covers the flag-set-before-host-mounted case.
+        if (attempts - lastEnterAttempt < 5) return false;
+        if (player?.enterFullscreen() == true) {
+          lastEnterAttempt = attempts;
+          return player!.isFullscreenRouteActive;
+        }
+        return false;
+      }
+      // First try right after the first frame so fullscreen feels
+      // immediate, then keep retrying while the stream opens.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (tryEnter()) return;
+        _fullscreenTimer =
+            Timer.periodic(const Duration(milliseconds: 200), (timer) {
+          if (tryEnter()) {
+            timer.cancel();
+            if (identical(_fullscreenTimer, timer)) _fullscreenTimer = null;
+          }
+        });
+      });
+    }
+  }
 
   void _setSleepTimer(int minutes) {
     _sleepTimer?.cancel();
@@ -98,6 +156,7 @@ class _PlayPageState extends ConsumerState<PlayPage> {
 
   @override
   void dispose() {
+    _fullscreenTimer?.cancel();
     _sleepTimer?.cancel();
     _enhanced?.dispose();
     super.dispose();
@@ -203,7 +262,11 @@ class _PlayPageState extends ConsumerState<PlayPage> {
                           _speed = speed;
                           widget.onPlaybackSpeedChanged?.call(speed);
                         },
-                        initialPosition: widget.resumeEpisode?.call(current),
+                        initialPosition: attempt == 0 &&
+                                current == widget.initialEpisode &&
+                                widget.initialPosition != null
+                            ? widget.initialPosition
+                            : widget.resumeEpisode?.call(current),
                         onProgress: widget.onEpisodeProgress == null || widget.isLive
                             ? null : (position, duration, {isFinal = false}) {
                           if (_finishedAttempt != attempt && position.inSeconds > 0 &&

@@ -3,33 +3,30 @@
 更新说明只维护这一个文件，不再一个版本一个文件（规范见 [docs/RELEASING.md](docs/RELEASING.md)）。顶部标记之间是最新版的详细说明，打包 workflow 提取这一段作 GitHub Release 说明；标记下方按版本倒序保留各版摘要。写新版时：把上一版详细段换成一句话摘要移到标记下方，再把新版详细说明写进标记之间。每版独立撰写，禁止复制上一版文案。
 
 <!-- release-notes:start -->
-## 1.1.84（2027-01-01）— TV WebDAV 网盘掉帧卡顿修复 + OK影视播放器调研
+## 1.1.85（2027-01-01）— 网页源 fm.play 自动真全屏 + 进度续播
 
-Jason 实测 TV 端 WebDAV 播放网盘源掉帧非常厉害、全网盘都卡（截图：HW H264 1596P 24FPS 0.0Mbps 缓冲36s 丢帧458/分钟（累计233），00:10/23:04），并让看 OK影视的 3 种播放器、能利用直接拿。OK影视文件在他谷歌云盘（电视32位 5.1.6 共存版），Google Drive 以 cannotDownloadAbusiveFile 拒绝下载、未绕过，按公开渠道调研。
+Jason 实测（Windows，哔哩听歌听书视频版）：点「全屏」后 fm.play 打开软件原生播放器，但嵌在内容区，左侧栏、顶部标题栏、Windows 任务栏都还在，不是真全屏，还要再手动点播放器右下角全屏图标；且起播有点慢、不是马上全屏、要转一下重新加载。另实测增强功能添加网页源 https://bili-1k4.pages.dev/ 能打开不能播放，提示「[推给播放器] 网页未返回可播放的 HTTP(S) 地址」——实抓该站页面确认：它在页内拼 DASH MPD、以 data:application/dash+xml;base64 推给 fm.play（分片 BaseURL 走该站 /webResource 网关带 Referer/UA），宿主只认 HTTP(S) 故拒绝。
 
 ### 根因与修复
 
-- **缓冲 36s 仍丢帧 = 渲染/供数抖动，不是断供**。截图统计来自 MPV 内核：安卓 MPV 经 media_kit 在 Flutter 纹理上以源分辨率渲染（安卓 setSize 是 no-op，纹理封顶在安卓不生效）+ mediacodec copy-back，电视盒 GPU 本就吃紧；此前安卓走的是 iOS 的轻量缩放分支，deband/sigmoid/correct-downscaling/linear-downscaling/抖动等 VO 额外遍全开着（Windows 1.1.61 已卸、安卓漏了）。本版安卓/iOS 与 Windows 对齐卸掉这些遍，只留 bilinear。
-- **中转与渲染抢 CPU**：60 秒预读让 Dart 中转持续 12 并发分段下载+缓存拷贝，与同进程的帧合成抢电视盒 CPU，缓冲越满越卡。安卓预读上限 20 秒、缓存 45 秒，中转分段并发安卓 12→6（6 连接聚合仍远超 1596P/4K 码率）；Windows/iOS 深缓冲与 12 并发不变，139 单连接策略不变。
-- **统计口径误导**：packet-video-bitrate 开头几秒约 0 却打印 0.0Mbps，贴着 36s 缓冲像断供——低于 0.1Mbps 不显示；丢帧速率窗口 10 秒把启动爆发外推成 458/分钟——窗口下限改 20 秒，累计数照常显示。
-
-### OK影视三种播放器调研结论
-
-- OK影视是 FongMi（蜂蜜版）的衍生分支（okcaptain/TV），三种内核为 EXO（Media3/ExoPlayer）/ IJK（IJKPlayer，FFmpeg 软解）/ MPV（新版 FongMi 系），均为原生安卓播放器、直出 SurfaceView 硬件层，不经 Flutter 纹理拷贝——这是它在电视盒上顺滑的根本原因，代码是原生 Java/Kotlin + 预编译 aar，搬不进 Flutter 架构，硬搬等于重写播放层。
-- 能借鉴的已借鉴：内核可切换（DTV 已有 ExoPlayer/MPV 切换播放器，TV 盒子默认 ExoPlayer 直出最稳，MPV 作兼容兜底）、硬解优先软解兜底、缓冲时长克制（本版预读/并发下调即此思路）。IJK 已多年停更且与 MPV 软解能力重叠，不引入。
+- **fm.play 没带全屏意图**：SDK 的 fm.play 只转发 url/title/headers，宿主 play 分支 push 的 PlayPage 没有自动全屏参数，所以播放器只是嵌在壳里。真全屏通道本身一直有（Chewie 全屏路由 + WindowsFullscreenVideo 调 windowManager.setFullScreen 隐藏任务栏/标题栏），缺的是触发。
+- SDK 转发 options.fullscreen/position/episodes/index；宿主把 fullscreen 传给 PlayPage 新增 autoFullscreen、position 传给新增 initialPosition（仅首集首播生效，切集不重复跳）。
+- PlayPage 首帧后立即尝试 enterFullscreen、之后每 200ms 重试（上限约 20 秒、播放失败即停），成功以全屏路由真上屏为准；两次进入调用间隔约 1 秒防叠第二个全屏路由。enterFullscreen 补了「标志已置但宿主未挂载、路由没推」的重置重通知，TV 详情大播放键同受益。
+- 默认不传 fullscreen 的 fm.play 行为不变（音频类网页源不会被强行全屏）；TV/手机走同一全屏路由，遥控/触摸行为不变。
+- **data: 清单可播**：宿主 play 分支接受 data:application/dash+xml 与 data: HLS 播放列表（base64/明文，校验 <MPD/#EXTM3U 与大小上限），解码后经本地中转 openContent 托管为 manifest.mpd/playlist.m3u8 给原生播放器（选集 episodes 同样转换）；.mpd 地址给播放器 VideoFormat.dash 提示。blob: 等无法离开页面的地址给可懂提示（写明 scheme 与需 HTTP 直链或 DASH/HLS 清单），不再只有一句未返回地址。
 
 ### 真实验证
 
-- 定向测试：playback_tuning（安卓 VO 卸遍/预读上限/Win·iOS 不变/直播不变）、playback_info（启动丢帧不外推、0.0Mbps 隐藏）、media_server 中转全套（分段并行/预算/139 全链路）全绿。
-- 真机待 Jason 验：TV WebDAV 各网盘掉帧/卡顿是否改善（MPV 与 ExoPlayer 两内核都试）、播放信息丢帧速率。不声称已在他设备修好。
+- 定向测试全绿：fullscreen_episode 新增 Windows autoFullscreen=true 自动进全屏路由+窗口 setFullScreen(true)、退出恢复 false、position=42 秒 seek 续播；autoFullscreen=false 保持内嵌不全屏；web_source 断言 SDK 转发 fullscreen/position/episodes/index；media_server 新增 openContent 托管 MPD（200/类型/内容/HEAD 长度）。bili-1k4 站点实抓验证其推流形态为 data: MPD+网关 BaseURL；其分片网关与 B站 playurl 在 Muse 机房出口未做完整播放验证，真机待 Jason 验该站能播。
+- 真机待 Jason 验：Win 网页源播放中点全屏 → 软件播放器自动真全屏（任务栏/侧栏消失）→ 从原进度继续；bili-1k4 网页源点播能出画面。不声称已在他设备修好。
 
 ### 完整回归清单（逐项验证方式）
 
-- 采集播放/去广告：采集路径冻结零改动（本版只动 MPV 调优参数、安卓中转并发、统计显示）；全量测试采集/去广告用例全绿。
-- WebDAV 各网盘/照片/音频/文件夹搜索：media_server 中转单测全绿（115/123/139/189/百度/夸克策略、Range、4K 预算）。
-- Emby/直播/FM/Bili音乐/海阔：对应单测全绿，本版未改其代码路径（Bili 音频仍走 mpv 默认参数，检测范围单测锁定）。
-- TV 焦点/详情演职/切换播放器/收藏/音量/HDR/选集/快捷码/Win 桌面：全量测试逐项覆盖全绿。
+- 采集播放/去广告：采集路径冻结零改动（本版只动网页源 SDK/宿主 play 分支、PlayPage 新增可选参数、enterFullscreen 重通知）；全量测试采集/去广告用例全绿。
+- WebDAV 各网盘/照片/音频/文件夹搜索、Emby、直播、FM、Bili音乐、海阔：对应单测全绿，本版未改其代码路径；PlayPage 默认参数不变，其他入口打开播放器行为与 1.1.84 一致。
+- TV 焦点/详情演职/切换播放器/收藏/音量/HDR/选集/快捷码/Win 桌面：全量测试逐项覆盖全绿；全屏连播单路由用例（安卓/iOS/Windows）全绿。
 <!-- release-notes:end -->
+- **1.1.84**：TV WebDAV 掉帧修复——安卓 MPV 卸 VO 额外遍、预读 20 秒、中转并发 12→6、统计口径修正；OK影视三播放器调研（EXO/IJK/系统，原生直出搬不进 Flutter）。
 - **1.1.83**：TV 三处回归修复——139 转码 HLS 先 probe 再命名、海阔隔离进程 8MB 栈+自动重试、TV 侧栏按声明顺序导航。
 - **1.1.82**：闪退深挖——安卓海阔规则评估进程隔离（独立 :hiker 进程，规则原生崩溃只杀该进程、主程序出可读提示不闪退），评估面包屑落崩溃日志。
 - **1.1.81**：闪退紧急修复（海阔原生串行+库常驻，未解决真机闪退，1.1.82 改进程隔离）、采集起播提速（自动选源窗口 600ms、测速并发 2）。

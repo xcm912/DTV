@@ -49,6 +49,8 @@ import 'dart:math';
 class MediaServerProxy {
   static Future<HttpServer>? _server;
   static final _sessions = <String, _Session>{};
+  static final _contents =
+      <String, ({List<int> bytes, String contentType, DateTime used})>{};
   static final _random = Random.secure();
 
   /// Segment size / concurrency for parallel upstream reads.
@@ -323,6 +325,34 @@ class MediaServerProxy {
     return Uri.http('127.0.0.1:${server.port}', '/$token/${name ?? 'media'}');
   }
 
+  /// Host an in-memory manifest (a web source pushed a
+  /// data:application/dash+xml MPD or an HLS playlist instead of
+  /// an HTTP URL, e.g. bili-1k4.pages.dev) on the loopback server
+  /// so the player can open it by URL. Segment/BaseURL entries
+  /// inside stay absolute and are fetched by the player itself.
+  static Future<Uri> openContent(
+    List<int> bytes, {
+    required String name,
+    required String contentType,
+  }) async {
+    final server = await (_server ??= _start());
+    _contents.removeWhere(
+      (_, c) => DateTime.now().difference(c.used) > const Duration(hours: 2),
+    );
+    while (_contents.length >= 16) {
+      _contents.remove(_contents.keys.first);
+    }
+    final token = base64UrlEncode(
+      List.generate(24, (_) => _random.nextInt(256)),
+    ).replaceAll('=', '');
+    _contents[token] = (
+      bytes: bytes,
+      contentType: contentType,
+      used: DateTime.now(),
+    );
+    return Uri.http('127.0.0.1:${server.port}', '/$token/$name');
+  }
+
   /// One-byte upstream probe for a relay URL opened by [open].
   /// Returns a readable diagnostic when the drive refuses the
   /// request (status + host), null when it answers normally.
@@ -429,6 +459,17 @@ class MediaServerProxy {
     final response = request.response;
     try {
       final parts = request.uri.pathSegments;
+      final content = parts.length == 2 ? _contents[parts.first] : null;
+      if (content != null) {
+        if (request.method != 'GET' && request.method != 'HEAD') {
+          response.statusCode = HttpStatus.methodNotAllowed;
+          return;
+        }
+        response.headers.contentType = ContentType.parse(content.contentType);
+        response.headers.contentLength = content.bytes.length;
+        if (request.method == 'GET') response.add(content.bytes);
+        return;
+      }
       final session = parts.isEmpty ? null : _sessions[parts.first];
       final isResource = parts.length == 4 && parts[1] == 'hls';
       if (session == null || (parts.length != 2 && !isResource)) {
