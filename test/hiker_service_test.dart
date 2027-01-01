@@ -87,6 +87,30 @@ void main() {
     );
     expect(jsonDecode(ok), {'echo': 'rule-code'});
 
+    // A single process death retries once on a fresh process
+    // and succeeds without surfacing 异常退出 (Jason 1.1.82:
+    // tapping a title always showed it).
+    var attempts = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      attempts++;
+      if (attempts == 1) {
+        throw PlatformException(
+          code: 'hiker_eval_crashed',
+          message: '海阔规则运行组件异常退出，已隔离重启，请重试',
+        );
+      }
+      final args = call.arguments as Map;
+      await File(args['output'] as String).writeAsString('{"retried":true}');
+      return true;
+    });
+    final retried = await HikerRuntime.runAndroidIsolatedForTest(
+      'rule-code',
+      channel: channel,
+      tempDirectory: () async => directory,
+    );
+    expect(jsonDecode(retried), {'retried': true});
+    expect(attempts, 2);
+
     messenger.setMockMethodCallHandler(channel, (call) async {
       throw PlatformException(
         code: 'hiker_eval_crashed',
