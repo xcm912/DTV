@@ -18,6 +18,16 @@ class CmsService {
   final Ref _ref;
   final Dio _dio;
 
+  // Search results cache (Jason 1.1.88: 几十个采集源只出来几个).
+  // Built-in subscriptions relay every site through one host;
+  // re-searching the same title from search page + detail page
+  // doubled the burst and the relay throttled most sites to
+  // 404/429 (measured live: 44 playable sources dropped to 7
+  // after repeated full-concurrency bursts). Cache per
+  // site+query+page so the second screen reuses the first.
+  final _searchCache = <String, ({DateTime at, List<VideoDetail> results})>{};
+  static const _searchCacheTtl = Duration(minutes: 5);
+
   CmsService(this._ref, {Dio? dio})
       : _dio = dio ?? Dio(BaseOptions(
           connectTimeout: const Duration(seconds: 12),
@@ -59,14 +69,25 @@ class CmsService {
     int page = 1,
     void Function(int)? queueMorePages,
     CancelToken? cancelToken,
+    int maxPages = 2,
   }) async {
+    final cacheKey = '${site.api}|$query|$page';
+    final cached = _searchCache[cacheKey];
+    if (cached != null &&
+        DateTime.now().difference(cached.at) < _searchCacheTtl) {
+      return List.of(cached.results);
+    }
     try {
-      final catalog = await _requestCatalog(
+      // Per-site ceiling: one hung relay leg must not hold a
+      // pool slot (and the aggregate tail) for the full Dio
+      // receive timeout twice over (retry included).
+      final catalog = await _requestCatalogWithRetry(
         site, {'wd': query, 'pg': '$page'}, cancelToken: cancelToken,
-      );
+      ).timeout(const Duration(seconds: 10));
       final results = catalog.videos;
-      if (page == 1 && catalog.pageCount > 1) {
-        final limit = catalog.pageCount.clamp(1, 3);
+      _searchCache[cacheKey] = (at: DateTime.now(), results: List.of(results));
+      if (page == 1 && catalog.pageCount > 1 && maxPages > 1) {
+        final limit = catalog.pageCount.clamp(1, maxPages);
         if (queueMorePages != null) {
           queueMorePages(limit);
         } else {
@@ -79,6 +100,15 @@ class CmsService {
       }
       return results;
     } catch (_) {
+      // Negative-cache failures briefly: without it the detail
+      // screen re-ran every dead site and waited ~14s again
+      // (measured live). 90s keeps a recovered site reachable.
+      _searchCache[cacheKey] = (
+        at: DateTime.now().subtract(
+          _searchCacheTtl - const Duration(seconds: 90),
+        ),
+        results: const [],
+      );
       return [];
     }
   }
@@ -125,6 +155,34 @@ class CmsService {
 
   bool _unsupportedAction(DioException error) =>
       const {400, 404, 405, 501}.contains(error.response?.statusCode);
+
+  /// Relay throttling shows up as 404/429/5xx or a dropped
+  /// connection and clears within a second (measured live on the
+  /// built-in subscription relay). One jittered retry rescues
+  /// most of those sites instead of silently dropping them from
+  /// the aggregate — the "几十个源只出来几个" failure.
+  Future<_CmsCatalog> _requestCatalogWithRetry(
+    SiteConfig site,
+    Map<String, String> parameters, {
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await _requestCatalog(site, parameters, cancelToken: cancelToken);
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      final transient = status == 404 ||
+          status == 429 ||
+          (status != null && status >= 500) ||
+          error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.connectionTimeout;
+      if (!transient || CancelToken.isCancel(error)) rethrow;
+      await Future<void>.delayed(
+        Duration(milliseconds: 500 + site.api.hashCode.abs() % 700),
+      );
+      if (cancelToken?.isCancelled == true) rethrow;
+      return _requestCatalog(site, parameters, cancelToken: cancelToken);
+    }
+  }
 
   Uri _withCmsQuery(Uri endpoint, Map<String, String> parameters, {required bool clearCategory}) {
     final query = Map<String, dynamic>.of(endpoint.queryParametersAll)
@@ -279,6 +337,7 @@ class CmsService {
     List<Future<List<VideoDetail>> Function()> miniProgramSources = const [],
     List<Future<List<VideoDetail>> Function()> webSources = const [],
     bool publishTogether = true,
+    int maxPages = 2,
   }) async* {
     final cancelToken = CancelToken();
     final catalogs = <Future<List<VideoDetail>> Function()>[];
@@ -289,12 +348,14 @@ class CmsService {
             site,
             query,
             cancelToken: publishTogether ? cancelToken : null,
-            queueMorePages: publishTogether
+            maxPages: maxPages,
+            queueMorePages: publishTogether && maxPages > 1
                 ? (lastPage) {
                     for (var page = 2; page <= lastPage; page++) {
                       final nextPage = page;
                       catalogs.add(() => search(
                         site, query, page: nextPage, cancelToken: cancelToken,
+                        maxPages: maxPages,
                       ));
                     }
                   }
@@ -369,27 +430,26 @@ class CmsService {
       await Future.wait(List.generate(searches.length.clamp(0, limit), (_) => worker()));
     }
 
+    // Cap CMS concurrency at 16: subscriptions relay dozens of
+    // sites through one host, and firing all of them at once
+    // (plus extra pages) throttled the relay so most sites
+    // answered 404/429 and vanished from the aggregate
+    // (Jason 1.1.88; measured live 44 playable sources -> 7
+    // after repeated unlimited bursts, p50 latency halved at
+    // capped concurrency with the same success count).
     unawaited(Future.wait([
-      if (publishTogether) ...[
-        runPool(catalogs, catalogs.length),
-        runPool(extraSources, 16),
-        runPool(catPawSources, 6),
-        runPool(miniProgramSources, 12),
-        runPool(webSources, 6),
-      ] else ...[
-        runPool(catalogs, catalogs.length),
-        runPool(extraSources, 16),
-        runPool(catPawSources, 6),
-        runPool(miniProgramSources, 12),
-        runPool(webSources, 6),
-      ],
+      runPool(catalogs, 16),
+      runPool(extraSources, 16),
+      runPool(catPawSources, 6),
+      runPool(miniProgramSources, 12),
+      runPool(webSources, 6),
     ]).then((_) => finish()));
     yield* controller.stream;
   }
 
   Future<VideoDetail?> getDetail(SiteConfig site, String id) async {
     final token = CancelToken();
-    final deadline = Timer(const Duration(seconds: 9), token.cancel);
+    final deadline = Timer(const Duration(seconds: 6), token.cancel);
     try {
       for (final action in const ['videolist', 'detail']) {
         try {
