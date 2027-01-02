@@ -83,10 +83,13 @@ Map<String, String> mpvPlaybackProperties({
   // The cache only fills as bytes arrive, so a small file
   // never allocates the UHD budget.
   final cacheUhd = uhd || (width == 0 && height == 0 && !isLive);
-  final baseForwardMb =
-      isWindows ? (cacheUhd ? 768 : 256) : (cacheUhd ? 192 : 96);
+  final baseForwardMb = isWindows
+      ? (cacheUhd ? 768 : 256)
+      : (cacheUhd ? 192 : 96);
   final capForwardMb = isWindows ? 1024 : 256;
-  final bitrateForwardMb = bitrate > 0 ? (bitrate / 8 * 45 / 1048576).ceil() : 0;
+  final bitrateForwardMb = bitrate > 0
+      ? (bitrate / 8 * 45 / 1048576).ceil()
+      : 0;
   var forwardMb = bitrateForwardMb > baseForwardMb
       ? (bitrateForwardMb > capForwardMb ? capForwardMb : bitrateForwardMb)
       : baseForwardMb;
@@ -273,9 +276,16 @@ bool isBiliAudioRelayUrl(Uri? uri) {
       host.endsWith('.akamaized.net');
 }
 
-/// Upstream defaults: intentionally empty. Kept as a named
-/// hook so backends branch away from VOD tuning for audio.
-Map<String, String> mpvAudioProperties() => const {};
+/// Upstream defaults, plus a demuxer cache cap: mpv's default
+/// forward cache (150 MiB) is sized for video; for a few
+/// minutes of audio on a phone it only invites jetsam kills
+/// (Jason 1.1.87: 放了几分钟后闪退). 32 MiB forward / 8 MiB
+/// back is still minutes of audio cushion.
+Map<String, String> mpvAudioProperties() => const {
+  'demuxer-max-bytes': '${32 * 1024 * 1024}',
+  'demuxer-max-back-bytes': '${8 * 1024 * 1024}',
+  'cache-secs': '30',
+};
 
 Future<void> applyMpvAudioProperties(
   Future<void> Function(String, String) setProperty,
@@ -400,8 +410,10 @@ Future<void> tuneIosSystemPlayback(int playerId) async {
   required int displayWidth,
   required int displayHeight,
 }) {
-  if (sourceWidth <= 0 || sourceHeight <= 0 ||
-      displayWidth <= 0 || displayHeight <= 0) {
+  if (sourceWidth <= 0 ||
+      sourceHeight <= 0 ||
+      displayWidth <= 0 ||
+      displayHeight <= 0) {
     return null;
   }
   if (sourceWidth <= displayWidth && sourceHeight <= displayHeight) {
@@ -427,6 +439,5 @@ Future<void> tuneIosSystemPlayback(int playerId) async {
 /// size) or no media_kit surface is mounted (ExoPlayer /
 /// AVFoundation render at display size natively).
 class RenderTextureState {
-  static ({int width, int height, int sourceWidth, int sourceHeight})?
-      applied;
+  static ({int width, int height, int sourceWidth, int sourceHeight})? applied;
 }
