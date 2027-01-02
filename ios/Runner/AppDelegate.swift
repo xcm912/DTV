@@ -36,6 +36,20 @@ import MediaPlayer
 
   private func handleSystemVolume(_ call: FlutterMethodCall) -> Any? {
     switch call.method {
+    case "ensureSpeaker":
+      // Bili音乐息屏/操作其他内容后声音消失或进听筒
+      // (Jason 1.1.87): re-assert playback category and, if
+      // the route fell back to the receiver, override to the
+      // loudspeaker. Headphones/Bluetooth routes untouched.
+      let session = AVAudioSession.sharedInstance()
+      try? session.setCategory(.playback, mode: .default)
+      try? session.setActive(true)
+      if session.currentRoute.outputs.contains(where: {
+        $0.portType == .builtInReceiver
+      }) {
+        try? session.overrideOutputAudioPort(.speaker)
+      }
+      return nil
     case "getVolume":
       return systemVolumeState()
     case "setVolume":
