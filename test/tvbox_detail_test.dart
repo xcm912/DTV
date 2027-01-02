@@ -429,7 +429,7 @@ class _FixtureCms extends CmsService {
   _FixtureCms(super.ref);
 
   @override
-  Future<List<VideoDetail>> search(SiteConfig site, String query, {int page = 1, void Function(int)? queueMorePages, CancelToken? cancelToken}) async => [
+  Future<List<VideoDetail>> search(SiteConfig site, String query, {int page = 1, void Function(int)? queueMorePages, CancelToken? cancelToken, int maxPages = 2}) async => [
     VideoDetail(
       id: 'cms-video', title: '测试影片', year: '2025', poster: '',
       source: site.key, sourceName: site.name,

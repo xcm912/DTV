@@ -267,6 +267,7 @@ class _PagedCms extends CmsService {
     int page = 1,
     void Function(int)? queueMorePages,
     CancelToken? cancelToken,
+    int maxPages = 2,
   }) async {
     if (page == 2) return pageTwo;
     queueMorePages!(2);
