@@ -92,6 +92,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
 
   // 核心数据
   final List<VideoDetail> _availableSources = [];
+  final _seenSearchResults = <VideoDetail>{};
   final Map<String, TvBoxSource> _tvBoxSources = {};
   final Map<String, CatPawSource> _catPawSources = {};
   final _webSources = <String, WebSource>{};
@@ -314,6 +315,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     await for (final results in cmsService.searchAllStream(
       sites.toList(),
       widget.subject.title,
+      // Detail only needs each station's matching title; extra
+      // pages tripled relay requests and throttled the aggregate
+      // (Jason 1.1.88: 几十个源只出来几个).
+      maxPages: 1,
       extraSources: [
         for (final source in tvBoxSources)
           () => tvBox.search(source, widget.subject.title),
@@ -332,8 +337,11 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
       ],
     )) {
       if (!mounted) return;
+      // Stream publishes cumulative results; filter only the
+      // newly arrived ones instead of re-scanning 800+ versions
+      // on every publish (Jason 1.1.88: 进详情卡).
       _addSources(
-        results.where((video) {
+        results.where(_seenSearchResults.add).where((video) {
           final candidate = _normalizeTitle(video.title);
           final year = widget.subject.year;
           return candidate.isNotEmpty &&
@@ -633,14 +641,25 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     // (Jason真机：源站全是「待测速」). Previously _switchSource
     // cancelled every probe and this guard blocked sources that
     // arrived after autoplay, so they never got measured.
+    final queuedStations = {
+      ..._probes.map(VideoResultGrouping.sourceKey),
+      ..._probeQueue.map(VideoResultGrouping.sourceKey),
+      if (!refresh) ..._qualityInfoMap.keys.map(VideoResultGrouping.sourceKey),
+    };
     for (final source in sources) {
       // Never probe the playing source itself: duplicate playlist/
       // segment requests to the same CMS CDN throttle or break the
       // live stream (Jason真机：1.1.38 采集源又不能播放).
+      // One probe per station, queue capped: aggregates carry
+      // 800+ versions of ~44 stations and probing every version
+      // kept the queue (and CDN load) running for minutes
+      // (Jason 1.1.88: 起播慢卡顿).
       if (source == _currentSource ||
           _probes.contains(source) ||
           _probeQueue.contains(source) ||
-          !refresh && _qualityInfoMap.containsKey(source)) {
+          _probeQueue.length >= 80 ||
+          !refresh && _qualityInfoMap.containsKey(source) ||
+          !queuedStations.add(VideoResultGrouping.sourceKey(source))) {
         continue;
       }
       if (refresh) {
@@ -2764,6 +2783,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                   currentSource,
                   isSelected: true,
                   compact: compact,
+                  versionCount: sourceGroups[
+                              VideoResultGrouping.sourceKey(currentSource)]
+                          ?.length ??
+                      1,
                 ),
                 if (otherSources.isNotEmpty)
                   Padding(
@@ -2798,6 +2821,10 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                     res,
                     isSelected: false,
                     compact: compact,
+                    versionCount:
+                        sourceGroups[VideoResultGrouping.sourceKey(res)]
+                                ?.length ??
+                            1,
                   ),
                 ),
               ),
@@ -2813,6 +2840,7 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
     VideoDetail res, {
     required bool isSelected,
     bool compact = false,
+    int versionCount = 1,
   }) {
     final quality = _qualityInfoMap[res];
     final score = _scoreMap[res];
@@ -2905,12 +2933,8 @@ class _VideoDetailPageState extends ConsumerState<VideoDetailPage>
                 runSpacing: 4,
                 children: [
                   Text(
-                    (VideoResultGrouping.bySource(
-                                  _availableSources,
-                                )[VideoResultGrouping.sourceKey(res)]?.length ??
-                                1) >
-                            1
-                        ? '${VideoResultGrouping.bySource(_availableSources)[VideoResultGrouping.sourceKey(res)]!.length} 个资源版本'
+                    versionCount > 1
+                        ? '$versionCount 个资源版本'
                         : res.playGroups.isEmpty
                         ? '选择后加载选集'
                         : '${res.playGroups.first.urls.length} 集',
