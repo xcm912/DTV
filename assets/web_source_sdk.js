@@ -72,6 +72,46 @@
       position: options.position,
       episodes: options.episodes, index: options.index,
     }),
+    // vodInline multi-episode push (bili-1k4 and other FongMi
+    // web sources): episodes carry mediaUrl when already
+    // resolved (often a data: DASH manifest) and resolve:true
+    // plus a page url otherwise, resolved lazily through
+    // window.__fmWebHomeInlineResolver. Convert to fm.play
+    // with the resolved episodes; resolve the marked episode
+    // first when it has no mediaUrl yet.
+    vodInline: async (payload = {}) => {
+      const eps = Array.isArray(payload.episodes) ? payload.episodes : [];
+      const playable = ep => ep && (ep.mediaUrl || (ep.resolve === false && ep.url));
+      let index = eps.findIndex(ep => payload.mark && (ep.name === payload.mark || ep.title === payload.mark));
+      if (index < 0) index = eps.findIndex(playable);
+      if (index < 0) index = 0;
+      const resolveEp = async ep => {
+        if (playable(ep)) return { url: ep.mediaUrl || ep.url, headers: ep.headers };
+        const resolver = window.__fmWebHomeInlineResolver;
+        if (typeof resolver === 'function') {
+          const hit = await resolver(ep);
+          if (hit && hit.url) return { url: hit.url, headers: hit.headers };
+        }
+        return null;
+      };
+      const current = eps[index] ? await resolveEp(eps[index]) : null;
+      if (!current) throw Error('网页未返回可播放的 HTTP(S) 地址');
+      const episodes = [];
+      let currentIndex = 0;
+      for (let i = 0; i < eps.length; i++) {
+        const ep = eps[i];
+        if (!playable(ep) && i !== index) continue;
+        if (i === index) currentIndex = episodes.length;
+        episodes.push({
+          url: i === index ? current.url : (ep.mediaUrl || ep.url),
+          title: ep.name || ep.title || ('第' + (i + 1) + '集'),
+          headers: i === index ? current.headers : ep.headers,
+        });
+      }
+      return window.fm.play(current.url,
+        payload.vod_name || payload.title || document.title,
+        { headers: current.headers, episodes, index: currentIndex, fullscreen: true });
+    },
     cache: {
       get: async (key, namespace = '') => local.getItem(namespace + ':' + key),
       set: (key, value, namespace = '') => updateStorage(namespace + ':' + key, String(value)),
