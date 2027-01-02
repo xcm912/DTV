@@ -67,7 +67,7 @@ void main() {
           final brandmark = find.byType(DtvBrandmark);
           expect(brandmark, findsOneWidget);
           await tester.runAsync(() => precacheImage(
-            const AssetImage('assets/icon/app_icon.png'),
+            const AssetImage('assets/icon/dtv_logo_light.png'),
             tester.element(brandmark),
           ));
           await tester.pumpAndSettle();
