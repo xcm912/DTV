@@ -26,6 +26,21 @@ const _storageChannel = MethodChannel('dtv/file_import');
 /// USB volumes) for matching extensions and lets the remote pick.
 /// Everywhere else the system picker is kept, but failures are turned
 /// into a readable [FormatException] instead of a crash.
+/// iOS/macOS file_selector validates the group: without
+/// uniformTypeIdentifiers (or allow-all) it throws
+/// Invalid argument(s) before the picker opens, which broke
+/// every local import on iPhone/iPad (Jason 2027-01-02).
+/// public.data covers .py/.js/.html/.json source files;
+/// extensions still filter elsewhere and importers validate.
+@visibleForTesting
+XTypeGroup importTypeGroup(String title, List<String> extensions) =>
+    XTypeGroup(
+      label: title,
+      extensions: extensions,
+      mimeTypes: const ['*/*'],
+      uniformTypeIdentifiers: const ['public.data'],
+    );
+
 Future<List<ImportedFile>> pickImportFiles(
   BuildContext context,
   WidgetRef ref, {
@@ -39,13 +54,7 @@ Future<List<ImportedFile>> pickImportFiles(
     return _pickOnTv(context, extensions, maxBytes, multiple, title);
   }
   try {
-    final groups = [
-      XTypeGroup(
-        label: title,
-        extensions: extensions,
-        mimeTypes: const ['*/*'],
-      ),
-    ];
+    final groups = [importTypeGroup(title, extensions)];
     final files = multiple
         ? await openFiles(acceptedTypeGroups: groups)
         : [await openFile(acceptedTypeGroups: groups)].nonNulls.toList();

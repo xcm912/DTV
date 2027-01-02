@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.85-blue" alt="Version 1.1.85">
+  <img src="https://img.shields.io/badge/version-1.1.86-blue" alt="Version 1.1.86">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -274,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.85**：网页源 fm.play 自动真全屏+进度续播——网页源点「全屏」传 {fullscreen:true, position:当前秒数} 后，软件原生播放器自动进入真全屏（Windows 隐藏任务栏/标题栏）并从原进度继续，不用再手动点全屏图标；SDK 同时转发 episodes/index 选集；网页源推 data: DASH/HLS 清单（如 bili-1k4）也可播，宿主本地托管清单给原生播放器。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.86**：bili-1k4 等网页源 fm.vodInline 多集推送接通（选集+data: DASH 清单全屏播放），iOS 本地文件导入修复（TVBox/猫爪/网页源/海阔文件选择器可打开）。
 ---
 
 ## 免责声明
