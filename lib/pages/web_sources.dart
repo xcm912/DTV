@@ -11,6 +11,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:webview_flutter/webview_flutter.dart' as mobile;
 import 'package:webview_windows/webview_windows.dart' as desktop;
 
+import '../services/crash_log.dart';
 import '../services/hiker_http.dart';
 import '../services/media_server_proxy.dart';
 import '../services/web_source_discovery.dart';
@@ -398,7 +399,11 @@ class _WebSourceViewPageState extends State<WebSourceViewPage> {
   }
 
   Future<void> _receive(Object? message) async {
-    if (message is! String || message.length > 256 * 1024 || !mounted) return;
+    // data: DASH manifests plus an episode list exceed
+    // 256KB easily; the old cap silently dropped the play
+    // push (phone/iPad: no playable address, then the page
+    // fell back to its unsupported-multi-episode toast).
+    if (message is! String || message.length > 8 * 1024 * 1024 || !mounted) return;
     final Object? decoded;
     try {
       decoded = jsonDecode(message);
@@ -465,6 +470,12 @@ class _WebSourceViewPageState extends State<WebSourceViewPage> {
               if (initial < 0) initial = 0;
             }
             if (!mounted) return;
+            // Breadcrumb before the native player opens a
+            // relay-hosted DASH manifest: Win spun then
+            // crashed (Jason 2027-01-02) with nothing logged.
+            CrashLog.recordSync(
+              'web play open ${uri.path} episodes=${episodes.length} index=$initial',
+            );
             unawaited(Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => PlayPage(
               videoUrl: uri.toString(),
               title: title is String && title.isNotEmpty ? title : widget.source.title,
