@@ -3,27 +3,29 @@
 更新说明只维护这一个文件，不再一个版本一个文件（规范见 [docs/RELEASING.md](docs/RELEASING.md)）。顶部标记之间是最新版的详细说明，打包 workflow 提取这一段作 GitHub Release 说明；标记下方按版本倒序保留各版摘要。写新版时：把上一版详细段换成一句话摘要移到标记下方，再把新版详细说明写进标记之间。每版独立撰写，禁止复制上一版文案。
 
 <!-- release-notes:start -->
-## 1.1.86（2027-01-02）— bili-1k4 多集推送接通 + iOS 本地导入修复
+## 1.1.87（2027-01-02）— 渐变 Logo + Bili 点播暂停/息屏切听筒修复
 
-Jason 实测：Win 打开 bili-1k4 网页源点播转圈几秒闪退；手机/平板/iPad 点播提示「网页未返回可播放的 HTTP(S) 地址」，再点变「本app不支持多集推送」；TVBox/猫爪/网页源/海阔只要添加本地文件就报「打不开系统文件选择器（XTypeGroup should either allow all files, or have a non-empty uniformTypeIdentifiers）」，完全不可用。
+Jason 确认渐变版 Logo 做进软件；实测 Bili音乐点击播放还是会暂停、要自己暂停再播放；播放中息屏或操作其他内容声音突然没了，手机端听筒有声音、扬声器没声音。
 
-### 根因与修复
+### 改动与修复
 
-- **站点走 fm.vodInline 多集协议，SDK 没这个接口**：实抓 bili-1k4 页面确认，它优先用 fm.vodInline 整季推送（episodes 带 mediaUrl=data: DASH 清单或 resolve:true+页面地址、mark 标记当前集、切集回调 __fmWebHomeInlineResolver 懒解析），没有 vodInline 才退回 fm.play。DTV SDK 只有 fm.play，多集路径直接报不支持。现 SDK 实现 fm.vodInline：按 mark 找当前集、未解析先调页面 resolver、已解析集组成选集列表，转 fm.play 全屏打开（data: 清单走 1.1.85 本地托管）。
-- **宿主消息 256KB 上限静默丢弃**：data: MPD base64 加选集列表轻易超 256KB，_receive 直接 return 不回复，页面等不到结果。现上限放宽到 8MB（清单本身仍有 2MB 校验）。
-- **Win 闪退面包屑**：网页源打开原生播放器前同步写 crash.log 面包屑（清单路径/集数/序号），再闪退下次启动能看到最后一步。
-- **iOS 本地导入全灭**：file_selector 在 iOS/macOS 校验 XTypeGroup 必须有 uniformTypeIdentifiers 或 allow-all，DTV 只给了 extensions+mimeTypes，picker 还没打开就抛错。所有本地导入共用 pickImportFiles（TVBox/猫爪/网页源/海阔/iDuanJu/字幕弹幕），现统一带 uniformTypeIdentifiers public.data，一处修全覆盖；TV 应用内文件浏览器不受影响。
+- **首页左上角渐变 Logo**：他附图的金色立体 DTV+横贯弧线形状，颜色换品牌渐变（浅色主题深蓝→琥珀、深色主题浅蓝→琥珀），透明 PNG 深浅主题自动切换；手机首页高度 28→34，侧栏 36（TV 窄侧栏 30，宽度 93px 不溢出 121px 内容区）。素材压缩到 460×149（约 55-61KB/张）。
+- **点播暂停根因**：旧起播验证在 1.6 秒自动 pause→play「踢一脚」，与缓存回填竞态，位置检查一过又被暂停；且验证只看位置跨过 400ms、不看是否仍在播放。现去掉 pause 踢、只重申 play()；验证须位置持续推进满 400ms 且全程 isPlaying；起播后 15 秒守卫：用户仍想播而原生播放器自己暂停，自动替他按播放（手动暂停先清意图，守卫不抢）。
+- **播放几分钟闪退**：音频 MPV demuxer 缓存封顶（前向 32MiB/后向 8MiB，原默认 150MiB 为视频尺寸，长播易被系统杀）；Bili 起播/卡死恢复/自动下一首写崩溃日志面包屑，再闪退看设置→高级设置→崩溃日志最后一步。
+- **息屏切听筒**：起播与回前台时修复音频路由——安卓强制 MODE_NORMAL 媒体模式+扬声器开+媒体音频焦点（通话模式会把媒体送听筒）； iOS 重申 .playback 类别，路由落在听筒时 override 到扬声器（耳机/蓝牙不动）。回前台若被暂停且用户想播，自动恢复播放。
 
 ### 真实验证
 
-- 实抓 bili-1k4 页面核对 vodInline/episodes/mark/resolver 协议形态与 SDK 转换对齐；新增单测：importTypeGroup 带 UTI、SDK 暴露 fm.vodInline+resolver+mediaUrl。
-- 真机待 Jason 验：Win/手机/iPad bili-1k4 点播出画面与选集；iOS 各源本地导入能打开文件选择器并导入。不声称已在他设备修好。
+- 真实拉流：未登录 buvid+WBI playurl（fnval=4048）取周杰伦合集音频轨，baseUrl 主机 bilivideo.com、Range 请求 206 返回 262144 字节，线路可播。
+- 新增单测：Logo 深浅主题素材切换+窄侧栏不溢出、ensure-playing 守卫只恢复非用户暂停。
+- 真机待 Jason 验：首页/侧栏 Logo 样子与大小；Bili 点播直接出声不再暂停；息屏/切后台回来扬声器有声。不声称已在他设备修好。
 
 ### 完整回归清单（逐项验证方式）
 
-- 采集播放/去广告：采集路径冻结零改动（本版只动网页源 SDK、宿主消息上限/面包屑、导入 type group）；全量测试采集/去广告用例全绿。
-- WebDAV 各网盘/照片/音频、Emby、直播、FM、Bili音乐、海阔、TV 焦点/演职、切换播放器、收藏、音量、HDR、选集、快捷码、Win 桌面：对应单测全绿，本版未改其代码路径。
+- 采集播放/去广告：采集路径冻结零改动（本版只动品牌区、Bili 控制器起播/路由、原生音频路由通道）；全量测试采集/去广告用例全绿。
+- WebDAV 各网盘/照片/音频、Emby、直播、FM、海阔、TV 焦点/演职、切换播放器、收藏、音量、HDR、选集、快捷码、Win 桌面：对应单测全绿，本版未改其代码路径（音量通道新增 ensureSpeaker 方法，原 get/set/adjust 不变）。
 <!-- release-notes:end -->
+- **1.1.86**：bili-1k4 fm.vodInline 多集推送接通、宿主消息上限 8MB、iOS 本地导入 UTI 修复。
 - **1.1.85**：网页源 fm.play 自动真全屏+进度续播，data: DASH/HLS 清单本地托管可播。
 - **1.1.84**：TV WebDAV 掉帧修复——安卓 MPV 卸 VO 额外遍、预读 20 秒、中转并发 12→6、统计口径修正；OK影视三播放器调研（EXO/IJK/系统，原生直出搬不进 Flutter）。
 - **1.1.83**：TV 三处回归修复——139 转码 HLS 先 probe 再命名、海阔隔离进程 8MB 栈+自动重试、TV 侧栏按声明顺序导航。
