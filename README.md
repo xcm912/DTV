@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.86-blue" alt="Version 1.1.86">
+  <img src="https://img.shields.io/badge/version-1.1.87-blue" alt="Version 1.1.87">
   <img src="https://img.shields.io/badge/Flutter-3.41.4-02569B?logo=flutter" alt="Flutter 3.41.4">
   <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android%20%7C%20iOS%20%7C%20Windows-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
@@ -274,7 +274,7 @@ test/          单元与 Widget 测试（遥控焦点、去广告、源导入等
 
 ## 更新记录
 
-每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.86**：bili-1k4 等网页源 fm.vodInline 多集推送接通（选集+data: DASH 清单全屏播放），iOS 本地文件导入修复（TVBox/猫爪/网页源/海阔文件选择器可打开）。
+每版专属更新说明见 **[CHANGELOG.md](CHANGELOG.md)**（单文件维护，顶部为最新版详细说明）。最新版 **1.1.87**：首页左上角换渐变立体 Logo（深浅主题自动切换），Bili音乐点播暂停与息屏切听筒修复（起播持续推进验证+15 秒守卫自动恢复、扬声器优先音频路由）。
 ---
 
 ## 免责声明

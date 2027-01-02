@@ -11,6 +11,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Bundle
 import android.content.res.Configuration
@@ -159,6 +161,37 @@ class MainActivity : FlutterActivity() {
                             kotlin.math.round(fraction * max).toInt()
                                 .coerceIn(0, max), 0)
                         result.success(volumeState())
+                    }
+                    "ensureSpeaker" -> {
+                        // Bili音乐息屏/切后台后声音跑到听筒
+                        // (Jason 1.1.87): something (WebView /
+                        // another app) left the audio mode in
+                        // communication, which routes media to
+                        // the earpiece. Force normal media mode,
+                        // speaker on, and media audio focus.
+                        val audio = audioManager()
+                        runCatching {
+                            audio.mode = AudioManager.MODE_NORMAL
+                            @Suppress("DEPRECATION")
+                            audio.isSpeakerphoneOn = true
+                            if (Build.VERSION.SDK_INT >= 26) {
+                                val request = AudioFocusRequest.Builder(
+                                    AudioManager.AUDIOFOCUS_GAIN)
+                                    .setAudioAttributes(AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(
+                                            AudioAttributes.CONTENT_TYPE_MUSIC)
+                                        .build())
+                                    .build()
+                                audio.requestAudioFocus(request)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                audio.requestAudioFocus(null,
+                                    AudioManager.STREAM_MUSIC,
+                                    AudioManager.AUDIOFOCUS_GAIN)
+                            }
+                        }
+                        result.success(null)
                     }
                     else -> result.notImplemented()
                 }

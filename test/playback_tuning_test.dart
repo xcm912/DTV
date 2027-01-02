@@ -204,7 +204,10 @@ void main() {
       isFalse,
     );
     expect(isBiliAudioRelayUrl(null), isFalse);
-    // Upstream runs mpv defaults for audio: no custom set.
-    expect(mpvAudioProperties(), isEmpty);
+    // Audio keeps mpv defaults except a demuxer cache cap so
+    // long playback cannot balloon memory (Jason 1.1.87).
+    final audio = mpvAudioProperties();
+    expect(audio['demuxer-max-bytes'], '${32 * 1024 * 1024}');
+    expect(audio.containsKey('cache-pause'), isFalse);
   });
 }

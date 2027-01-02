@@ -6,13 +6,12 @@ enum TvVolumeAction { up, down, toggleMute }
 
 /// Maps remote volume keys to actions; null for every other key.
 /// Pure so the key handling is unit-testable without a device.
-TvVolumeAction? tvVolumeActionForKey(LogicalKeyboardKey key) =>
-    switch (key) {
-      LogicalKeyboardKey.audioVolumeUp => TvVolumeAction.up,
-      LogicalKeyboardKey.audioVolumeDown => TvVolumeAction.down,
-      LogicalKeyboardKey.audioVolumeMute => TvVolumeAction.toggleMute,
-      _ => null,
-    };
+TvVolumeAction? tvVolumeActionForKey(LogicalKeyboardKey key) => switch (key) {
+  LogicalKeyboardKey.audioVolumeUp => TvVolumeAction.up,
+  LogicalKeyboardKey.audioVolumeDown => TvVolumeAction.down,
+  LogicalKeyboardKey.audioVolumeMute => TvVolumeAction.toggleMute,
+  _ => null,
+};
 
 /// System media volume snapshot from the native layer.
 class TvVolumeState {
@@ -64,14 +63,28 @@ class TvVolumeService {
 
   Future<TvVolumeState?> current() => _invoke('getVolume');
 
-  Future<TvVolumeState?> adjust(TvVolumeAction action) => _invoke(
-    'adjustVolume',
-    {'direction': switch (action) {
-      TvVolumeAction.up => 1,
-      TvVolumeAction.down => -1,
-      TvVolumeAction.toggleMute => 0,
-    }},
-  );
+  /// Speaker-first audio route (Jason 1.1.87: Bili音乐息屏/
+  /// 操作其他内容后声音跑到听筒或消失). Android resets the
+  /// audio mode to normal media + speakerphone + media focus;
+  /// iOS re-asserts the playback category and overrides a
+  /// receiver route to the loudspeaker. No-op elsewhere.
+  Future<void> ensureSpeakerRoute() async {
+    if (!useSystemVolume) return;
+    try {
+      await _channel.invokeMethod<void>('ensureSpeaker');
+    } catch (_) {
+      // Route repair is best-effort; playback continues.
+    }
+  }
+
+  Future<TvVolumeState?> adjust(TvVolumeAction action) =>
+      _invoke('adjustVolume', {
+        'direction': switch (action) {
+          TvVolumeAction.up => 1,
+          TvVolumeAction.down => -1,
+          TvVolumeAction.toggleMute => 0,
+        },
+      });
 
   Future<TvVolumeState?> setVolume(double fraction) =>
       _invoke('setVolume', {'volume': fraction.clamp(0.0, 1.0)});

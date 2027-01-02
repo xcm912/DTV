@@ -7,9 +7,11 @@ import 'package:video_player/video_player.dart';
 
 import '../services/android_video_backend.dart';
 import '../services/bili_music_service.dart';
+import '../services/crash_log.dart';
 import '../services/ios_video_backend.dart';
 import '../services/bili_audio_relay.dart';
 import '../services/resilient_video_controller.dart';
+import '../services/tv_volume_service.dart';
 import 'audio_exclusion.dart';
 
 /// Audible-start test: position advanced at least 400ms past
@@ -18,15 +20,52 @@ import 'audio_exclusion.dart';
 bool biliStartAdvanced(Duration position, Duration from) =>
     position >= from + const Duration(milliseconds: 400);
 
+/// Post-start guard (Jason 1.1.87: 点击播放还是会暂停, 要自己
+/// 暂停再播放): after a verified start the native player can
+/// drop back to paused on its own (cache refill / audio focus
+/// settling). While the user still wants playback, re-assert
+/// play() instead of leaving it paused. A manual pause clears
+/// the intent first, so the guard never fights the user.
+bool biliShouldResume({
+  required bool wantPlaying,
+  required bool isPlaying,
+  required bool isCompleted,
+  required bool hasError,
+  required bool loading,
+}) => wantPlaying && !isPlaying && !isCompleted && !hasError && !loading;
+
 /// Bili音乐 playback (Jason 1.1.73): one shared controller like
 /// the FM/WebDAV bars — leaving the page keeps the music playing
 /// in the shell bottom bar, starting Bili stops FM/WebDAV music
 /// (and vice versa via [AudioExclusion]). Stream URLs are
 /// resolved at play time only; they expire.
-class BiliAudioPlayerController extends ChangeNotifier {
+class BiliAudioPlayerController extends ChangeNotifier
+    with WidgetsBindingObserver {
   BiliAudioPlayerController._() {
     AudioExclusion.register('bili', stop);
+    WidgetsBinding.instance.addObserver(this);
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 息屏/切后台回来 (Jason 1.1.87): route may have fallen
+    // to the earpiece and the player may sit paused. Repair
+    // the route and resume if the user still wants playback.
+    if (state != AppLifecycleState.resumed || !_wantPlaying) return;
+    unawaited(TvVolumeService().ensureSpeakerRoute());
+    final player = _player;
+    if (player != null &&
+        biliShouldResume(
+          wantPlaying: _wantPlaying,
+          isPlaying: player.value.isPlaying,
+          isCompleted: player.value.isCompleted,
+          hasError: player.value.hasError,
+          loading: _loading,
+        )) {
+      unawaited(player.play().catchError((Object _) {}));
+    }
+  }
+
   static final BiliAudioPlayerController instance =
       BiliAudioPlayerController._();
 
@@ -41,6 +80,8 @@ class BiliAudioPlayerController extends ChangeNotifier {
   bool _endedHandled = false;
   String? _error;
   Timer? _stallTimer;
+  Timer? _ensureTimer;
+  bool _wantPlaying = false;
   Duration _lastPosition = Duration.zero;
   int _frozenChecks = 0;
   bool _stallRecovered = false;
@@ -79,6 +120,8 @@ class BiliAudioPlayerController extends ChangeNotifier {
   Future<void> _open(int index, {int pageIndex = 0, Duration? resumeAt}) async {
     if (index < 0 || index >= _tracks.length) return;
     final generation = ++_generation;
+    _wantPlaying = true;
+    unawaited(TvVolumeService().ensureSpeakerRoute());
     _index = index;
     _pageIndex = pageIndex;
     _loading = true;
@@ -178,7 +221,12 @@ class BiliAudioPlayerController extends ChangeNotifier {
             progress.value = player.value;
             player.addListener(() => _onValue(generation, player));
             if (old != null) unawaited(old.dispose());
+            CrashLog.record(
+              'bili adopt gen=$generation index=$_index page=$_pageIndex '
+              'host=${attempt.url.host}',
+            );
             _startStallWatchdog(generation);
+            _startEnsurePlaying(generation, player);
             _prefetchNext();
             return;
           } catch (error) {
@@ -249,10 +297,10 @@ class BiliAudioPlayerController extends ChangeNotifier {
     int generation,
     Duration from,
   ) async {
-    const window = Duration(seconds: 4);
-    const kickAt = Duration(milliseconds: 1600);
+    const window = Duration(seconds: 6);
     final watch = Stopwatch()..start();
-    var kicked = false;
+    Duration? advancedAt;
+    var advancedPosition = Duration.zero;
     while (watch.elapsed < window) {
       if (generation != _generation) return;
       final value = player.value;
@@ -261,16 +309,61 @@ class BiliAudioPlayerController extends ChangeNotifier {
           '这条线路起播失败（${describePlaybackError(value.errorDescription)}）',
         );
       }
-      if (biliStartAdvanced(value.position, from)) return;
-      if (!kicked && watch.elapsed >= kickAt) {
-        kicked = true;
-        await player.pause();
-        await player.play();
+      // Re-assert play() only — never pause first. The old
+      // pause->play kick at 1.6s raced the cache refill and
+      // could leave the player paused again right after the
+      // position check passed (Jason 1.1.87).
+      if (!value.isPlaying &&
+          watch.elapsed >= const Duration(milliseconds: 800)) {
+        unawaited(player.play().catchError((Object _) {}));
+      }
+      if (biliStartAdvanced(value.position, from) && value.isPlaying) {
+        // Sustained advance: position must keep moving for
+        // another 400ms while still playing, not just cross
+        // the line once on buffered audio then pause.
+        if (advancedAt == null) {
+          advancedAt = watch.elapsed;
+          advancedPosition = value.position;
+        } else if (watch.elapsed - advancedAt >=
+                const Duration(milliseconds: 400) &&
+            value.position > advancedPosition) {
+          return;
+        }
+      } else {
+        advancedAt = null;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    if (biliStartAdvanced(player.value.position, from)) return;
+    final value = player.value;
+    if (biliStartAdvanced(value.position, from) && value.isPlaying) return;
     throw const BiliException('这条线路起播无声，已自动换线重试。');
+  }
+
+  /// For 15s after a verified start, if the native player
+  /// drops to paused by itself while the user still wants
+  /// playback, press play again for them (Jason 1.1.87:
+  /// 点击播放还是会暂停, 需要自己暂停和再播放).
+  void _startEnsurePlaying(int generation, VideoPlayerController player) {
+    _ensureTimer?.cancel();
+    var checks = 0;
+    _ensureTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (generation != _generation ||
+          !identical(player, _player) ||
+          ++checks > 15) {
+        timer.cancel();
+        return;
+      }
+      final value = player.value;
+      if (biliShouldResume(
+        wantPlaying: _wantPlaying,
+        isPlaying: value.isPlaying,
+        isCompleted: value.isCompleted,
+        hasError: value.hasError,
+        loading: _loading,
+      )) {
+        unawaited(player.play().catchError((Object _) {}));
+      }
+    });
   }
 
   /// 出声就卡自恢复 (Jason 1.1.78): if the position freezes
@@ -301,6 +394,9 @@ class BiliAudioPlayerController extends ChangeNotifier {
       // Frozen while playing (buffering or not): 3 checks = 6s.
       if (++_frozenChecks >= 3 && !_stallRecovered) {
         _stallRecovered = true;
+        CrashLog.record(
+          'bili stall recover gen=$generation pos=${value.position.inSeconds}s',
+        );
         _stallTimer?.cancel();
         unawaited(
           _open(_index, pageIndex: _pageIndex, resumeAt: value.position),
@@ -325,6 +421,9 @@ class BiliAudioPlayerController extends ChangeNotifier {
         !value.isPlaying &&
         !_loading) {
       _endedHandled = true;
+      CrashLog.record(
+        'bili auto-next gen=$generation index=$_index page=$_pageIndex',
+      );
       if (_pageIndex + 1 < pages.length) {
         unawaited(_open(_index, pageIndex: _pageIndex + 1));
       } else if (_index + 1 < _tracks.length) {
@@ -342,8 +441,10 @@ class BiliAudioPlayerController extends ChangeNotifier {
       return;
     }
     if (player.value.isPlaying) {
+      _wantPlaying = false;
       await player.pause();
     } else {
+      _wantPlaying = true;
       await player.play();
     }
     progress.value = player.value;
@@ -374,6 +475,8 @@ class BiliAudioPlayerController extends ChangeNotifier {
   }
 
   Future<void> stop() async {
+    _wantPlaying = false;
+    _ensureTimer?.cancel();
     _stallTimer?.cancel();
     _generation++;
     _tracks = const [];

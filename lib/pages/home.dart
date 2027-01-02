@@ -416,7 +416,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             backgroundColor: Colors.transparent,
             floating: true,
             toolbarHeight: isPC && !showMusicLogos ? 20 : 56, // PC端大幅压缩标题栏高度
-            title: isPC ? null : const DtvBrandmark(height: 28),
+            title: isPC ? null : const DtvBrandmark(height: 34),
             actions: [
               if (showMusicLogos) ...[
                 IconButton(
